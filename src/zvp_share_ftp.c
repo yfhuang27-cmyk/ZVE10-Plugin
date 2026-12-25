@@ -1,13 +1,19 @@
 #define _GNU_SOURCE
 #include "zvp_runtime.h"
 #include "zvp_i18n.h"
+#include <arpa/inet.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 __asm__(".symver dlsym, dlsym@GLIBC_2.4");
@@ -47,6 +53,7 @@ typedef int (*fn_pt_attr_init_t)(pthread_attr_t *);
 typedef int (*fn_pt_attr_setstack_t)(pthread_attr_t *, size_t);
 typedef int (*fn_pt_attr_destroy_t)(pthread_attr_t *);
 typedef int (*fn_setsockopt_t)(int, int, int, const void *, socklen_t);
+typedef int (*fn_fcntl_t)(int, int, ...);
 typedef int (*curl_sockopt_cb_t)(void *clientp, int curlfd, int purpose);
 
 struct ftp_worker_state;
@@ -80,6 +87,12 @@ typedef struct ftp_worker_state {
     char             last_user[48];
     char             last_pass[48];
     bool             last_epsv;
+    int              zc_ctrl_fd;
+    uint32_t         zc_ip;
+    uint16_t         zc_port;
+    char             zc_user[48];
+    char             zc_pass[48];
+    char             zc_dir[160];
     char             cur_path[96];
     uint8_t         *buf[ZVP_FTP_RING_MAX];
     size_t           len[ZVP_FTP_RING_MAX];
@@ -137,6 +150,7 @@ static zvp_share_media_vec_t s_scan_vec = { NULL, 0u, 0u };
 static void                 *s_curl_dl = NULL;
 static bool                  s_curl_inited = false;
 static fn_setsockopt_t       s_ftp_fn_sso = NULL;
+static fn_fcntl_t            s_ftp_fn_fc = NULL;
 static volatile int          s_ftp_sndbuf_ok = 0;
 static fn_curl_global_init_t s_curl_global_init = NULL;
 static fn_curl_easy_init_t   s_curl_easy_init = NULL;
@@ -179,6 +193,9 @@ static bool ensure_curl_loaded(void)
     s_curl_opt_by_name  = (fn_curl_opt_by_name_t)resolve_curl_sym("curl_easy_option_by_name");
     if (!s_ftp_fn_sso) {
         s_ftp_fn_sso = (fn_setsockopt_t)dlsym(RTLD_DEFAULT, "setsockopt");
+    }
+    if (!s_ftp_fn_fc) {
+        s_ftp_fn_fc = (fn_fcntl_t)dlsym(RTLD_DEFAULT, "fcntl");
     }
 
     if (!s_curl_easy_init || !s_curl_easy_setopt || !s_curl_easy_perform || !s_curl_easy_cleanup) {
@@ -676,6 +693,391 @@ static CURL *acquire_reusable_curl(ftp_worker_state_t *ws, const zvp_share_confi
     return ws->curl;
 }
 
+static void zc_close_ctrl(ftp_worker_state_t *ws)
+{
+    if (ws->zc_ctrl_fd >= 0) {
+        (void)close(ws->zc_ctrl_fd);
+        ws->zc_ctrl_fd = -1;
+    }
+    ws->zc_ip = 0u;
+    ws->zc_port = 0u;
+    ws->zc_user[0] = '\0';
+    ws->zc_pass[0] = '\0';
+    ws->zc_dir[0] = '\0';
+}
+
+static int zc_parse_ftp_url(const zvp_share_config_t *cfg, uint32_t *out_ip, uint16_t *out_port,
+                            char *out_dir, size_t dir_cap)
+{
+    if (!cfg || strncmp(cfg->ftp_url, "ftp://", 6) != 0) return -1;
+    const char *p = cfg->ftp_url + 6;
+    const char *slash = strchr(p, '/');
+    const char *host_end = slash ? slash : (p + strlen(p));
+    char hostport[128];
+    size_t hplen = (size_t)(host_end - p);
+    if (hplen == 0u || hplen >= sizeof(hostport)) return -1;
+    memcpy(hostport, p, hplen);
+    hostport[hplen] = '\0';
+
+    char host[64];
+    uint16_t port = 21u;
+    char *colon = strchr(hostport, ':');
+    if (colon) {
+        size_t hlen = (size_t)(colon - hostport);
+        if (hlen == 0u || hlen >= sizeof(host)) return -1;
+        memcpy(host, hostport, hlen);
+        host[hlen] = '\0';
+        int pv = atoi(colon + 1);
+        if (pv <= 0 || pv > 65535) return -1;
+        port = (uint16_t)pv;
+    } else {
+        snprintf(host, sizeof(host), "%s", hostport);
+    }
+
+    in_addr_t addr = inet_addr(host);
+    if (addr == (in_addr_t)INADDR_NONE) return -1;
+
+    char url_path[128];
+    if (slash) {
+        snprintf(url_path, sizeof(url_path), "%s", slash);
+    } else {
+        url_path[0] = '\0';
+    }
+    while (url_path[0]) {
+        size_t l = strlen(url_path);
+        if (l > 1u && url_path[l - 1u] == '/') url_path[l - 1u] = '\0';
+        else break;
+    }
+    const char *rdir = cfg->ftp_remote_dir;
+    while (rdir && *rdir == '/') rdir++;
+    if (rdir && rdir[0]) {
+        if (url_path[0] && strcmp(url_path, "/") != 0) {
+            snprintf(out_dir, dir_cap, "%s/%s", url_path, rdir);
+        } else {
+            snprintf(out_dir, dir_cap, "/%s", rdir);
+        }
+    } else if (url_path[0]) {
+        snprintf(out_dir, dir_cap, "%s", url_path);
+    } else {
+        snprintf(out_dir, dir_cap, "/");
+    }
+    size_t dl = strlen(out_dir);
+    while (dl > 1u && out_dir[dl - 1u] == '/') {
+        out_dir[--dl] = '\0';
+    }
+    *out_ip = (uint32_t)addr;
+    *out_port = port;
+    return 0;
+}
+
+static int zc_connect_ipv4(uint32_t ip_net, uint16_t port, int timeout_ms, bool is_data)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+
+    if (s_ftp_fn_sso) {
+        int yes = 1, no = 0;
+        if (is_data) {
+            int sndbuf = ZVP_FTP_SNDBUF_SZ;
+            if (s_ftp_fn_sso(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, (socklen_t)sizeof(sndbuf)) == 0) {
+                __atomic_store_n(&s_ftp_sndbuf_ok, 1, __ATOMIC_RELAXED);
+            }
+            (void)s_ftp_fn_sso(fd, IPPROTO_TCP, TCP_NODELAY, &no, (socklen_t)sizeof(no));
+            (void)s_ftp_fn_sso(fd, IPPROTO_TCP, TCP_CORK, &yes, (socklen_t)sizeof(yes));
+        } else {
+            (void)s_ftp_fn_sso(fd, IPPROTO_TCP, TCP_NODELAY, &yes, (socklen_t)sizeof(yes));
+            (void)s_ftp_fn_sso(fd, SOL_SOCKET, SO_KEEPALIVE, &yes, (socklen_t)sizeof(yes));
+        }
+    }
+
+    int orig_fl = -1;
+    if (s_ftp_fn_fc) {
+        orig_fl = s_ftp_fn_fc(fd, F_GETFL, 0);
+        if (orig_fl >= 0) (void)s_ftp_fn_fc(fd, F_SETFL, orig_fl | O_NONBLOCK);
+    }
+
+    struct sockaddr_in sin;
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_port = htons(port);
+    sin.sin_addr.s_addr = ip_net;
+
+    int rc = connect(fd, (struct sockaddr *)&sin, (socklen_t)sizeof(sin));
+    if (rc != 0) {
+        if (errno != EINPROGRESS) {
+            (void)close(fd);
+            return -1;
+        }
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        int pr = poll(&pfd, 1u, timeout_ms);
+        if (pr <= 0) {
+            (void)close(fd);
+            return -1;
+        }
+        int so_err = 0;
+        socklen_t sl = (socklen_t)sizeof(so_err);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &sl) != 0 || so_err != 0) {
+            (void)close(fd);
+            return -1;
+        }
+    }
+    if (s_ftp_fn_fc && orig_fl >= 0) {
+        (void)s_ftp_fn_fc(fd, F_SETFL, orig_fl);
+    }
+    if (s_ftp_fn_sso) {
+        struct timeval tv;
+        tv.tv_sec = is_data ? 15 : 5;
+        tv.tv_usec = 0;
+        (void)s_ftp_fn_sso(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, (socklen_t)sizeof(tv));
+        (void)s_ftp_fn_sso(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, (socklen_t)sizeof(tv));
+    }
+    return fd;
+}
+
+static int zc_send_all(int fd, const void *buf, size_t len)
+{
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t off = 0u;
+    while (off < len && !s_ftp_stop) {
+        ssize_t n = send(fd, p + off, len - off, MSG_NOSIGNAL);
+        if (n > 0) {
+            off += (size_t)n;
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        return -1;
+    }
+    return (off == len) ? 0 : -1;
+}
+
+static int zc_read_reply(int fd, char *buf, size_t cap, int timeout_ms)
+{
+    size_t pos = 0u;
+    int code = -1;
+    uint64_t deadline = zvp_monotonic_ms() + (uint64_t)timeout_ms;
+    if (cap < 8u) return -1;
+
+    while (!s_ftp_stop && pos + 1u < cap) {
+        uint64_t now = zvp_monotonic_ms();
+        if (now >= deadline) return -1;
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int rem = (int)(deadline - now);
+        if (rem > 250) rem = 250;
+        int pr = poll(&pfd, 1u, rem);
+        if (pr == 0) continue;
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        ssize_t n = recv(fd, buf + pos, cap - 1u - pos, 0);
+        if (n <= 0) return -1;
+        pos += (size_t)n;
+        buf[pos] = '\0';
+
+        /* 检查最后一行是否为完整响应 "NNN ...\r\n" */
+        if (pos >= 6u && buf[pos - 1u] == '\n') {
+            char *line = buf;
+            while (line < buf + pos) {
+                char *nl = strchr(line, '\n');
+                if (!nl) break;
+                if ((nl - line) >= 4 &&
+                    line[0] >= '0' && line[0] <= '9' &&
+                    line[1] >= '0' && line[1] <= '9' &&
+                    line[2] >= '0' && line[2] <= '9' &&
+                    line[3] == ' ') {
+                    code = (line[0] - '0') * 100 + (line[1] - '0') * 10 + (line[2] - '0');
+                    return code;
+                }
+                line = nl + 1;
+            }
+        }
+    }
+    return code;
+}
+
+static int zc_send_cmd(int fd, const char *cmd, char *reply, size_t rcap, int timeout_ms)
+{
+    if (zc_send_all(fd, cmd, strlen(cmd)) != 0) return -1;
+    return zc_read_reply(fd, reply, rcap, timeout_ms);
+}
+
+static bool zc_parse_pasv(const char *reply, uint32_t fallback_ip, uint32_t *out_ip, uint16_t *out_port)
+{
+    const char *lp = strchr(reply, '(');
+    if (!lp) return false;
+    unsigned int h1 = 0u, h2 = 0u, h3 = 0u, h4 = 0u, p1 = 0u, p2 = 0u;
+    if (sscanf(lp + 1, "%u,%u,%u,%u,%u,%u", &h1, &h2, &h3, &h4, &p1, &p2) != 6) return false;
+    if (h1 > 255u || h2 > 255u || h3 > 255u || h4 > 255u || p1 > 255u || p2 > 255u) return false;
+    uint32_t ip = (h1) | (h2 << 8) | (h3 << 16) | (h4 << 24);
+    *out_ip = (ip == 0u) ? fallback_ip : ip;
+    *out_port = (uint16_t)(p1 * 256u + p2);
+    return (*out_port > 0u);
+}
+
+static int zc_ensure_ctrl(ftp_worker_state_t *ws, const zvp_share_config_t *cfg,
+                          uint32_t ip, uint16_t port, const char *dir)
+{
+    if (ws->zc_ctrl_fd >= 0 &&
+        ws->zc_ip == ip && ws->zc_port == port &&
+        strcmp(ws->zc_user, cfg->ftp_user) == 0 &&
+        strcmp(ws->zc_pass, cfg->ftp_pass) == 0 &&
+        strcmp(ws->zc_dir, dir) == 0) {
+        return 0;
+    }
+    zc_close_ctrl(ws);
+    int fd = zc_connect_ipv4(ip, port, 5000, false);
+    if (fd < 0) return -1;
+
+    char rbuf[512];
+    int code = zc_read_reply(fd, rbuf, sizeof(rbuf), 5000);
+    if (code != 220) {
+        (void)close(fd);
+        return -1;
+    }
+    char cmd[224];
+    const char *user = cfg->ftp_user[0] ? cfg->ftp_user : "anonymous";
+    const char *pass = cfg->ftp_pass[0] ? cfg->ftp_pass : "anonymous";
+    snprintf(cmd, sizeof(cmd), "USER %s\r\n", user);
+    code = zc_send_cmd(fd, cmd, rbuf, sizeof(rbuf), 4000);
+    if (code == 331) {
+        snprintf(cmd, sizeof(cmd), "PASS %s\r\n", pass);
+        code = zc_send_cmd(fd, cmd, rbuf, sizeof(rbuf), 4000);
+    }
+    if (code != 230) {
+        (void)close(fd);
+        return -1;
+    }
+    if (zc_send_cmd(fd, "TYPE I\r\n", rbuf, sizeof(rbuf), 4000) != 200) {
+        (void)close(fd);
+        return -1;
+    }
+    if (dir[0] && strcmp(dir, "/") != 0) {
+        snprintf(cmd, sizeof(cmd), "CWD %s\r\n", dir);
+        if (zc_send_cmd(fd, cmd, rbuf, sizeof(rbuf), 4000) != 250) {
+            (void)close(fd);
+            return -1;
+        }
+    }
+    ws->zc_ctrl_fd = fd;
+    ws->zc_ip = ip;
+    ws->zc_port = port;
+    snprintf(ws->zc_user, sizeof(ws->zc_user), "%s", cfg->ftp_user);
+    snprintf(ws->zc_pass, sizeof(ws->zc_pass), "%s", cfg->ftp_pass);
+    snprintf(ws->zc_dir, sizeof(ws->zc_dir), "%s", dir);
+    return 0;
+}
+
+/* 直写零拷贝 PASV 上传：直接从 ws->buf[slot] send() + TCP_CORK=1，跳过 libcurl 额外 1MB memcpy */
+static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
+                             const zvp_share_config_t *cfg, const zvp_share_media_item_t *item,
+                             ftp_read_state_t *rs)
+{
+    uint32_t ip = 0u, data_ip = 0u;
+    uint16_t port = 0u, data_port = 0u;
+    char dir[160];
+    if (zc_parse_ftp_url(cfg, &ip, &port, dir, sizeof(dir)) != 0) return -2;
+    if (zc_ensure_ctrl(ws, cfg, ip, port, dir) != 0) return -1;
+
+    char rbuf[512];
+    int code = zc_send_cmd(ws->zc_ctrl_fd, "PASV\r\n", rbuf, sizeof(rbuf), 4000);
+    if (code != 227 || !zc_parse_pasv(rbuf, ip, &data_ip, &data_port)) {
+        zc_close_ctrl(ws);
+        return -1;
+    }
+
+    int dfd = zc_connect_ipv4(data_ip, data_port, 5000, true);
+    if (dfd < 0) {
+        zc_close_ctrl(ws);
+        return -1;
+    }
+
+    char cmd[192];
+    snprintf(cmd, sizeof(cmd), "STOR %s\r\n", item->name);
+    code = zc_send_cmd(ws->zc_ctrl_fd, cmd, rbuf, sizeof(rbuf), 5000);
+    if (code != 125 && code != 150) {
+        (void)close(dfd);
+        zc_close_ctrl(ws);
+        return -1;
+    }
+
+    bool ok = true;
+    while (!s_ftp_stop) {
+        pthread_mutex_lock(&ws->pp_lock);
+        if (ws->filled == 0u && !ws->pp_job_eof && !ws->pp_job_stop && !s_ftp_stop) {
+            uint64_t tw0 = zvp_monotonic_ms();
+            rs->pp_stalls++;
+            while (ws->filled == 0u && !ws->pp_job_eof && !ws->pp_job_stop && !s_ftp_stop) {
+                ws->pp_cons_waiting = true;
+                pthread_cond_wait(&ws->pp_cond, &ws->pp_lock);
+                ws->pp_cons_waiting = false;
+            }
+            rs->pp_wait_ms += (zvp_monotonic_ms() - tw0);
+        }
+        if (ws->filled == 0u) {
+            if (ws->pp_job_err < 0 || s_ftp_stop) ok = false;
+            pthread_mutex_unlock(&ws->pp_lock);
+            break;
+        }
+        uint32_t slot = ws->tail;
+        size_t len = ws->len[slot];
+        uint8_t *src = ws->buf[slot];
+        pthread_mutex_unlock(&ws->pp_lock);
+
+        if (zc_send_all(dfd, src, len) != 0) {
+            ok = false;
+            break;
+        }
+        rs->sent_bytes += (uint64_t)len;
+
+        pthread_mutex_lock(&ws->pp_lock);
+        ws->tail = (slot + 1u) % ws->slots;
+        ws->filled--;
+        if (ws->pp_prod_waiting) {
+            pthread_cond_signal(&ws->pp_cond);
+        }
+        pthread_mutex_unlock(&ws->pp_lock);
+
+        uint64_t now = zvp_monotonic_ms();
+        if (ws->wid == 0u && (now - rs->last_ui_ms >= 250u || rs->sent_bytes >= rs->total_size)) {
+            rs->last_ui_ms = now;
+            ctx->ftp_cur_sent_bytes = rs->sent_bytes;
+            uint64_t elapsed = (now > rs->start_ms) ? (now - rs->start_ms) : 1u;
+            uint32_t kbps = (uint32_t)((rs->sent_bytes * 1000u) / (elapsed * 1024u));
+            ctx->ftp_last_kbps = kbps;
+            uint32_t pct = (rs->total_size > 0u)
+                ? (uint32_t)((rs->sent_bytes * 100u) / rs->total_size) : 0u;
+            if (pct > 100u) pct = 100u;
+            pthread_mutex_lock(&s_ftp_lock);
+            snprintf(ctx->ftp_status_text, sizeof(ctx->ftp_status_text),
+                     "%s %u%% (%uKB/s)", ctx->ftp_cur_file, (unsigned)pct, (unsigned)kbps);
+            pthread_mutex_unlock(&s_ftp_lock);
+        }
+    }
+
+    if (s_ftp_fn_sso) {
+        int zero = 0;
+        (void)s_ftp_fn_sso(dfd, IPPROTO_TCP, TCP_CORK, &zero, (socklen_t)sizeof(zero));
+    }
+    (void)close(dfd);
+
+    if (!ok) {
+        zc_close_ctrl(ws);
+        return -1;
+    }
+    code = zc_read_reply(ws->zc_ctrl_fd, rbuf, sizeof(rbuf), 10000);
+    if (code != 226 && code != 250) {
+        zc_close_ctrl(ws);
+        return -1;
+    }
+    return 0;
+}
+
 static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
                                  const zvp_share_media_item_t *item, bool use_epsv,
                                  uint64_t *out_sent_bytes)
@@ -754,16 +1156,51 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
         pthread_mutex_unlock(&s_ftp_lock);
     }
 
-    (void)s_curl_easy_setopt(curl, resolve_curl_opt("URL", 10002), url);
-    (void)s_curl_easy_setopt(curl, resolve_curl_opt("READDATA", 10009), &rs);
-    if (file_size > 0u && file_size <= 0x7FFFFFFFUL) {
-        (void)s_curl_easy_setopt(curl, resolve_curl_opt("INFILESIZE", 14), (long)file_size);
-    } else {
-        (void)s_curl_easy_setopt(curl, resolve_curl_opt("INFILESIZE", 14), -1L);
+    /* 优先走零拷贝直写 PASV + TCP_CORK=1（跳过 libcurl 额外拷贝与每张重复 CWD/TYPE I） */
+    int crc = -99;
+    bool used_zc = false;
+    if (!use_epsv && rs.pp_active && strncmp(cfg.ftp_url, "ftp://", 6) == 0) {
+        int zrc = zc_perform_upload(ws, ctx, &cfg, item, &rs);
+        if (zrc == 0) {
+            crc = 0;
+            used_zc = true;
+        } else if (!s_ftp_stop) {
+            zvp_logf("[share] ftp[w%u] zc fallback to curl for %s (zrc=%d)",
+                     (unsigned)ws->wid, item->name, zrc);
+            /* 回退 libcurl 前重置预读线程与文件句柄，确保从字节 0 开始 */
+            ftp_pp_end(ws, &rs);
+            rs.pp_active = false;
+            (void)ctx->ops.close_ro(fh);
+            fh = -1;
+            if (ctx->ops.open_ro(item->path, &fh) != 0 || fh < 0) {
+                return -ENOENT;
+            }
+            rs.fh = fh;
+            rs.ra_pos = 0u;
+            rs.ra_len = 0u;
+            rs.pp_pos = 0u;
+            rs.pp_wait_ms = 0u;
+            rs.pp_stalls = 0u;
+            rs.sent_bytes = 0u;
+            rs.eof = false;
+            if (ftp_pp_begin(ws, ctx, fh)) {
+                rs.pp_active = true;
+            }
+        }
     }
 
-    int crc = s_curl_easy_perform(curl);
-    const char *cerr = (crc != 0 && s_curl_easy_strerror) ? s_curl_easy_strerror(crc) : "";
+    const char *cerr = "";
+    if (!used_zc) {
+        (void)s_curl_easy_setopt(curl, resolve_curl_opt("URL", 10002), url);
+        (void)s_curl_easy_setopt(curl, resolve_curl_opt("READDATA", 10009), &rs);
+        if (file_size > 0u && file_size <= 0x7FFFFFFFUL) {
+            (void)s_curl_easy_setopt(curl, resolve_curl_opt("INFILESIZE", 14), (long)file_size);
+        } else {
+            (void)s_curl_easy_setopt(curl, resolve_curl_opt("INFILESIZE", 14), -1L);
+        }
+        crc = s_curl_easy_perform(curl);
+        cerr = (crc != 0 && s_curl_easy_strerror) ? s_curl_easy_strerror(crc) : "";
+    }
 
     if (rs.pp_active) {
         ftp_pp_end(ws, &rs);
@@ -777,13 +1214,13 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
         if (dt == 0u) dt = 1u;
         uint32_t kbps = (uint32_t)((rs.sent_bytes * 1000u) / (dt * 1024u));
         ctx->ftp_last_kbps = kbps;
-        zvp_logf("[share] ftp[w%u] uploaded %s (%lluB in %llums, %uKB/s) [read=%llums pp=%d wait=%llums stalls=%u ring=%ux%uKB snd=%d] -> %s",
+        zvp_logf("[share] ftp[w%u] uploaded %s (%lluB in %llums, %uKB/s) [read=%llums pp=%d wait=%llums stalls=%u ring=%ux%uKB snd=%d zc=%d] -> %s",
                  (unsigned)ws->wid, item->name, (unsigned long long)rs.sent_bytes,
                  (unsigned long long)dt, (unsigned)kbps,
                  (unsigned long long)rs.pp_read_ms, rs.pp_active ? 1 : 0,
                  (unsigned long long)rs.pp_wait_ms, (unsigned)rs.pp_stalls,
                  (unsigned)ws->slots, (unsigned)(ws->cap / 1024u),
-                 __atomic_load_n(&s_ftp_sndbuf_ok, __ATOMIC_RELAXED), url);
+                 __atomic_load_n(&s_ftp_sndbuf_ok, __ATOMIC_RELAXED), used_zc ? 1 : 0, url);
     } else {
         /* 失败后清理持久句柄，避免脏控制连接影响下一次重试 */
         reset_curl_handle(ws);
@@ -948,6 +1385,7 @@ static void *ftp_worker_loop(void *arg)
         }
     }
 
+    zc_close_ctrl(ws);
     reset_curl_handle(ws);
     ftp_pp_shutdown(ws);
     zvp_logf("[share] ftp worker #%u exited", (unsigned)ws->wid);
@@ -985,6 +1423,7 @@ int zvp_share_ftp_start(zvp_share_ctx_t *ctx)
     for (uint32_t i = 0u; i < ZVP_FTP_WORKERS; ++i) {
         s_workers[i].wid = i;
         s_workers[i].last_epsv = true;
+        s_workers[i].zc_ctrl_fd = -1;
         s_workers[i].pp_fh = -1;
     }
     pthread_mutex_unlock(&s_ftp_lock);
