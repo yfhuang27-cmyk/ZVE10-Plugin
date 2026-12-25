@@ -1357,10 +1357,10 @@ static void *ftp_scan_loop(void *arg)
             }
         }
 
-        /* Step B: 增量发现新图（空闲 500ms / 上传中 900ms，避免频繁抢 SD 锁） */
+        /* Step B: 仅在空闲无在途上传时扫卡发现新图，彻底避免 scan_dcim 长持 fsys_io_lock 饿死双 worker 读卡 */
         uint64_t now = zvp_monotonic_ms();
-        uint64_t scan_gap = ctx->ftp_uploading ? 900u : 500u;
-        if (now - last_scan_ms >= scan_gap) {
+        bool busy = (ctx->ftp_uploading || s_q_count > 0u);
+        if (!busy && pend_cnt == 0u && now - last_scan_ms >= 600u) {
             last_scan_ms = now;
             s_scan_vec.count = 0u;
             if (ctx->ops.scan_dcim(&s_scan_vec, ZVP_SHARE_MAX_MEDIA) == 0 && s_scan_vec.count > 0u) {
