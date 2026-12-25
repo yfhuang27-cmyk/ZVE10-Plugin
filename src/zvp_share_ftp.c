@@ -14,7 +14,7 @@ __asm__(".symver dlsym, dlsym@GLIBC_2.4");
 
 #define ZVP_FTP_QUEUE_CAP    512u
 #define ZVP_FTP_KNOWN_MAX    ZVP_SHARE_MAX_MEDIA
-#define ZVP_FTP_WORKERS      2u
+#define ZVP_FTP_WORKERS      3u
 #define ZVP_FTP_RING_MAX     2u
 #define ZVP_FTP_RA_BUF_SZ    (512u * 1024u)
 #define ZVP_FTP_RA_BUF_FB_SZ (256u * 1024u)
@@ -688,7 +688,7 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     }
 
     uint64_t file_size = item->size_bytes;
-    if (ctx->ops.stat_path) {
+    if (file_size == 0u && ctx->ops.stat_path) {
         uint64_t st_sz = 0u;
         if (ctx->ops.stat_path(item->path, &st_sz, NULL) == 0 && st_sz > 0u) {
             file_size = st_sz;
@@ -915,9 +915,10 @@ static void *ftp_worker_loop(void *arg)
 
             if (log_burst) {
                 uint32_t agg_kbps = (uint32_t)((b_bytes * 1000u) / (b_ms * 1024u));
-                zvp_logf("[share] ftp burst done: %u files, %lluB in %llums (AGG %uKB/s)",
+                zvp_logf("[share] ftp burst done: %u files, %lluB in %llums (AGG %uKB/s, w=%u)",
                          (unsigned)b_files, (unsigned long long)b_bytes,
-                         (unsigned long long)b_ms, (unsigned)agg_kbps);
+                         (unsigned long long)b_ms, (unsigned)agg_kbps,
+                         (unsigned)ZVP_FTP_WORKERS);
             }
             continue;
         }
@@ -930,7 +931,7 @@ static void *ftp_worker_loop(void *arg)
             }
             usleep(120000);
         } else {
-            usleep(80000);
+            usleep(25000);
         }
     }
 
