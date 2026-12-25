@@ -567,6 +567,66 @@ static bool handle_thumb_req(int fd, zvp_share_ctx_t *ctx, const char *query,
     return false;
 }
 
+typedef struct http_pp {
+    zvp_share_ctx_t *ctx;
+    int              fh;
+    uint8_t         *buf[2];
+    size_t           cap;
+    size_t           len[2];
+    bool             ready[2];
+    uint64_t         rem;
+    uint64_t         read_ms;
+    bool             eof;
+    bool             stop;
+    int              err;
+    pthread_mutex_t  lock;
+    pthread_cond_t   cond;
+} http_pp_t;
+
+static void *http_pp_producer(void *arg)
+{
+    http_pp_t *pp = (http_pp_t *)arg;
+    int idx = 0;
+    while (1) {
+        pthread_mutex_lock(&pp->lock);
+        while (pp->ready[idx] && !pp->stop && !s_http_stop) {
+            pthread_cond_wait(&pp->cond, &pp->lock);
+        }
+        if (pp->stop || s_http_stop || pp->eof || pp->rem == 0u) {
+            pp->eof = true;
+            pthread_cond_broadcast(&pp->cond);
+            pthread_mutex_unlock(&pp->lock);
+            break;
+        }
+        uint32_t want = (pp->rem > pp->cap) ? (uint32_t)pp->cap : (uint32_t)pp->rem;
+        pthread_mutex_unlock(&pp->lock);
+
+        uint64_t tr0 = zvp_monotonic_ms();
+        int r = pp->ctx->ops.read_ro(pp->fh, pp->buf[idx], want);
+        uint64_t tr1 = zvp_monotonic_ms();
+
+        pthread_mutex_lock(&pp->lock);
+        pp->read_ms += (tr1 - tr0);
+        if (r <= 0) {
+            pp->err = (r < 0) ? r : 0;
+            pp->eof = true;
+            pthread_cond_broadcast(&pp->cond);
+            pthread_mutex_unlock(&pp->lock);
+            break;
+        }
+        pp->len[idx] = (size_t)r;
+        pp->ready[idx] = true;
+        pp->rem -= (uint64_t)r;
+        if (pp->rem == 0u) {
+            pp->eof = true;
+        }
+        pthread_cond_broadcast(&pp->cond);
+        pthread_mutex_unlock(&pp->lock);
+        idx ^= 1;
+    }
+    return NULL;
+}
+
 static bool handle_file_req(int fd, zvp_share_ctx_t *ctx, const char *query,
                             const char *req_hdrs, uint8_t *io_buf, size_t io_cap,
                             bool keep_alive, bool head_only)
@@ -693,6 +753,7 @@ static bool handle_file_req(int fd, zvp_share_ctx_t *ctx, const char *query,
     if (!head_only) {
         bool use_cork = (content_len >= (256u * 1024u) && s_fn_sso != NULL);
         uint8_t *big_buf = NULL;
+        uint8_t *pp_buf2 = NULL;
         uint8_t *tx_buf = io_buf;
         size_t tx_cap = io_cap;
         if (ok && content_len >= (1024u * 1024u) && io_cap < ZVP_HTTP_LARGE_CHK_SZ) {
@@ -700,6 +761,45 @@ static bool handle_file_req(int fd, zvp_share_ctx_t *ctx, const char *query,
             if (big_buf) {
                 tx_buf = big_buf;
                 tx_cap = ZVP_HTTP_LARGE_CHK_SZ;
+            }
+        }
+        bool pp_active = false;
+        http_pp_t pp;
+        pthread_t pp_tid;
+        fn_pt_join_t fn_jn = NULL;
+        if (ok && content_len >= (1024u * 1024u)) {
+            size_t pp_cap = tx_cap;
+            pp_buf2 = (uint8_t *)malloc(pp_cap);
+            fn_pt_create_t fn_cr = (fn_pt_create_t)dlsym(RTLD_DEFAULT, "pthread_create");
+            fn_jn = (fn_pt_join_t)dlsym(RTLD_DEFAULT, "pthread_join");
+            if (pp_buf2 && fn_cr && fn_jn) {
+                memset(&pp, 0, sizeof(pp));
+                pp.ctx = ctx;
+                pp.fh = fh;
+                pp.buf[0] = tx_buf;
+                pp.buf[1] = pp_buf2;
+                pp.cap = pp_cap;
+                pp.rem = content_len;
+                if (pthread_mutex_init(&pp.lock, NULL) == 0) {
+                    if (pthread_cond_init(&pp.cond, NULL) == 0) {
+                        fn_pt_attr_init_t fn_ai = (fn_pt_attr_init_t)dlsym(RTLD_DEFAULT, "pthread_attr_init");
+                        fn_pt_attr_setstack_t fn_as = (fn_pt_attr_setstack_t)dlsym(RTLD_DEFAULT, "pthread_attr_setstacksize");
+                        fn_pt_attr_destroy_t fn_ad = (fn_pt_attr_destroy_t)dlsym(RTLD_DEFAULT, "pthread_attr_destroy");
+                        pthread_attr_t attr;
+                        bool use_attr = (fn_ai && fn_as && fn_ai(&attr) == 0);
+                        if (use_attr) (void)fn_as(&attr, 128u * 1024u);
+                        if (fn_cr(&pp_tid, use_attr ? &attr : NULL, http_pp_producer, &pp) == 0) {
+                            pp_active = true;
+                        }
+                        if (use_attr && fn_ad) (void)fn_ad(&attr);
+                        if (!pp_active) {
+                            pthread_cond_destroy(&pp.cond);
+                            pthread_mutex_destroy(&pp.lock);
+                        }
+                    } else {
+                        pthread_mutex_destroy(&pp.lock);
+                    }
+                }
             }
         }
         if (ok && use_cork) {
@@ -711,25 +811,69 @@ static bool handle_file_req(int fd, zvp_share_ctx_t *ctx, const char *query,
         uint64_t read_ms = 0u, send_ms = 0u;
         uint64_t sent_bytes = 0u;
         if (ok) {
-            uint64_t rem = content_len;
-            while (rem > 0u && !s_http_stop) {
-                uint32_t want = (rem > tx_cap) ? (uint32_t)tx_cap : (uint32_t)rem;
-                uint64_t tr0 = zvp_monotonic_ms();
-                int r = ctx->ops.read_ro(fh, tx_buf, want);
-                uint64_t tr1 = zvp_monotonic_ms();
-                read_ms += (tr1 - tr0);
-                if (r <= 0) { ok = false; break; }
-                if (send_all(fd, tx_buf, (size_t)r) != 0) { ok = false; break; }
-                send_ms += (zvp_monotonic_ms() - tr1);
-                sent_bytes += (uint64_t)r;
-                rem -= (uint64_t)r;
+            if (pp_active) {
+                int idx = 0;
+                uint64_t rem = content_len;
+                while (rem > 0u && !s_http_stop) {
+                    size_t n = 0u;
+                    pthread_mutex_lock(&pp.lock);
+                    while (!pp.ready[idx] && !pp.eof && !pp.stop && !s_http_stop) {
+                        pthread_cond_wait(&pp.cond, &pp.lock);
+                    }
+                    if (!pp.ready[idx]) {
+                        ok = false;
+                        pthread_mutex_unlock(&pp.lock);
+                        break;
+                    }
+                    n = pp.len[idx];
+                    pthread_mutex_unlock(&pp.lock);
+
+                    uint64_t ts0 = zvp_monotonic_ms();
+                    int src = send_all(fd, pp.buf[idx], n);
+                    send_ms += (zvp_monotonic_ms() - ts0);
+
+                    pthread_mutex_lock(&pp.lock);
+                    pp.ready[idx] = false;
+                    pthread_cond_broadcast(&pp.cond);
+                    pthread_mutex_unlock(&pp.lock);
+
+                    if (src != 0) { ok = false; break; }
+                    sent_bytes += (uint64_t)n;
+                    rem -= (uint64_t)n;
+                    idx ^= 1;
+                }
+            } else {
+                uint64_t rem = content_len;
+                while (rem > 0u && !s_http_stop) {
+                    uint32_t want = (rem > tx_cap) ? (uint32_t)tx_cap : (uint32_t)rem;
+                    uint64_t tr0 = zvp_monotonic_ms();
+                    int r = ctx->ops.read_ro(fh, tx_buf, want);
+                    uint64_t tr1 = zvp_monotonic_ms();
+                    read_ms += (tr1 - tr0);
+                    if (r <= 0) { ok = false; break; }
+                    if (send_all(fd, tx_buf, (size_t)r) != 0) { ok = false; break; }
+                    send_ms += (zvp_monotonic_ms() - tr1);
+                    sent_bytes += (uint64_t)r;
+                    rem -= (uint64_t)r;
+                }
             }
+        }
+        if (pp_active) {
+            pthread_mutex_lock(&pp.lock);
+            pp.stop = true;
+            pthread_cond_broadcast(&pp.cond);
+            pthread_mutex_unlock(&pp.lock);
+            (void)fn_jn(pp_tid, NULL);
+            read_ms = pp.read_ms;
+            pthread_cond_destroy(&pp.cond);
+            pthread_mutex_destroy(&pp.lock);
         }
         if (use_cork) {
             int zero = 0, one = 1;
             (void)s_fn_sso(fd, IPPROTO_TCP, TCP_CORK, &zero, (socklen_t)sizeof(zero));
             (void)s_fn_sso(fd, IPPROTO_TCP, TCP_NODELAY, &one, (socklen_t)sizeof(one));
         }
+        free(pp_buf2);
         free(big_buf);
         (void)ctx->ops.close_ro(fh);
         if (sent_bytes > 0u) {
@@ -739,11 +883,11 @@ static bool handle_file_req(int fd, zvp_share_ctx_t *ctx, const char *query,
                 if (dt == 0u) dt = 1u;
                 uint32_t kbps = (uint32_t)((sent_bytes * 1000u) / (dt * 1024u));
                 ctx->http_last_kbps = kbps;
-                zvp_logf("[share] http sent %s %lluB in %llums (%uKB/s) [read=%llums send=%llums chk=%uKB cork=%d]",
+                zvp_logf("[share] http sent %s %lluB in %llums (%uKB/s) [read=%llums send=%llums chk=%uKB cork=%d pp=%d]",
                          fname, (unsigned long long)sent_bytes,
                          (unsigned long long)dt, (unsigned)kbps,
                          (unsigned long long)read_ms, (unsigned long long)send_ms,
-                         (unsigned)(tx_cap / 1024u), use_cork ? 1 : 0);
+                         (unsigned)(tx_cap / 1024u), use_cork ? 1 : 0, pp_active ? 1 : 0);
             }
         }
     }
