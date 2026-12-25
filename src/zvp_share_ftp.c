@@ -1023,9 +1023,14 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
         return -1;
     }
 
-    int dfd = zc_connect_ipv4(data_ip, data_port, 5000, true);
+    /* 与 libcurl 默认 FTP_SKIP_PASV_IP=1 一致：始终直连控制连接 IP，避免服务端多网卡返回不可达 IP (ENETUNREACH) */
+    (void)data_ip;
+    int dfd = zc_connect_ipv4(ip, data_port, 5000, true);
     if (dfd < 0) {
-        zvp_logf("[share] zc: data connect fail port=%u", (unsigned)data_port);
+        zvp_logf("[share] zc: data connect fail port=%u (pasv_ip=%u.%u.%u.%u)",
+                 (unsigned)data_port,
+                 (unsigned)(data_ip & 0xffu), (unsigned)((data_ip >> 8) & 0xffu),
+                 (unsigned)((data_ip >> 16) & 0xffu), (unsigned)((data_ip >> 24) & 0xffu));
         zc_close_ctrl(ws);
         return -1;
     }
@@ -1202,26 +1207,28 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
             crc = 0;
             used_zc = true;
         } else if (!s_ftp_stop) {
-            zvp_logf("[share] ftp[w%u] zc fallback to curl for %s (zrc=%d)",
-                     (unsigned)ws->wid, item->name, zrc);
-            /* 回退 libcurl 前重置预读线程与文件句柄，确保从字节 0 开始 */
-            ftp_pp_end(ws, &rs);
-            rs.pp_active = false;
-            (void)ctx->ops.close_ro(fh);
-            fh = -1;
-            if (ctx->ops.open_ro(item->path, &fh) != 0 || fh < 0) {
-                return -ENOENT;
-            }
-            rs.fh = fh;
-            rs.ra_pos = 0u;
-            rs.ra_len = 0u;
-            rs.pp_pos = 0u;
-            rs.pp_wait_ms = 0u;
-            rs.pp_stalls = 0u;
-            rs.sent_bytes = 0u;
-            rs.eof = false;
-            if (ftp_pp_begin(ws, ctx, fh)) {
-                rs.pp_active = true;
+            zvp_logf("[share] ftp[w%u] zc fallback to curl for %s (zrc=%d sent=%llu)",
+                     (unsigned)ws->wid, item->name, zrc, (unsigned long long)rs.sent_bytes);
+            if (rs.sent_bytes > 0u) {
+                /* 已发送部分字节时回退 libcurl 才需重置预读线程与文件句柄 */
+                ftp_pp_end(ws, &rs);
+                rs.pp_active = false;
+                (void)ctx->ops.close_ro(fh);
+                fh = -1;
+                if (ctx->ops.open_ro(item->path, &fh) != 0 || fh < 0) {
+                    return -ENOENT;
+                }
+                rs.fh = fh;
+                rs.ra_pos = 0u;
+                rs.ra_len = 0u;
+                rs.pp_pos = 0u;
+                rs.pp_wait_ms = 0u;
+                rs.pp_stalls = 0u;
+                rs.sent_bytes = 0u;
+                rs.eof = false;
+                if (ftp_pp_begin(ws, ctx, fh)) {
+                    rs.pp_active = true;
+                }
             }
         }
     }
