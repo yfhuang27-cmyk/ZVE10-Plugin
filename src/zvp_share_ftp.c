@@ -778,7 +778,10 @@ static int zc_parse_ftp_url(const zvp_share_config_t *cfg, uint32_t *out_ip, uin
 static int zc_connect_ipv4(uint32_t ip_net, uint16_t port, int timeout_ms, bool is_data)
 {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return -1;
+    if (fd < 0) {
+        zvp_logf("[share] zc connect(%s): socket fail errno=%d", is_data ? "data" : "ctrl", errno);
+        return -1;
+    }
 
     if (s_ftp_fn_sso) {
         int yes = 1, no = 0;
@@ -810,6 +813,7 @@ static int zc_connect_ipv4(uint32_t ip_net, uint16_t port, int timeout_ms, bool 
     int rc = connect(fd, (struct sockaddr *)&sin, (socklen_t)sizeof(sin));
     if (rc != 0) {
         if (errno != EINPROGRESS) {
+            zvp_logf("[share] zc connect(%s): connect fail errno=%d", is_data ? "data" : "ctrl", errno);
             (void)close(fd);
             return -1;
         }
@@ -819,12 +823,14 @@ static int zc_connect_ipv4(uint32_t ip_net, uint16_t port, int timeout_ms, bool 
         pfd.revents = 0;
         int pr = poll(&pfd, 1u, timeout_ms);
         if (pr <= 0) {
+            zvp_logf("[share] zc connect(%s): poll pr=%d errno=%d", is_data ? "data" : "ctrl", pr, errno);
             (void)close(fd);
             return -1;
         }
         int so_err = 0;
         socklen_t sl = (socklen_t)sizeof(so_err);
         if (s_ftp_fn_gso && (s_ftp_fn_gso(fd, SOL_SOCKET, SO_ERROR, &so_err, &sl) != 0 || so_err != 0)) {
+            zvp_logf("[share] zc connect(%s): so_err=%d errno=%d", is_data ? "data" : "ctrl", so_err, errno);
             (void)close(fd);
             return -1;
         }
@@ -956,6 +962,7 @@ static int zc_ensure_ctrl(ftp_worker_state_t *ws, const zvp_share_config_t *cfg,
     char rbuf[512];
     int code = zc_read_reply(fd, rbuf, sizeof(rbuf), 5000);
     if (code != 220) {
+        zvp_logf("[share] zc ctrl: banner code=%d errno=%d", code, errno);
         (void)close(fd);
         return -1;
     }
@@ -969,16 +976,21 @@ static int zc_ensure_ctrl(ftp_worker_state_t *ws, const zvp_share_config_t *cfg,
         code = zc_send_cmd(fd, cmd, rbuf, sizeof(rbuf), 4000);
     }
     if (code != 230) {
+        zvp_logf("[share] zc ctrl: auth code=%d", code);
         (void)close(fd);
         return -1;
     }
-    if (zc_send_cmd(fd, "TYPE I\r\n", rbuf, sizeof(rbuf), 4000) != 200) {
+    code = zc_send_cmd(fd, "TYPE I\r\n", rbuf, sizeof(rbuf), 4000);
+    if (code != 200) {
+        zvp_logf("[share] zc ctrl: TYPE I code=%d", code);
         (void)close(fd);
         return -1;
     }
     if (dir[0] && strcmp(dir, "/") != 0) {
         snprintf(cmd, sizeof(cmd), "CWD %s\r\n", dir);
-        if (zc_send_cmd(fd, cmd, rbuf, sizeof(rbuf), 4000) != 250) {
+        code = zc_send_cmd(fd, cmd, rbuf, sizeof(rbuf), 4000);
+        if (code != 250) {
+            zvp_logf("[share] zc ctrl: CWD '%s' code=%d", dir, code);
             (void)close(fd);
             return -1;
         }
@@ -1006,12 +1018,14 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     char rbuf[512];
     int code = zc_send_cmd(ws->zc_ctrl_fd, "PASV\r\n", rbuf, sizeof(rbuf), 4000);
     if (code != 227 || !zc_parse_pasv(rbuf, ip, &data_ip, &data_port)) {
+        zvp_logf("[share] zc: PASV fail code=%d port=%u", code, (unsigned)data_port);
         zc_close_ctrl(ws);
         return -1;
     }
 
     int dfd = zc_connect_ipv4(data_ip, data_port, 5000, true);
     if (dfd < 0) {
+        zvp_logf("[share] zc: data connect fail port=%u", (unsigned)data_port);
         zc_close_ctrl(ws);
         return -1;
     }
@@ -1020,6 +1034,7 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     snprintf(cmd, sizeof(cmd), "STOR %s\r\n", item->name);
     code = zc_send_cmd(ws->zc_ctrl_fd, cmd, rbuf, sizeof(rbuf), 5000);
     if (code != 125 && code != 150) {
+        zvp_logf("[share] zc: STOR fail code=%d", code);
         (void)close(dfd);
         zc_close_ctrl(ws);
         return -1;
@@ -1086,11 +1101,14 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     (void)close(dfd);
 
     if (!ok) {
+        zvp_logf("[share] zc: send fail sent=%llu/%llu errno=%d",
+                 (unsigned long long)rs->sent_bytes, (unsigned long long)rs->total_size, errno);
         zc_close_ctrl(ws);
         return -1;
     }
     code = zc_read_reply(ws->zc_ctrl_fd, rbuf, sizeof(rbuf), 10000);
     if (code != 226 && code != 250) {
+        zvp_logf("[share] zc: final reply code=%d errno=%d", code, errno);
         zc_close_ctrl(ws);
         return -1;
     }
