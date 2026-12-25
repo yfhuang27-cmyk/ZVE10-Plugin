@@ -766,13 +766,11 @@ static void run_wl_post_sta_tune(void)
     int rc_mpc = run_cmd_wait(argv_mpc, "/tmp/zvp_net/wl.log", 1000);
     const char *const argv_roam[] = { wl_path, "-i", "wlan0", "roam_off", "1", NULL };
     int rc_roam = run_cmd_wait(argv_roam, "/tmp/zvp_net/wl.log", 1000);
-    zvp_logf("[share] wl post STA PM=0(%d) mpc=0(%d) roam_off=1(%d)",
-             rc_pm, rc_mpc, rc_roam);
+    const char *const argv_amsdu[] = { wl_path, "-i", "wlan0", "amsdu", "1", NULL };
+    int rc_amsdu = run_cmd_wait(argv_amsdu, "/tmp/zvp_net/wl.log", 1000);
+    zvp_logf("[share] wl post STA PM=0(%d) mpc=0(%d) roam_off=1(%d) amsdu=1(%d)",
+             rc_pm, rc_mpc, rc_roam, rc_amsdu);
     log_wl_link_stats("sta");
-    const char *const argv_wme[] = { wl_path, "-i", "wlan0", "wme_ac", "sta", NULL };
-    if (run_cmd_wait(argv_wme, "/tmp/zvp_net/wl.log", 1000) == 0) {
-        log_file_tail("sta_wme_ac", "/tmp/zvp_net/wl.log");
-    }
 }
 
 static int load_custom_kmods(fn_get_bcmdhd_args_t fn_args, bool ap_mode)

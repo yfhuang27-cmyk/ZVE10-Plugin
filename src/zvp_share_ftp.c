@@ -616,6 +616,9 @@ static int ftp_sockopt_cb(void *clientp, int curlfd, int purpose)
         if (s_ftp_fn_sso(curlfd, SOL_SOCKET, SO_SNDBUF, &sndbuf, (socklen_t)sizeof(sndbuf)) == 0) {
             __atomic_store_n(&s_ftp_sndbuf_ok, 1, __ATOMIC_RELAXED);
         }
+        /* DSCP CS5/AF41 (0xa0) -> WMM AC_VI (TXOP=3008us, CWmin=7, aifsn=2) */
+        int tos = 0xa0;
+        (void)s_ftp_fn_sso(curlfd, 0 /* IPPROTO_IP */, 1 /* IP_TOS */, &tos, (socklen_t)sizeof(tos));
     }
     return 0; /* CURL_SOCKOPT_OK */
 }
