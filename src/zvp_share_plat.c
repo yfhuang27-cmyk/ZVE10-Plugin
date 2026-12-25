@@ -735,11 +735,29 @@ static void log_wl_link_stats(const char *prefix)
     snprintf(tag, sizeof(tag), "%s_rssi", prefix);     log_wl_cmd_one(tag, "rssi");
     snprintf(tag, sizeof(tag), "%s_noise", prefix);    log_wl_cmd_one(tag, "noise");
     snprintf(tag, sizeof(tag), "%s_txpwr1", prefix);   log_wl_cmd_one(tag, "txpwr1");
+    if (strcmp(prefix, "sta") == 0) {
+        log_wl_cmd_one("sta_sd_mode", "sd_mode");
+        log_wl_cmd_one("sta_sd_div", "sd_divisor");
+        log_wl_cmd_one("sta_sd_blk", "sd_blocksize");
+        log_wl_cmd_one("sta_ampdu", "ampdu");
+        log_wl_cmd_one("sta_amsdu", "amsdu");
+        log_wl_cmd_one("sta_wme", "wme");
+        log_wl_cmd_one("sta_fb", "frameburst");
+        log_wl_cmd_one("sta_ba_wsz", "ampdu_ba_wsize");
+        log_wl_cmd_one("sta_txbf", "txbf");
+    }
+}
+
+static void tune_tcp_fast_path(void)
+{
+    (void)write_text_file("/proc/sys/net/ipv4/tcp_slow_start_after_idle", "0\n", 2u);
+    (void)write_text_file("/proc/sys/net/ipv4/tcp_low_latency", "1\n", 2u);
 }
 
 static void run_wl_post_sta_tune(void)
 {
     static const char *const wl_path = "/usr/bin/wl";
+    tune_tcp_fast_path();
     if (access(wl_path, X_OK) != 0) return;
 
     const char *const argv_pm[] = { wl_path, "-i", "wlan0", "PM", "0", NULL };
@@ -751,6 +769,10 @@ static void run_wl_post_sta_tune(void)
     zvp_logf("[share] wl post STA PM=0(%d) mpc=0(%d) roam_off=1(%d)",
              rc_pm, rc_mpc, rc_roam);
     log_wl_link_stats("sta");
+    const char *const argv_wme[] = { wl_path, "-i", "wlan0", "wme_ac", "sta", NULL };
+    if (run_cmd_wait(argv_wme, "/tmp/zvp_net/wl.log", 1000) == 0) {
+        log_file_tail("sta_wme_ac", "/tmp/zvp_net/wl.log");
+    }
 }
 
 static int load_custom_kmods(fn_get_bcmdhd_args_t fn_args, bool ap_mode)
