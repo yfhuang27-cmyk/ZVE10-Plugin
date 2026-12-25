@@ -21,7 +21,7 @@ __asm__(".symver dlsym, dlsym@GLIBC_2.4");
 #define ZVP_FTP_QUEUE_CAP    512u
 #define ZVP_FTP_KNOWN_MAX    ZVP_SHARE_MAX_MEDIA
 #define ZVP_FTP_WORKERS      2u
-#define ZVP_FTP_RING_MAX     2u
+#define ZVP_FTP_RING_MAX     4u
 #define ZVP_FTP_RA_BUF_SZ    (512u * 1024u)
 #define ZVP_FTP_RA_BUF_FB_SZ (256u * 1024u)
 #define ZVP_FTP_SNDBUF_SZ    (1024 * 1024)
@@ -323,8 +323,9 @@ static void free_ftp_ring_bufs(ftp_worker_state_t *ws)
 static void ensure_ftp_ring_bufs(ftp_worker_state_t *ws)
 {
     if (ws->slots > 0u && ws->cap > 0u) return;
-    /* 每 worker 优先 2x512KB (双 worker 合计 2MB)，内存紧张依次回退 2x256KB -> 1x256KB */
+    /* 每 worker 优先 4x512KB (双 worker 合计 4MB，零拷贝直写下消除 wait/stalls)，内存紧张逐级回退 */
     static const struct { uint32_t slots; size_t cap; } k_tiers[] = {
+        { 4u, ZVP_FTP_RA_BUF_SZ    },
         { 2u, ZVP_FTP_RA_BUF_SZ    },
         { 2u, ZVP_FTP_RA_BUF_FB_SZ },
         { 1u, ZVP_FTP_RA_BUF_FB_SZ },
@@ -1164,12 +1165,6 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
         return orc ? orc : -ENOENT;
     }
 
-    CURL *curl = acquire_reusable_curl(ws, &cfg, use_epsv);
-    if (!curl) {
-        (void)ctx->ops.close_ro(fh);
-        return -ENOMEM;
-    }
-
     ensure_ftp_ring_bufs(ws);
     ftp_read_state_t rs;
     memset(&rs, 0, sizeof(rs));
@@ -1235,6 +1230,12 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
 
     const char *cerr = "";
     if (!used_zc) {
+        CURL *curl = acquire_reusable_curl(ws, &cfg, use_epsv);
+        if (!curl) {
+            if (rs.pp_active) ftp_pp_end(ws, &rs);
+            (void)ctx->ops.close_ro(fh);
+            return -ENOMEM;
+        }
         (void)s_curl_easy_setopt(curl, resolve_curl_opt("URL", 10002), url);
         (void)s_curl_easy_setopt(curl, resolve_curl_opt("READDATA", 10009), &rs);
         if (file_size > 0u && file_size <= 0x7FFFFFFFUL) {
@@ -1419,11 +1420,11 @@ static void *ftp_worker_loop(void *arg)
 
         if (ws->wid == 0u) {
             uint64_t now = zvp_monotonic_ms();
-            if (now - last_poll_ms >= 1500u) {
+            if (!ctx->ftp_uploading && s_q_count == 0u && now - last_poll_ms >= 2000u) {
                 last_poll_ms = now;
                 poll_new_photos_for_auto_push(ctx);
             }
-            usleep(120000);
+            usleep(25000);
         } else {
             usleep(25000);
         }
