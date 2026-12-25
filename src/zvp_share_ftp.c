@@ -53,6 +53,7 @@ typedef int (*fn_pt_attr_init_t)(pthread_attr_t *);
 typedef int (*fn_pt_attr_setstack_t)(pthread_attr_t *, size_t);
 typedef int (*fn_pt_attr_destroy_t)(pthread_attr_t *);
 typedef int (*fn_setsockopt_t)(int, int, int, const void *, socklen_t);
+typedef int (*fn_getsockopt_t)(int, int, int, void *, socklen_t *);
 typedef int (*fn_fcntl_t)(int, int, ...);
 typedef int (*curl_sockopt_cb_t)(void *clientp, int curlfd, int purpose);
 
@@ -150,6 +151,7 @@ static zvp_share_media_vec_t s_scan_vec = { NULL, 0u, 0u };
 static void                 *s_curl_dl = NULL;
 static bool                  s_curl_inited = false;
 static fn_setsockopt_t       s_ftp_fn_sso = NULL;
+static fn_getsockopt_t       s_ftp_fn_gso = NULL;
 static fn_fcntl_t            s_ftp_fn_fc = NULL;
 static volatile int          s_ftp_sndbuf_ok = 0;
 static fn_curl_global_init_t s_curl_global_init = NULL;
@@ -193,6 +195,9 @@ static bool ensure_curl_loaded(void)
     s_curl_opt_by_name  = (fn_curl_opt_by_name_t)resolve_curl_sym("curl_easy_option_by_name");
     if (!s_ftp_fn_sso) {
         s_ftp_fn_sso = (fn_setsockopt_t)dlsym(RTLD_DEFAULT, "setsockopt");
+    }
+    if (!s_ftp_fn_gso) {
+        s_ftp_fn_gso = (fn_getsockopt_t)dlsym(RTLD_DEFAULT, "getsockopt");
     }
     if (!s_ftp_fn_fc) {
         s_ftp_fn_fc = (fn_fcntl_t)dlsym(RTLD_DEFAULT, "fcntl");
@@ -819,7 +824,7 @@ static int zc_connect_ipv4(uint32_t ip_net, uint16_t port, int timeout_ms, bool 
         }
         int so_err = 0;
         socklen_t sl = (socklen_t)sizeof(so_err);
-        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &sl) != 0 || so_err != 0) {
+        if (s_ftp_fn_gso && (s_ftp_fn_gso(fd, SOL_SOCKET, SO_ERROR, &so_err, &sl) != 0 || so_err != 0)) {
             (void)close(fd);
             return -1;
         }
@@ -828,11 +833,12 @@ static int zc_connect_ipv4(uint32_t ip_net, uint16_t port, int timeout_ms, bool 
         (void)s_ftp_fn_fc(fd, F_SETFL, orig_fl);
     }
     if (s_ftp_fn_sso) {
-        struct timeval tv;
-        tv.tv_sec = is_data ? 15 : 5;
-        tv.tv_usec = 0;
-        (void)s_ftp_fn_sso(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, (socklen_t)sizeof(tv));
-        (void)s_ftp_fn_sso(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, (socklen_t)sizeof(tv));
+        /* 使用显式 ILP32 布局，兼容相机 glibc 2.11.2 的 32-bit timeval */
+        long tv[2];
+        tv[0] = is_data ? 15L : 5L;
+        tv[1] = 0L;
+        (void)s_ftp_fn_sso(fd, SOL_SOCKET, SO_SNDTIMEO, tv, (socklen_t)sizeof(tv));
+        (void)s_ftp_fn_sso(fd, SOL_SOCKET, SO_RCVTIMEO, tv, (socklen_t)sizeof(tv));
     }
     return fd;
 }
@@ -911,12 +917,25 @@ static bool zc_parse_pasv(const char *reply, uint32_t fallback_ip, uint32_t *out
 {
     const char *lp = strchr(reply, '(');
     if (!lp) return false;
-    unsigned int h1 = 0u, h2 = 0u, h3 = 0u, h4 = 0u, p1 = 0u, p2 = 0u;
-    if (sscanf(lp + 1, "%u,%u,%u,%u,%u,%u", &h1, &h2, &h3, &h4, &p1, &p2) != 6) return false;
-    if (h1 > 255u || h2 > 255u || h3 > 255u || h4 > 255u || p1 > 255u || p2 > 255u) return false;
-    uint32_t ip = (h1) | (h2 << 8) | (h3 << 16) | (h4 << 24);
+    const char *p = lp + 1;
+    unsigned int vals[6] = { 0u, 0u, 0u, 0u, 0u, 0u };
+    for (int i = 0; i < 6; ++i) {
+        if (*p < '0' || *p > '9') return false;
+        unsigned int v = 0u;
+        while (*p >= '0' && *p <= '9') {
+            v = v * 10u + (unsigned int)(*p - '0');
+            if (v > 255u) return false;
+            p++;
+        }
+        vals[i] = v;
+        if (i < 5) {
+            if (*p != ',') return false;
+            p++;
+        }
+    }
+    uint32_t ip = vals[0] | (vals[1] << 8) | (vals[2] << 16) | (vals[3] << 24);
     *out_ip = (ip == 0u) ? fallback_ip : ip;
-    *out_port = (uint16_t)(p1 * 256u + p2);
+    *out_port = (uint16_t)(vals[4] * 256u + vals[5]);
     return (*out_port > 0u);
 }
 

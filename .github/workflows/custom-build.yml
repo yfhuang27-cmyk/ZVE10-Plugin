@@ -230,6 +230,7 @@ jobs:
 
       - name: Verify ELF / ARMv7 soft-float / GLIBC <= 2.11.2 ABI
         run: |
+          set -o pipefail
           python3 tools/verify_elf_abi.py build-arm/libzve10plugin.so | tee abi-verify.log
 
       - name: Package artifact & manifest
