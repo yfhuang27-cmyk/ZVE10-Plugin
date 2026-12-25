@@ -683,14 +683,14 @@ static void run_wl_preinit(void)
 
     const char *const argv_mpc[] = { wl_path, "-i", "wlan0", "mpc", "0", NULL };
     int rc_mpc = run_cmd_wait(argv_mpc, "/tmp/zvp_net/wl.log", 1500);
-    const char *const argv_bw[] = { wl_path, "-i", "wlan0", "dynamic_bw", "1", NULL };
+    const char *const argv_bw[] = { wl_path, "-i", "wlan0", "dynamic_bw", "0", NULL };
     int rc_bw = run_cmd_wait(argv_bw, "/tmp/zvp_net/wl.log", 1500);
     const char *const argv_cap0[] = { wl_path, "-i", "wlan0", "bw_cap", "5g", NULL };
     (void)run_cmd_wait(argv_cap0, "/tmp/zvp_net/wl.log", 1000);
     log_file_tail("wl_bwcap5g_before", "/tmp/zvp_net/wl.log");
     const char *const argv_cap7[] = { wl_path, "-i", "wlan0", "bw_cap", "5g", "7", NULL };
     int rc_cap = run_cmd_wait(argv_cap7, "/tmp/zvp_net/wl.log", 1000);
-    zvp_logf("[share] wl country=%s(%d) mpc=0(%d) dyn_bw=%d bw_cap5g=7(%d)",
+    zvp_logf("[share] wl country=%s(%d) mpc=0(%d) dyn_bw=0(%d) bw_cap5g=7(%d)",
              s_active_country, rc_cc, rc_mpc, rc_bw, rc_cap);
 }
 
@@ -716,6 +716,27 @@ static void run_wl_post_ap_tune(uint8_t ch)
     log_wl_chanspec("ap_chanspec");
 }
 
+static void log_wl_cmd_one(const char *tag, const char *cmd)
+{
+    static const char *const wl_path = "/usr/bin/wl";
+    if (access(wl_path, X_OK) != 0 || !cmd) return;
+    const char *const argv_c[] = { wl_path, "-i", "wlan0", cmd, NULL };
+    if (run_cmd_wait(argv_c, "/tmp/zvp_net/wl.log", 1000) == 0) {
+        log_file_tail(tag, "/tmp/zvp_net/wl.log");
+    }
+}
+
+static void log_wl_link_stats(const char *prefix)
+{
+    char tag[48];
+    snprintf(tag, sizeof(tag), "%s_chanspec", prefix); log_wl_cmd_one(tag, "chanspec");
+    snprintf(tag, sizeof(tag), "%s_rate", prefix);     log_wl_cmd_one(tag, "rate");
+    snprintf(tag, sizeof(tag), "%s_nrate", prefix);    log_wl_cmd_one(tag, "nrate");
+    snprintf(tag, sizeof(tag), "%s_rssi", prefix);     log_wl_cmd_one(tag, "rssi");
+    snprintf(tag, sizeof(tag), "%s_noise", prefix);    log_wl_cmd_one(tag, "noise");
+    snprintf(tag, sizeof(tag), "%s_txpwr1", prefix);   log_wl_cmd_one(tag, "txpwr1");
+}
+
 static void run_wl_post_sta_tune(void)
 {
     static const char *const wl_path = "/usr/bin/wl";
@@ -725,8 +746,14 @@ static void run_wl_post_sta_tune(void)
     int rc_pm = run_cmd_wait(argv_pm, "/tmp/zvp_net/wl.log", 1000);
     const char *const argv_mpc[] = { wl_path, "-i", "wlan0", "mpc", "0", NULL };
     int rc_mpc = run_cmd_wait(argv_mpc, "/tmp/zvp_net/wl.log", 1000);
-    zvp_logf("[share] wl post STA PM=0(%d) mpc=0(%d)", rc_pm, rc_mpc);
-    log_wl_chanspec("sta_chanspec");
+    const char *const argv_fb[] = { wl_path, "-i", "wlan0", "frameburst", "1", NULL };
+    int rc_fb = run_cmd_wait(argv_fb, "/tmp/zvp_net/wl.log", 1000);
+    const char *const argv_roam[] = { wl_path, "-i", "wlan0", "roam_off", "1", NULL };
+    int rc_roam = run_cmd_wait(argv_roam, "/tmp/zvp_net/wl.log", 1000);
+    zvp_logf("[share] wl post STA PM=0(%d) mpc=0(%d) fb=1(%d) roam_off=1(%d)",
+             rc_pm, rc_mpc, rc_fb, rc_roam);
+    log_wl_cmd_one("sta_dynamic_bw", "dynamic_bw");
+    log_wl_link_stats("sta");
 }
 
 static int load_custom_kmods(fn_get_bcmdhd_args_t fn_args, bool ap_mode)
@@ -938,6 +965,9 @@ static int share_plat_wifi_down_ex(bool allow_fork)
 {
     pthread_mutex_lock(&s_wifi_lock);
     int wait_steps = allow_fork ? 12 : 4;
+    if (allow_fork && s_started_by_us && has_net_if("wlan0")) {
+        log_wl_link_stats("sta_end");
+    }
     stop_pump_daemon(allow_fork);
     kill_managed_pid_ex(&s_dhcpd_pid, "dhcpd", wait_steps);
     kill_managed_pid_ex(&s_wpa_pid, "wpa_supplicant", wait_steps);
