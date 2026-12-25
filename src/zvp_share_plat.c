@@ -683,14 +683,14 @@ static void run_wl_preinit(void)
 
     const char *const argv_mpc[] = { wl_path, "-i", "wlan0", "mpc", "0", NULL };
     int rc_mpc = run_cmd_wait(argv_mpc, "/tmp/zvp_net/wl.log", 1500);
-    const char *const argv_bw[] = { wl_path, "-i", "wlan0", "dynamic_bw", "0", NULL };
+    const char *const argv_bw[] = { wl_path, "-i", "wlan0", "dynamic_bw", "1", NULL };
     int rc_bw = run_cmd_wait(argv_bw, "/tmp/zvp_net/wl.log", 1500);
     const char *const argv_cap0[] = { wl_path, "-i", "wlan0", "bw_cap", "5g", NULL };
     (void)run_cmd_wait(argv_cap0, "/tmp/zvp_net/wl.log", 1000);
     log_file_tail("wl_bwcap5g_before", "/tmp/zvp_net/wl.log");
     const char *const argv_cap7[] = { wl_path, "-i", "wlan0", "bw_cap", "5g", "7", NULL };
     int rc_cap = run_cmd_wait(argv_cap7, "/tmp/zvp_net/wl.log", 1000);
-    zvp_logf("[share] wl country=%s(%d) mpc=0(%d) dyn_bw=0(%d) bw_cap5g=7(%d)",
+    zvp_logf("[share] wl country=%s(%d) mpc=0(%d) dyn_bw=%d bw_cap5g=7(%d)",
              s_active_country, rc_cc, rc_mpc, rc_bw, rc_cap);
 }
 
@@ -746,13 +746,10 @@ static void run_wl_post_sta_tune(void)
     int rc_pm = run_cmd_wait(argv_pm, "/tmp/zvp_net/wl.log", 1000);
     const char *const argv_mpc[] = { wl_path, "-i", "wlan0", "mpc", "0", NULL };
     int rc_mpc = run_cmd_wait(argv_mpc, "/tmp/zvp_net/wl.log", 1000);
-    const char *const argv_fb[] = { wl_path, "-i", "wlan0", "frameburst", "1", NULL };
-    int rc_fb = run_cmd_wait(argv_fb, "/tmp/zvp_net/wl.log", 1000);
     const char *const argv_roam[] = { wl_path, "-i", "wlan0", "roam_off", "1", NULL };
     int rc_roam = run_cmd_wait(argv_roam, "/tmp/zvp_net/wl.log", 1000);
-    zvp_logf("[share] wl post STA PM=0(%d) mpc=0(%d) fb=1(%d) roam_off=1(%d)",
-             rc_pm, rc_mpc, rc_fb, rc_roam);
-    log_wl_cmd_one("sta_dynamic_bw", "dynamic_bw");
+    zvp_logf("[share] wl post STA PM=0(%d) mpc=0(%d) roam_off=1(%d)",
+             rc_pm, rc_mpc, rc_roam);
     log_wl_link_stats("sta");
 }
 
