@@ -14,7 +14,7 @@ __asm__(".symver dlsym, dlsym@GLIBC_2.4");
 
 #define ZVP_FTP_QUEUE_CAP    512u
 #define ZVP_FTP_KNOWN_MAX    ZVP_SHARE_MAX_MEDIA
-#define ZVP_FTP_WORKERS      3u
+#define ZVP_FTP_WORKERS      2u
 #define ZVP_FTP_RING_MAX     2u
 #define ZVP_FTP_RA_BUF_SZ    (512u * 1024u)
 #define ZVP_FTP_RA_BUF_FB_SZ (256u * 1024u)
@@ -80,6 +80,7 @@ typedef struct ftp_worker_state {
     char             last_user[48];
     char             last_pass[48];
     bool             last_epsv;
+    char             cur_path[96];
     uint8_t         *buf[ZVP_FTP_RING_MAX];
     size_t           len[ZVP_FTP_RING_MAX];
     uint32_t         slots;
@@ -248,10 +249,20 @@ static bool queue_contains_locked(const char *path)
     return false;
 }
 
+static bool is_path_inflight_locked(const char *path)
+{
+    for (uint32_t i = 0u; i < ZVP_FTP_WORKERS; ++i) {
+        if (s_workers[i].cur_path[0] && strcmp(s_workers[i].cur_path, path) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static int queue_push_locked(const zvp_share_media_item_t *item)
 {
     if (!s_queue || !item || !item->path[0]) return -1;
-    if (queue_contains_locked(item->path)) return 0;
+    if (queue_contains_locked(item->path) || is_path_inflight_locked(item->path)) return 0;
     if (s_q_count >= ZVP_FTP_QUEUE_CAP) return -ENOSPC;
     s_queue[s_q_tail] = *item;
     s_q_tail = (s_q_tail + 1u) % ZVP_FTP_QUEUE_CAP;
@@ -855,6 +866,7 @@ static void *ftp_worker_loop(void *arg)
                 s_burst_files = 0u;
             }
             s_ftp_inflight++;
+            snprintf(ws->cur_path, sizeof(ws->cur_path), "%s", item.path);
             ctx->ftp_uploading = true;
         }
         pthread_mutex_unlock(&s_ftp_lock);
@@ -884,6 +896,7 @@ static void *ftp_worker_loop(void *arg)
             bool log_burst = false;
 
             pthread_mutex_lock(&s_ftp_lock);
+            ws->cur_path[0] = '\0';
             if (s_ftp_inflight > 0u) s_ftp_inflight--;
             ctx->ftp_uploading = (s_ftp_inflight > 0u);
             if (!ctx->ftp_uploading) ctx->ftp_cur_file[0] = '\0';
@@ -1014,10 +1027,6 @@ void zvp_share_ftp_stop(void)
             }
         }
         s_ftp_running = false;
-    }
-    if (s_ftp_ctx) {
-        s_ftp_ctx->ftp_uploading = false;
-        s_ftp_ctx->ftp_cur_file[0] = '\0';
     }
     pthread_mutex_lock(&s_ftp_lock);
     s_q_head = 0u;
