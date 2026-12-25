@@ -1671,16 +1671,25 @@ static int share_plat_wifi_up(const zvp_share_config_t *cfg,
     if (!cfg) return -EINVAL;
     pthread_mutex_lock(&s_wifi_lock);
 
-    /* 借鉴 zvp_wifi_shell.c：若原厂 Wi-Fi 已连接并获得局域网 IPv4，STA 模式下直接复用 */
+    /* 借鉴 zvp_wifi_shell.c：若原厂 Wi-Fi 已连接并获得局域网 IPv4，STA 模式下直接复用；
+     * 但若已配置目标 STA SSID 且检测到的只是原厂 Wi-Fi Direct (p2p*) AP 接口，则不可复用，
+     * 先安全卸载驱动再走 wlan0 STA 连接目标热点。 */
     if (cfg->wifi_mode == ZVP_SHARE_WIFI_STA) {
         char ex_ip[32] = { 0 }, ex_if[24] = { 0 };
         if (!s_started_by_us && detect_existing_ipv4(ex_ip, sizeof(ex_ip), ex_if, sizeof(ex_if))) {
-            snprintf(out_ip, ip_cap, "%s", ex_ip);
-            snprintf(out_ssid, ssid_cap, "%s", cfg->sta_ssid[0] ? cfg->sta_ssid : ex_if);
-            zvp_logf("[share] reusing existing Wi-Fi %s (%s)", ex_if, ex_ip);
-            pthread_mutex_unlock(&s_wifi_lock);
-            share_upm_acquire_no_sleep();
-            return 0;
+            bool is_p2p = (strncmp(ex_if, "p2p", 3) == 0);
+            if (!(is_p2p && cfg->sta_ssid[0] != '\0')) {
+                snprintf(out_ip, ip_cap, "%s", ex_ip);
+                snprintf(out_ssid, ssid_cap, "%s", cfg->sta_ssid[0] ? cfg->sta_ssid : ex_if);
+                zvp_logf("[share] reusing existing Wi-Fi %s (%s)", ex_if, ex_ip);
+                pthread_mutex_unlock(&s_wifi_lock);
+                share_upm_acquire_no_sleep();
+                return 0;
+            }
+            zvp_logf("[share] STA mode skipping stock %s (%s), tearing down before connecting %s",
+                     ex_if, ex_ip, cfg->sta_ssid);
+            (void)hw_power_down_wifi(true);
+            usleep(200000);
         }
     }
 
