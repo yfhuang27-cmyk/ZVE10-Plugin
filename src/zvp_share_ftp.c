@@ -1582,8 +1582,8 @@ void zvp_share_ftp_note_photo_open_fh(const char *path, int mode, int fh)
     if (!path || (mode & 2) == 0 || fh < 0) return;
     size_t plen = 0u;
     if (!hook_is_dcim_jpg_path(path, &plen)) return;
-    /* Avoid claiming a doomed RAM slot (and opening a 0-byte STOR) when >6MB of 16MB budget is still held */
-    if (__atomic_load_n(&s_ram_used_bytes, __ATOMIC_RELAXED) > (6u * 1024u * 1024u)) return;
+    /* Only claim a RAM slot when >=13MB of the 16MB budget is free (avoids doomed 0-byte STORs on 13MB JPGs) */
+    if (__atomic_load_n(&s_ram_used_bytes, __ATOMIC_RELAXED) > (3u * 1024u * 1024u)) return;
 
     char norm[ZVP_FTP_HOOK_MAX];
     ram_normalize_path(path, norm, sizeof(norm));
@@ -1940,6 +1940,7 @@ static int ram_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     uint64_t t_send0 = zvp_monotonic_ms();
     uint64_t t_ctrl_ms = t_send0 - t_zc0;
     uint64_t wait_ms = 0u, stat_ms = 0u, exact_size = 0u;
+    const char *stat_src = "none";
     uint64_t sent_bytes = 0u;
     bool ok = true;
     uint32_t chunks_seen = 0u;
@@ -1992,18 +1993,44 @@ static int ram_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
             break;
         }
         if (is_closed && exact_size == 0u) {
-            /* File closed: query exact FAT32 size once (zero data read) to strip <32KB sector pad */
+            /* Fast-path: check if the last <=32KB cluster tail is zero-padded right after JPEG EOI (FF D9) */
             uint64_t ts0 = zvp_monotonic_ms();
-            for (int st = 0; st < 4 && !s_ftp_stop; ++st) {
-                uint64_t sz = 0u;
-                if (ctx->ops.stat_path && ctx->ops.stat_path(slot->path, &sz, NULL) == 0 &&
-                    sz > 0u && sz <= total_written && (total_written - sz) <= 262144u) {
-                    exact_size = sz;
-                    break;
+            uint64_t eoi_sz = 0u;
+            pthread_mutex_lock(&s_ram_lock);
+            if (slot->tail && slot->tail->len >= 2u && slot->tail->off < slot->tail->len) {
+                const uint8_t *tb = slot->tail->data + slot->tail->off;
+                size_t tl = slot->tail->len - slot->tail->off;
+                size_t max_pad = (tl < 32768u) ? tl : 32768u;
+                size_t k = tl;
+                while (k > tl - max_pad && tb[k - 1u] == 0x00u) {
+                    k--;
                 }
-                usleep(20000);
+                if (k >= 2u && tb[k - 2u] == 0xFFu && tb[k - 1u] == 0xD9u) {
+                    size_t pad = tl - k;
+                    if (pad < total_written && pad <= 32768u) {
+                        eoi_sz = total_written - (uint64_t)pad;
+                    }
+                }
             }
-            stat_ms = zvp_monotonic_ms() - ts0;
+            pthread_mutex_unlock(&s_ram_lock);
+            if (eoi_sz >= sent_bytes && eoi_sz > 0u) {
+                exact_size = eoi_sz;
+                stat_src = "eoi";
+                stat_ms = zvp_monotonic_ms() - ts0;
+            } else {
+                /* Fallback: query exact FAT32 size once (zero data read) to strip <32KB sector pad */
+                for (int st = 0; st < 4 && !s_ftp_stop; ++st) {
+                    uint64_t sz = 0u;
+                    if (ctx->ops.stat_path && ctx->ops.stat_path(slot->path, &sz, NULL) == 0 &&
+                        sz > 0u && sz <= total_written && (total_written - sz) <= 262144u) {
+                        exact_size = sz;
+                        stat_src = "fs";
+                        break;
+                    }
+                    usleep(20000);
+                }
+                stat_ms = zvp_monotonic_ms() - ts0;
+            }
             if (exact_size == 0u || exact_size < sent_bytes) {
                 zvp_logf("[share] ftp[w%u] RAM stat mismatch %s (exact=%llu written=%llu sent=%llu)",
                          (unsigned)ws->wid, slot->name,
@@ -2092,11 +2119,11 @@ static int ram_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     uint32_t kbps = (uint32_t)((sent_bytes * 1000u) / (dt * 1024u));
     __atomic_store_n(&ctx->ftp_last_kbps, kbps, __ATOMIC_RELAXED);
     if (out_sent_bytes) *out_sent_bytes = sent_bytes;
-    zvp_logf("[share] ftp[w%u] uploaded %s (%lluB in %llums, %uKB/s) [RAM zc=1 ctrl=%llums send=%llums r226=%llums stat=%llums wait=%llums chunks=%u peak=%uKB e2e=%llums] -> %s",
+    zvp_logf("[share] ftp[w%u] uploaded %s (%lluB in %llums, %uKB/s) [RAM zc=1 ctrl=%llums send=%llums r226=%llums stat=%llums(%s) wait=%llums chunks=%u peak=%uKB e2e=%llums] -> %s",
              (unsigned)ws->wid, slot->name, (unsigned long long)sent_bytes,
              (unsigned long long)dt, (unsigned)kbps,
              (unsigned long long)t_ctrl_ms, (unsigned long long)t_send_ms,
-             (unsigned long long)t_reply_ms, (unsigned long long)stat_ms,
+             (unsigned long long)t_reply_ms, (unsigned long long)stat_ms, stat_src,
              (unsigned long long)wait_ms, (unsigned)chunks_seen,
              (unsigned)(peak_bytes / 1024u), (unsigned long long)e2e, url);
     return 0;
