@@ -742,7 +742,7 @@ static void log_wl_link_stats(const char *prefix)
 {
     static const char *const wl_path = "/usr/bin/wl";
     if (access(wl_path, X_OK) != 0) return;
-    /* 单次 shell 合并 6 次 wl 查询，省去 ~0.8-0.9s fork/exec 开销 */
+    /* 单次 shell 合并全部 wl 查询，直接确认 PM/重传/速率 */
     const char *const argv_batch[] = {
         "/bin/sh", "-c",
         "W=/usr/bin/wl; echo -n 'cs='; $W -i wlan0 chanspec 2>/dev/null; "
@@ -750,10 +750,13 @@ static void log_wl_link_stats(const char *prefix)
         "echo -n 'nrate='; $W -i wlan0 nrate 2>/dev/null; "
         "echo -n 'rssi='; $W -i wlan0 rssi 2>/dev/null; "
         "echo -n 'noise='; $W -i wlan0 noise 2>/dev/null; "
+        "echo -n 'PM='; $W -i wlan0 PM 2>/dev/null; "
+        "echo -n 'pm2='; $W -i wlan0 pm2_sleep_ret 2>/dev/null; "
+        "echo -n 'mpc='; $W -i wlan0 mpc 2>/dev/null; "
         "echo -n 'sgi='; $W -i wlan0 sgi_tx 2>/dev/null; "
-        "echo -n 'mpdu='; $W -i wlan0 ampdu_mpdu 2>/dev/null; "
         "echo -n 'ba='; $W -i wlan0 ampdu_ba_wsize 2>/dev/null; "
-        "echo -n 'txpwr='; $W -i wlan0 txpwr1 2>/dev/null",
+        "echo -n 'roam='; $W -i wlan0 roam_off 2>/dev/null; "
+        "$W -i wlan0 counters 2>/dev/null | grep -o -E 'txframe [0-9]+|txretrans [0-9]+|txfail [0-9]+|txnoack [0-9]+|rxbadfcs [0-9]+|rxbadplcp [0-9]+|rxcrsglitch [0-9]+'",
         NULL
     };
     if (run_cmd_wait(argv_batch, "/tmp/zvp_net/wl.log", 2000) == 0) {
@@ -763,6 +766,24 @@ static void log_wl_link_stats(const char *prefix)
     }
 }
 
+void zvp_share_plat_log_wl_diag(const char *tag)
+{
+    log_wl_link_stats(tag ? tag : "diag");
+}
+
+/* Re-apply PM=0 (and pm2_sleep_ret=2000) because bcmdhd/wpa_supplicant reverts PM=0 -> PM=2 (Fast-PS) */
+void zvp_share_plat_enforce_pm0(void)
+{
+    static const char *const wl_path = "/usr/bin/wl";
+    if (access(wl_path, X_OK) != 0) return;
+    const char *const argv_pm[] = {
+        "/bin/sh", "-c",
+        "/usr/bin/wl -i wlan0 PM 0 2>/dev/null; /usr/bin/wl -i wlan0 pm2_sleep_ret 2000 2>/dev/null",
+        NULL
+    };
+    (void)run_cmd_wait(argv_pm, "/tmp/zvp_net/wl_pm.log", 800);
+}
+
 static void run_wl_post_sta_tune(void)
 {
     static const char *const wl_path = "/usr/bin/wl";
@@ -770,8 +791,9 @@ static void run_wl_post_sta_tune(void)
 
     const char *const argv_tune[] = {
         "/bin/sh", "-c",
-        "/usr/bin/wl -i wlan0 PM 0; /usr/bin/wl -i wlan0 mpc 0; "
-        "/usr/bin/wl -i wlan0 roam_off 1; /usr/bin/wl -i wlan0 sgi_tx 1 2>/dev/null",
+        "/usr/bin/wl -i wlan0 PM 0; /usr/bin/wl -i wlan0 pm2_sleep_ret 2000 2>/dev/null; "
+        "/usr/bin/wl -i wlan0 mpc 0; /usr/bin/wl -i wlan0 roam_off 1; "
+        "/usr/bin/wl -i wlan0 sgi_tx 1 2>/dev/null; /usr/bin/wl -i wlan0 PM 0",
         NULL
     };
     int rc_tune = run_cmd_wait(argv_tune, "/tmp/zvp_net/wl.log", 2000);
