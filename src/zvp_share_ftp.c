@@ -1984,6 +1984,10 @@ static int ram_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     size_t peak_bytes = 0u;
     uint64_t last_ui_ms = t_send0;
 
+    /* Match zc_perform_upload: serialize whole-file bulk TX across w0/w1 so two overlapping RAM STORs
+     * never interleave and trigger OpenList GOMAXPROCS=1 stalls (e.g. _DSC3571 r226=10s). */
+    pthread_mutex_lock(&s_tx_lock);
+
     while (!s_ftp_stop) {
         ftp_ram_chunk_t *ch = NULL;
         size_t to_send = 0u;
@@ -2083,9 +2087,7 @@ static int ram_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
         }
         if (!ch || to_send == 0u) continue;
 
-        pthread_mutex_lock(&s_tx_lock);
         int sr = zc_send_all(dfd, ch->data + ch->off, to_send);
-        pthread_mutex_unlock(&s_tx_lock);
         if (sr != 0) {
             ok = false;
             break;
@@ -2132,6 +2134,7 @@ static int ram_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
         (void)s_ftp_fn_sso(dfd, IPPROTO_TCP, TCP_CORK, &zero, (socklen_t)sizeof(zero));
     }
     (void)close(dfd);
+    pthread_mutex_unlock(&s_tx_lock);
     uint64_t t_send_ms = zvp_monotonic_ms() - t_send0;
 
     if (!ok) {
