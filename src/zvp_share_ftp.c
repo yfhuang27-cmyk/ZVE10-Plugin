@@ -1305,47 +1305,156 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     return crc;
 }
 
-static void seed_baseline_paths(zvp_share_ctx_t *ctx)
+/* Fsys_Open 写模式零阻塞事件队列：FTP 自动推送启用时即拍即传，彻底免扫盘 */
+#define ZVP_FTP_HOOK_CAP  64u
+#define ZVP_FTP_HOOK_MAX  128u
+
+static struct {
+    volatile int lock;
+    uint32_t head;
+    uint32_t tail;
+    uint32_t count;
+    char paths[ZVP_FTP_HOOK_CAP][ZVP_FTP_HOOK_MAX];
+} g_ftp_hook_q;
+
+static volatile int s_ftp_auto_active = 0;
+
+static bool hook_ascii_ieq4(const char *a, const char *b)
 {
-    if (!ctx || !ctx->ops.scan_dcim) return;
-    s_scan_vec.count = 0u;
-    if (ctx->ops.scan_dcim(&s_scan_vec, ZVP_SHARE_MAX_MEDIA) == 0) {
-        pthread_mutex_lock(&s_ftp_lock);
-        for (uint32_t i = 0u; i < s_scan_vec.count; ++i) {
-            list_add_path(&s_seen_paths, &s_seen_count, &s_seen_cap, s_scan_vec.items[i].path);
-        }
-        pthread_mutex_unlock(&s_ftp_lock);
+    for (int i = 0; i < 4; ++i) {
+        unsigned char ca = (unsigned char)a[i];
+        unsigned char cb = (unsigned char)b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+        if (ca != cb) return false;
     }
+    return true;
 }
 
-extern int zvp_share_plat_scan_latest_photos(zvp_share_media_vec_t *io_vec, uint32_t max_items,
-                                             const char *cached_dir, char *out_dir, size_t out_dir_cap)
-    __attribute__((weak));
+static bool hook_is_dcim_photo_path(const char *path)
+{
+    if (!path || !path[0]) return false;
+    size_t n = strlen(path);
+    if (n < 9u || n >= ZVP_FTP_HOOK_MAX) return false;
+    bool ext_ok = hook_ascii_ieq4(path + n - 4u, ".jpg") ||
+                  hook_ascii_ieq4(path + n - 4u, ".arw") ||
+                  (n >= 10u && (path[n - 5u] == '.') &&
+                   hook_ascii_ieq4(path + n - 4u, "jpeg"));
+    if (!ext_ok) return false;
+    for (size_t i = 0u; i + 5u < n; ++i) {
+        if ((i == 0u || path[i - 1u] == '/' || path[i - 1u] == '\\') &&
+            hook_ascii_ieq4(path + i, "dcim") &&
+            (path[i + 4u] == '/' || path[i + 4u] == '\\')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void zvp_share_ftp_note_photo_write(const char *path, int mode)
+{
+    /* Fsys_Open mode: bit1 (0x02) = 写；典型 6 = write|create；未开启 FTP 自动推时 1 条指令返回 */
+    if (!__atomic_load_n(&s_ftp_auto_active, __ATOMIC_RELAXED)) return;
+    if (!path || (mode & 2) == 0) return;
+    if (!hook_is_dcim_photo_path(path)) return;
+
+    while (__sync_lock_test_and_set(&g_ftp_hook_q.lock, 1)) {
+    }
+    if (g_ftp_hook_q.count >= ZVP_FTP_HOOK_CAP) {
+        g_ftp_hook_q.head = (g_ftp_hook_q.head + 1u) % ZVP_FTP_HOOK_CAP;
+        g_ftp_hook_q.count--;
+    }
+    uint32_t idx = g_ftp_hook_q.tail;
+    snprintf(g_ftp_hook_q.paths[idx], ZVP_FTP_HOOK_MAX, "%s", path);
+    g_ftp_hook_q.tail = (idx + 1u) % ZVP_FTP_HOOK_CAP;
+    g_ftp_hook_q.count++;
+    __sync_lock_release(&g_ftp_hook_q.lock);
+}
+
+static bool hook_pop_photo(char *out_path, size_t cap)
+{
+    if (!out_path || cap == 0u) return false;
+    bool ok = false;
+    while (__sync_lock_test_and_set(&g_ftp_hook_q.lock, 1)) {
+    }
+    if (g_ftp_hook_q.count > 0u) {
+        snprintf(out_path, cap, "%s", g_ftp_hook_q.paths[g_ftp_hook_q.head]);
+        g_ftp_hook_q.head = (g_ftp_hook_q.head + 1u) % ZVP_FTP_HOOK_CAP;
+        g_ftp_hook_q.count--;
+        ok = true;
+    }
+    __sync_lock_release(&g_ftp_hook_q.lock);
+    return ok;
+}
+
+static void hook_reset_queue(void)
+{
+    while (__sync_lock_test_and_set(&g_ftp_hook_q.lock, 1)) {
+    }
+    g_ftp_hook_q.head = 0u;
+    g_ftp_hook_q.tail = 0u;
+    g_ftp_hook_q.count = 0u;
+    __sync_lock_release(&g_ftp_hook_q.lock);
+}
 
 static void *ftp_scan_loop(void *arg)
 {
     zvp_share_ctx_t *ctx = (zvp_share_ctx_t *)arg;
-    zvp_logf("[share] ftp scanner ready");
-    seed_baseline_paths(ctx);
+    /* 即拍即传事件驱动模式：免启动全卡 baseline 扫盘（省 ~6.3s），免拍摄期扫卡抢 SD 锁 */
+    zvp_logf("[share] ftp instant watcher ready (zero-scan Fsys_Open hook)");
 
     ftp_pending_item_t *pend = (ftp_pending_item_t *)calloc(ZVP_FTP_PENDING_MAX, sizeof(*pend));
     uint32_t pend_cnt = 0u;
-    uint64_t last_scan_ms = 0u;
-    uint64_t last_dir_refresh_ms = 0u;
-    uint64_t last_scan_dur_ms = 0u;
-    char cached_dir[64] = { 0 };
 
     while (!s_ftp_stop) {
-        if (!ctx || !ctx->ops.scan_dcim || !ctx->cfg.ftp_enabled ||
-            !ctx->cfg.ftp_auto_push || !ctx->cfg.ftp_url[0]) {
+        bool active = (ctx && ctx->cfg.ftp_enabled && ctx->cfg.ftp_auto_push && ctx->cfg.ftp_url[0] != '\0');
+        __atomic_store_n(&s_ftp_auto_active, active ? 1 : 0, __ATOMIC_RELAXED);
+        if (!active) {
             pend_cnt = 0u;
-            usleep(250000);
+            hook_reset_queue();
+            usleep(200000);
             continue;
         }
 
-        /* Step A: 整批并行校验待稳定新图（只 sleep 一次 120ms，替代旧版逐张串行 450ms） */
+        /* Step 1: 零 I/O 排空 Fsys_Open 写事件队列，毫秒级捕获新拍照片 */
+        char raw_path[ZVP_FTP_HOOK_MAX];
+        uint64_t t_now = zvp_monotonic_ms();
+        while (!s_ftp_stop && hook_pop_photo(raw_path, sizeof(raw_path))) {
+            for (char *p = raw_path; *p; ++p) {
+                if (*p == '\\') *p = '/';
+            }
+            const char *slash = strrchr(raw_path, '/');
+            const char *fname = slash ? (slash + 1) : raw_path;
+            zvp_share_media_kind_t kind = zvp_share_classify_media(fname);
+            if (kind == ZVP_MEDIA_OTHER) continue;
+            if (!zvp_share_ftp_should_push_kind(&ctx->cfg, kind)) continue;
+
+            pthread_mutex_lock(&s_ftp_lock);
+            bool skip = list_contains_path(s_seen_paths, s_seen_count, raw_path) ||
+                        list_contains_path(s_sent_paths, s_sent_count, raw_path) ||
+                        queue_contains_locked(raw_path) ||
+                        is_path_inflight_locked(raw_path);
+            pthread_mutex_unlock(&s_ftp_lock);
+            if (skip) continue;
+
+            if (pend && pend_cnt < ZVP_FTP_PENDING_MAX &&
+                pending_find(pend, pend_cnt, raw_path) < 0) {
+                zvp_share_media_item_t *it = &pend[pend_cnt].item;
+                memset(it, 0, sizeof(*it));
+                snprintf(it->path, sizeof(it->path), "%s", raw_path);
+                snprintf(it->name, sizeof(it->name), "%s", fname);
+                it->kind = (uint8_t)kind;
+                it->size_bytes = 0u;
+                pend[pend_cnt].last_sz = 0u;
+                pend[pend_cnt].tries = 0u;
+                pend[pend_cnt].first_ms = t_now;
+                pend_cnt++;
+            }
+        }
+
+        /* Step 2: 整批并行 stat_path 校验落盘完成（需连续两次非零且相等，绝不推 0B/半截文件） */
         if (pend && pend_cnt > 0u && ctx->ops.stat_path) {
-            usleep(120000);
+            usleep(100000);
             if (s_ftp_stop) break;
             zvp_share_media_item_t ready_items[ZVP_FTP_PENDING_MAX];
             uint32_t ready_tries[ZVP_FTP_PENDING_MAX];
@@ -1357,7 +1466,7 @@ static void *ftp_scan_loop(void *arg)
             for (uint32_t i = 0u; i < pend_cnt; ++i) {
                 uint64_t sz2 = 0u;
                 int src = ctx->ops.stat_path(pend[i].item.path, &sz2, NULL);
-                if (src == 0 && sz2 > 0u && sz2 == pend[i].last_sz) {
+                if (src == 0 && sz2 > 0u && pend[i].last_sz > 0u && sz2 == pend[i].last_sz) {
                     pend[i].item.size_bytes = sz2;
                     ready_tries[ready_cnt] = pend[i].tries + 1u;
                     ready_items[ready_cnt++] = pend[i].item;
@@ -1366,13 +1475,12 @@ static void *ftp_scan_loop(void *arg)
                     continue;
                 }
                 pend[i].tries++;
-                if (src != 0 || pend[i].tries >= 25u) {
-                    pthread_mutex_lock(&s_ftp_lock);
-                    list_add_path(&s_seen_paths, &s_seen_count, &s_seen_cap, pend[i].item.path);
-                    pthread_mutex_unlock(&s_ftp_lock);
+                if (pend[i].tries >= 40u) {
+                    zvp_logf("[share] ftp hook timeout drop %s (last_sz=%llu rc=%d)",
+                             pend[i].item.name, (unsigned long long)pend[i].last_sz, src);
                     continue;
                 }
-                if (sz2 > 0u) pend[i].last_sz = sz2;
+                if (src == 0 && sz2 > 0u) pend[i].last_sz = sz2;
                 if (write_idx != i) pend[write_idx] = pend[i];
                 write_idx++;
             }
@@ -1388,63 +1496,21 @@ static void *ftp_scan_loop(void *arg)
                 }
                 pthread_mutex_unlock(&s_ftp_lock);
                 for (uint32_t i = 0u; i < ready_cnt; ++i) {
-                    zvp_logf("[share] ftp auto-enqueued new photo: %s (%lluB, stab=%llums, tries=%u, scan=%llums, batch=%u)",
+                    zvp_logf("[share] ftp instant enqueue: %s (%lluB, wait=%llums, tries=%u, batch=%u, src=hook)",
                              ready_items[i].name, (unsigned long long)ready_items[i].size_bytes,
                              (unsigned long long)max_wait_ms, (unsigned)ready_tries[i],
-                             (unsigned long long)last_scan_dur_ms, (unsigned)ready_cnt);
+                             (unsigned)ready_cnt);
                 }
             }
-        }
-
-        /* Step B: 仅在空闲无在途上传时增量快扫最新 DCIM 目录，跳过视频和旧目录避免饿死读卡 */
-        uint64_t now = zvp_monotonic_ms();
-        bool busy = (ctx->ftp_uploading || s_q_count > 0u);
-        if (!busy && pend_cnt == 0u && now - last_scan_ms >= 500u) {
-            last_scan_ms = now;
-            s_scan_vec.count = 0u;
-            uint64_t ts0 = zvp_monotonic_ms();
-            int scan_rc = -ENOSYS;
-            if (zvp_share_plat_scan_latest_photos) {
-                const char *hint = (cached_dir[0] && (now - last_dir_refresh_ms < 30000u)) ? cached_dir : NULL;
-                if (!hint) last_dir_refresh_ms = now;
-                scan_rc = zvp_share_plat_scan_latest_photos(&s_scan_vec, ZVP_SHARE_MAX_MEDIA,
-                                                            hint, cached_dir, sizeof(cached_dir));
-            }
-            if (scan_rc != 0) {
-                cached_dir[0] = '\0';
-                scan_rc = ctx->ops.scan_dcim(&s_scan_vec, ZVP_SHARE_MAX_MEDIA);
-            }
-            last_scan_dur_ms = zvp_monotonic_ms() - ts0;
-            if (scan_rc == 0 && s_scan_vec.count > 0u) {
-                uint32_t cnt = s_scan_vec.count;
-                zvp_share_sort_media_desc(s_scan_vec.items, cnt);
-                uint64_t t_found = zvp_monotonic_ms();
-                for (int idx = (int)cnt - 1; idx >= 0 && !s_ftp_stop; --idx) {
-                    const zvp_share_media_item_t *cand = &s_scan_vec.items[idx];
-                    if (!zvp_share_ftp_should_push_kind(&ctx->cfg, (zvp_share_media_kind_t)cand->kind)) continue;
-                    pthread_mutex_lock(&s_ftp_lock);
-                    bool seen = list_contains_path(s_seen_paths, s_seen_count, cand->path);
-                    pthread_mutex_unlock(&s_ftp_lock);
-                    if (seen) continue;
-                    if (pend && pend_cnt < ZVP_FTP_PENDING_MAX &&
-                        pending_find(pend, pend_cnt, cand->path) < 0) {
-                        pend[pend_cnt].item = *cand;
-                        pend[pend_cnt].last_sz = cand->size_bytes;
-                        pend[pend_cnt].tries = 0u;
-                        pend[pend_cnt].first_ms = t_found;
-                        pend_cnt++;
-                    }
-                }
-            }
-        }
-
-        if (pend_cnt == 0u) {
-            usleep(120000);
+        } else {
+            usleep(40000);
         }
     }
 
+    __atomic_store_n(&s_ftp_auto_active, 0, __ATOMIC_RELAXED);
+    hook_reset_queue();
     if (pend) free(pend);
-    zvp_logf("[share] ftp scanner exited");
+    zvp_logf("[share] ftp instant watcher exited");
     return NULL;
 }
 
@@ -1640,6 +1706,8 @@ int zvp_share_ftp_start(zvp_share_ctx_t *ctx)
 void zvp_share_ftp_stop(void)
 {
     s_ftp_stop = true;
+    __atomic_store_n(&s_ftp_auto_active, 0, __ATOMIC_RELAXED);
+    hook_reset_queue();
     fn_pt_join_t fn_jn = (fn_pt_join_t)dlsym(RTLD_DEFAULT, "pthread_join");
     if (s_scan_started && fn_jn) {
         (void)fn_jn(s_scan_tid, NULL);
