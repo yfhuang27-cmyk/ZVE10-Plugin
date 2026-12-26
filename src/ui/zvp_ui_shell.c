@@ -398,6 +398,8 @@ void zvp_ui_refresh(zvp_ui_t *ui)
         } else {
             zvp_ui_overlay_lut_badge_refresh(ui, rt);
         }
+#elif ZVP_FEAT_FILE_SHARE
+        zvp_ui_overlay_lut_badge_refresh(ui, rt);
 #endif
         if (rt->temp_display_enabled) {
             zvp_ui_overlay_status_refresh(ui, rt);
@@ -585,7 +587,7 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #else
     bool show_share_ov = false;
 #endif
-    bool show_status = show_temp || show_awbl || show_share_ov;
+    bool show_status = show_temp || show_awbl;
 
 #if ZVP_FEAT_ASPECT
     bool show_aspect = zvp_aspect_should_display(&rt->aspect,
@@ -601,11 +603,12 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
     bool show_dial = false;
 #endif
 #if ZVP_FEAT_LUT
-    bool show_lut_badge = (!show_menu && !show_drawer && !pb_open && !show_pal && !show_dial &&
-                           rt->lut.active_sel > 0u && rt->lut.active_sel < rt->lut.num_slots);
+    bool show_lut_only = (!show_menu && !show_drawer && !pb_open && !show_pal && !show_dial &&
+                          rt->lut.active_sel > 0u && rt->lut.active_sel < rt->lut.num_slots);
 #else
-    bool show_lut_badge = false;
+    bool show_lut_only = false;
 #endif
+    bool show_lut_badge = show_lut_only || (!show_pal && !show_dial && show_share_ov);
 
     bool need_overlay = show_menu || show_drawer || show_mini || show_pal || show_pal_picker ||
                         show_aspect || show_toast || show_pb_focus || show_fb_hud || show_fbrk_hud ||
@@ -650,7 +653,7 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
                 zvp_ui_overlay_pb_focus_sync(ui, show_pb_focus, pb_x, pb_y, pb_w, pb_h);
 #endif
                 zvp_ui_overlay_status_sync(ui, show_status, rt);
-#if ZVP_FEAT_LUT
+#if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
                 zvp_ui_overlay_lut_badge_sync(ui, show_lut_badge, rt);
 #endif
                 for (int i = 0; i < (int)ZVP_PAGE_COUNT; ++i) {
@@ -666,7 +669,7 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
                 zvp_ui_overlay_pb_focus_sync(ui, show_pb_focus, pb_x, pb_y, pb_w, pb_h);
 #endif
                 zvp_ui_overlay_status_sync(ui, show_status, rt);
-#if ZVP_FEAT_LUT
+#if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
                 zvp_ui_overlay_lut_badge_sync(ui, show_lut_badge, rt);
 #endif
 #if ZVP_FEAT_ZOOM_LEVER
@@ -760,7 +763,7 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
             zvp_ui_overlay_pb_focus_sync(ui, false, 0, 0, 0, 0);
 #endif
             zvp_ui_overlay_status_sync(ui, false, rt);
-#if ZVP_FEAT_LUT
+#if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
             zvp_ui_overlay_lut_badge_sync(ui, false, rt);
 #endif
             for (int i = 0; i < (int)ZVP_PAGE_COUNT; ++i) {
@@ -773,7 +776,7 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
             zvp_ui_overlay_pb_focus_sync(ui, false, 0, 0, 0, 0);
 #endif
             zvp_ui_overlay_status_sync(ui, false, rt);
-#if ZVP_FEAT_LUT
+#if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
             zvp_ui_overlay_lut_badge_sync(ui, false, rt);
 #endif
         }

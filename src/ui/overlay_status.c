@@ -3,7 +3,9 @@
 /* ============================================================================
  * 右上角合并状态浮窗（极简无边框，按需重绘）
  *
- * 右上角单行状态浮窗（WF/UP + AWB-L + 两路温度），紧贴原厂电量图标左侧空位，取消方框背景与边框，
+ * 右上角单行状态浮窗（AWB-L + 两路温度），位于原厂电池图标正下方、右对齐 x=628；
+ * 左下角单行浮窗（当前滤镜名 · WF/UP 状态），紧贴原厂底部拍照参数栏（y=428..479）上沿。
+ * 取消方框背景与边框，用 4 向 1px 黑色文字副本描边保证可读性：
  * 取消“机身/电池”等文字标签，用颜色区分两路温度：
  *   [31.6°] [36.7°]
  *   - 机身温度：白（≥50.0°C 琥珀，≥60.0°C 红）
@@ -11,26 +13,25 @@
  * 无底色时用 4 向 1px 黑色文字副本描边保证在画面上的可读性。
  * 仅文本/颜色/位置/显隐变化时置 redraw_pending，由主循环按需渲染。
  * ========================================================================== */
-#define ZVP_OV_WIN_W      260
+#define ZVP_OV_WIN_W      264
 #define ZVP_OV_WIN_H      30
-#define ZVP_OV_WIN_Y      8
-#define ZVP_OV_WIN_RIGHT  450   /* 位于原厂右上角电池图标（x=458..628）左侧空位，留 8px 间距 */
+#define ZVP_OV_WIN_Y      42
+#define ZVP_OV_WIN_RIGHT  628   /* 原厂右上角电池图标右缘（458 + 170） */
 #define ZVP_OV_WIN_X      (ZVP_OV_WIN_RIGHT - ZVP_OV_WIN_W)
 #define ZVP_OV_TEXT_Y     5
 #define ZVP_OV_PAD_R      2
 
-#if ZVP_FEAT_LUT
-/* 左下角当前滤镜名浮窗：紧贴原厂底部拍照参数栏（y=428..479）上沿 */
+#if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
+/* 左下角滤镜名 + 无线共享/上传状态浮窗：紧贴原厂底部拍照参数栏（y=428..479）上沿 */
 #define ZVP_OV_LUT_X      12
 #define ZVP_OV_LUT_Y      398
-#define ZVP_OV_LUT_W      200
+#define ZVP_OV_LUT_W      320
 #define ZVP_OV_LUT_H      30
 #define ZVP_OV_LUT_TEXT_X 1
 #endif
 
 enum {
-    OV_SHARE = 0,
-    OV_AWBL,
+    OV_AWBL = 0,
     OV_BOX,
     OV_BATT,
     OV_ITEM_CNT
@@ -50,9 +51,17 @@ typedef struct {
     lv_obj_t *win;
     ov_item_t it[OV_ITEM_CNT];
     bool      shown;
-#if ZVP_FEAT_LUT
+#if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
     lv_obj_t *lut_win;
+#if ZVP_FEAT_LUT
     ov_item_t lut_it;
+#endif
+#if ZVP_FEAT_LUT && ZVP_FEAT_FILE_SHARE
+    ov_item_t bl_sep_it;
+#endif
+#if ZVP_FEAT_FILE_SHARE
+    ov_item_t share_it;
+#endif
     bool      lut_shown;
 #endif
     bool      pending;
@@ -107,12 +116,11 @@ void zvp_ui_overlay_status_build(zvp_ui_t *ui, lv_obj_t *scr)
     lv_obj_clear_flag(s_ov.win, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(s_ov.win, LV_OBJ_FLAG_HIDDEN);
 
-    ov_item_build(&s_ov.it[OV_SHARE], s_ov.win, ZVP_COLOR_EDIT_GREEN);
     ov_item_build(&s_ov.it[OV_AWBL], s_ov.win, ZVP_COLOR_FOCUS_AMBER);
     ov_item_build(&s_ov.it[OV_BOX], s_ov.win, ZVP_COLOR_WHITE);
     ov_item_build(&s_ov.it[OV_BATT], s_ov.win, ZVP_COLOR_EDIT_GREEN);
 
-#if ZVP_FEAT_LUT
+#if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
     s_ov.lut_win = lv_obj_create(scr);
     lv_obj_set_pos(s_ov.lut_win, ZVP_OV_LUT_X, ZVP_OV_LUT_Y);
     lv_obj_set_size(s_ov.lut_win, ZVP_OV_LUT_W, ZVP_OV_LUT_H);
@@ -127,14 +135,16 @@ void zvp_ui_overlay_status_build(zvp_ui_t *ui, lv_obj_t *scr)
     lv_obj_clear_flag(s_ov.lut_win, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(s_ov.lut_win, LV_OBJ_FLAG_HIDDEN);
 
+#if ZVP_FEAT_LUT
     ov_item_build(&s_ov.lut_it, s_ov.lut_win, ZVP_COLOR_WHITE);
-    s_ov.lut_it.last_x = ZVP_OV_LUT_TEXT_X;
-    lv_obj_set_pos(s_ov.lut_it.lbl, ZVP_OV_LUT_TEXT_X, ZVP_OV_TEXT_Y);
-    for (int k = 0; k < 4; ++k) {
-        lv_obj_set_pos(s_ov.lut_it.sh[k],
-                       ZVP_OV_LUT_TEXT_X + k_sh_dx[k],
-                       ZVP_OV_TEXT_Y + k_sh_dy[k]);
-    }
+#endif
+#if ZVP_FEAT_LUT && ZVP_FEAT_FILE_SHARE
+    ov_item_build(&s_ov.bl_sep_it, s_ov.lut_win, ZVP_COLOR_TEXT_DIS);
+    ov_set_text(&s_ov.bl_sep_it, "·");
+#endif
+#if ZVP_FEAT_FILE_SHARE
+    ov_item_build(&s_ov.share_it, s_ov.lut_win, ZVP_COLOR_EDIT_GREEN);
+#endif
 #endif
 }
 
@@ -193,7 +203,7 @@ static void ov_set_vis(ov_item_t *it, bool vis)
 
 static int32_t ov_gap(int left, int right)
 {
-    if (left == OV_SHARE || left == OV_AWBL) {
+    if (left == OV_AWBL) {
         return 8;
     }
     if (left == OV_BOX && right == OV_BATT) {
@@ -202,10 +212,10 @@ static int32_t ov_gap(int left, int right)
     return 5;
 }
 
-/* 从右向左对齐到原厂电池图标左侧；只做增量摆放，位置不变不触碰对象 */
+/* 从右向左对齐到原厂电池图标正下方右缘；只做增量摆放，位置不变不触碰对象 */
 static void ov_relayout(void)
 {
-    static const int k_order[OV_ITEM_CNT] = { OV_SHARE, OV_AWBL, OV_BOX, OV_BATT };
+    static const int k_order[OV_ITEM_CNT] = { OV_AWBL, OV_BOX, OV_BATT };
     int seq[OV_ITEM_CNT];
     int n = 0;
     int32_t total = 0;
@@ -271,44 +281,6 @@ void zvp_ui_overlay_status_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         return;
     }
 
-    /* 无线文件共享 / 边拍边推实时角标（纯 ASCII 保证字体全覆盖；关闭态完全隐藏） */
-#if ZVP_FEAT_FILE_SHARE
-    const zvp_share_ctx_t *sh = &rt->share;
-    bool sh_vis = !rt->input.playback_active &&
-                  (sh->busy || sh->state != ZVP_SHARE_OFF);
-    ov_set_vis(&s_ov.it[OV_SHARE], sh_vis);
-    if (sh_vis) {
-        char sbuf[16];
-        lv_color_t scol = ZVP_COLOR_EDIT_GREEN;
-        if (sh->state == ZVP_SHARE_ERR) {
-            snprintf(sbuf, sizeof(sbuf), "WF!");
-            scol = ZVP_COLOR_DANGER_RED;
-        } else if (sh->state == ZVP_SHARE_STARTING || sh->state == ZVP_SHARE_STOPPING || sh->busy) {
-            snprintf(sbuf, sizeof(sbuf), "WF..");
-            scol = ZVP_COLOR_FOCUS_AMBER;
-        } else if (sh->ftp_uploading) {
-            uint32_t rem = sh->ftp_queued + 1u;
-            snprintf(sbuf, sizeof(sbuf), "UP%u", (unsigned)rem);
-            scol = ZVP_COLOR_FOCUS_AMBER;
-        } else if (sh->ftp_sent_fail > 0u) {
-            snprintf(sbuf, sizeof(sbuf), "WF!%u", (unsigned)sh->ftp_sent_fail);
-            scol = ZVP_COLOR_DANGER_RED;
-        } else if (sh->ftp_sent_ok > 0u) {
-            snprintf(sbuf, sizeof(sbuf), "WF%u", (unsigned)sh->ftp_sent_ok);
-            scol = (sh->cfg.ftp_enabled && sh->cfg.ftp_auto_push)
-                       ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_WHITE;
-        } else {
-            snprintf(sbuf, sizeof(sbuf), "WF");
-            scol = (sh->cfg.ftp_enabled && sh->cfg.ftp_auto_push)
-                       ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_WHITE;
-        }
-        ov_set_text(&s_ov.it[OV_SHARE], sbuf);
-        ov_set_color(&s_ov.it[OV_SHARE], scol);
-    }
-#else
-    ov_set_vis(&s_ov.it[OV_SHARE], false);
-#endif
-
     /* AWB 锁定指示（琥珀色 "AWB-L"）与机身/电池温度数值 */
 #if ZVP_FEAT_REC_LOCK
     bool awbl_vis = !rt->input.playback_active &&
@@ -369,28 +341,121 @@ void zvp_ui_overlay_status_sync(zvp_ui_t *ui, bool show, const zvp_runtime_t *rt
     }
 }
 
-#if ZVP_FEAT_LUT
+#if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
+static void ov_bl_place(ov_item_t *it, int32_t x)
+{
+    if (!it->lbl || it->last_x == x) {
+        return;
+    }
+    it->last_x = x;
+    lv_obj_set_pos(it->lbl, x, ZVP_OV_TEXT_Y);
+    for (int k = 0; k < 4; ++k) {
+        lv_obj_set_pos(it->sh[k], x + k_sh_dx[k], ZVP_OV_TEXT_Y + k_sh_dy[k]);
+    }
+    s_ov.pending = true;
+}
+
+static int32_t ov_item_width(const ov_item_t *it)
+{
+    if (!it || !it->vis || !it->lbl) {
+        return 0;
+    }
+    const char *t = lv_label_get_text(it->lbl);
+    return t ? lv_text_get_width(t, (uint32_t)strlen(t), &zvp_font_zh18, 0) : 0;
+}
+
 void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 {
     (void)ui;
     if (!s_ov.lut_win || !rt) {
         return;
     }
+
+    bool lut_vis = false;
+#if ZVP_FEAT_LUT
     uint32_t sel = rt->lut.active_sel;
-    bool valid = (sel > 0u && sel < rt->lut.num_slots);
-    ov_set_vis(&s_ov.lut_it, valid);
-    if (!valid) {
-        return;
+    lut_vis = (sel > 0u && sel < rt->lut.num_slots);
+    ov_set_vis(&s_ov.lut_it, lut_vis);
+    if (lut_vis) {
+        const char *name = rt->lut.look_short_names[sel][0]
+                               ? rt->lut.look_short_names[sel]
+                               : zvp_lut_short_display_name(rt->lut.look_ids[sel],
+                                                            rt->lut.look_names[sel]);
+        if (!name || !name[0]) {
+            name = rt->lut.look_names[sel];
+        }
+        ov_set_text(&s_ov.lut_it, name ? name : "");
+        ov_set_color(&s_ov.lut_it, ZVP_COLOR_WHITE);
     }
-    const char *name = rt->lut.look_short_names[sel][0]
-                           ? rt->lut.look_short_names[sel]
-                           : zvp_lut_short_display_name(rt->lut.look_ids[sel],
-                                                        rt->lut.look_names[sel]);
-    if (!name || !name[0]) {
-        name = rt->lut.look_names[sel];
+#endif
+
+    bool sh_vis = false;
+#if ZVP_FEAT_FILE_SHARE
+    const zvp_share_ctx_t *sh = &rt->share;
+    sh_vis = !rt->input.playback_active &&
+             (sh->busy || sh->state != ZVP_SHARE_OFF);
+    ov_set_vis(&s_ov.share_it, sh_vis);
+    if (sh_vis) {
+        char sbuf[16];
+        lv_color_t scol = ZVP_COLOR_EDIT_GREEN;
+        if (sh->state == ZVP_SHARE_ERR) {
+            snprintf(sbuf, sizeof(sbuf), "WF!");
+            scol = ZVP_COLOR_DANGER_RED;
+        } else if (sh->state == ZVP_SHARE_STARTING || sh->state == ZVP_SHARE_STOPPING || sh->busy) {
+            snprintf(sbuf, sizeof(sbuf), "WF..");
+            scol = ZVP_COLOR_FOCUS_AMBER;
+        } else if (sh->ftp_uploading) {
+            uint32_t rem = sh->ftp_queued + 1u;
+            snprintf(sbuf, sizeof(sbuf), "UP%u", (unsigned)rem);
+            scol = ZVP_COLOR_FOCUS_AMBER;
+        } else if (sh->ftp_sent_fail > 0u) {
+            snprintf(sbuf, sizeof(sbuf), "WF!%u", (unsigned)sh->ftp_sent_fail);
+            scol = ZVP_COLOR_DANGER_RED;
+        } else if (sh->ftp_sent_ok > 0u) {
+            snprintf(sbuf, sizeof(sbuf), "WF%u", (unsigned)sh->ftp_sent_ok);
+            scol = (sh->cfg.ftp_enabled && sh->cfg.ftp_auto_push)
+                       ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_WHITE;
+        } else {
+            snprintf(sbuf, sizeof(sbuf), "WF");
+            scol = (sh->cfg.ftp_enabled && sh->cfg.ftp_auto_push)
+                       ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_WHITE;
+        }
+        ov_set_text(&s_ov.share_it, sbuf);
+        ov_set_color(&s_ov.share_it, scol);
     }
-    ov_set_text(&s_ov.lut_it, name ? name : "");
-    ov_set_color(&s_ov.lut_it, ZVP_COLOR_WHITE);
+#endif
+
+#if ZVP_FEAT_LUT && ZVP_FEAT_FILE_SHARE
+    bool sep_vis = lut_vis && sh_vis;
+    ov_set_vis(&s_ov.bl_sep_it, sep_vis);
+    if (sep_vis) {
+        ov_set_color(&s_ov.bl_sep_it, ZVP_COLOR_TEXT_DIS);
+    }
+#else
+    (void)lut_vis;
+    (void)sh_vis;
+#endif
+
+    /* 左下角单行从左向右排列：[滤镜名] · [WF/UP] */
+    int32_t x = ZVP_OV_LUT_TEXT_X;
+#if ZVP_FEAT_LUT
+    if (lut_vis) {
+        ov_bl_place(&s_ov.lut_it, x);
+        x += ov_item_width(&s_ov.lut_it);
+    }
+#endif
+#if ZVP_FEAT_LUT && ZVP_FEAT_FILE_SHARE
+    if (sep_vis) {
+        x += 6;
+        ov_bl_place(&s_ov.bl_sep_it, x);
+        x += ov_item_width(&s_ov.bl_sep_it) + 6;
+    }
+#endif
+#if ZVP_FEAT_FILE_SHARE
+    if (sh_vis) {
+        ov_bl_place(&s_ov.share_it, x);
+    }
+#endif
 }
 
 void zvp_ui_overlay_lut_badge_sync(zvp_ui_t *ui, bool show, const zvp_runtime_t *rt)
