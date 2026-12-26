@@ -21,7 +21,8 @@ __asm__(".symver dlsym, dlsym@GLIBC_2.4");
 
 #define ZVP_FTP_QUEUE_CAP    512u
 #define ZVP_FTP_KNOWN_MAX    ZVP_SHARE_MAX_MEDIA
-#define ZVP_FTP_WORKERS      2u
+#define ZVP_FTP_WORKERS      3u
+#define ZVP_FTP_MAX_SD_READ  2u
 #define ZVP_FTP_RING_MAX     4u
 #define ZVP_FTP_RA_BUF_SZ    (512u * 1024u)
 #define ZVP_FTP_RA_BUF_FB_SZ (256u * 1024u)
@@ -71,6 +72,7 @@ typedef struct ftp_read_state {
     size_t           ra_len;
     bool             eof;
     bool             pp_active;
+    bool             pp_was_active;
     size_t           pp_pos;
     uint64_t         pp_read_ms;
     uint64_t         pp_wait_ms;
@@ -129,6 +131,9 @@ typedef struct ftp_worker_state {
 
 static pthread_mutex_t    s_ftp_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t     s_q_cond = PTHREAD_COND_INITIALIZER;
+static pthread_mutex_t    s_sd_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t     s_sd_cond = PTHREAD_COND_INITIALIZER;
+static uint32_t           s_sd_active = 0u;
 static pthread_mutex_t    s_curl_load_lock = PTHREAD_MUTEX_INITIALIZER;
 static ftp_worker_state_t s_workers[ZVP_FTP_WORKERS];
 static pthread_t          s_scan_tid;
@@ -348,25 +353,35 @@ static void free_ftp_ring_bufs(ftp_worker_state_t *ws)
 static void ensure_ftp_ring_bufs(ftp_worker_state_t *ws)
 {
     if (ws->slots > 0u && ws->cap > 0u) return;
-    /* 每 worker 优先 4x512KB (双 worker 合计 4MB，零拷贝直写下消除 wait/stalls)，内存紧张逐级回退 */
-    static const struct { uint32_t slots; size_t cap; } k_tiers[] = {
+    /* w0/w1 优先 4x512KB，w2 优先 2x512KB（3 worker 合计 5MB，覆盖 ctrl+226 间隙且不超内存），紧张时逐级回退 */
+    static const struct { uint32_t slots; size_t cap; } k_tiers_full[] = {
         { 4u, ZVP_FTP_RA_BUF_SZ    },
         { 2u, ZVP_FTP_RA_BUF_SZ    },
         { 2u, ZVP_FTP_RA_BUF_FB_SZ },
         { 1u, ZVP_FTP_RA_BUF_FB_SZ },
     };
-    for (size_t t = 0u; t < sizeof(k_tiers) / sizeof(k_tiers[0]); ++t) {
+    static const struct { uint32_t slots; size_t cap; } k_tiers_aux[] = {
+        { 2u, ZVP_FTP_RA_BUF_SZ    },
+        { 2u, ZVP_FTP_RA_BUF_FB_SZ },
+        { 1u, ZVP_FTP_RA_BUF_FB_SZ },
+    };
+    const bool is_aux = (ws->wid >= 2u);
+    const size_t n_tiers = is_aux ? (sizeof(k_tiers_aux) / sizeof(k_tiers_aux[0]))
+                                  : (sizeof(k_tiers_full) / sizeof(k_tiers_full[0]));
+    for (size_t t = 0u; t < n_tiers; ++t) {
+        uint32_t sl = is_aux ? k_tiers_aux[t].slots : k_tiers_full[t].slots;
+        size_t cp   = is_aux ? k_tiers_aux[t].cap   : k_tiers_full[t].cap;
         bool ok = true;
-        for (uint32_t i = 0u; i < k_tiers[t].slots; ++i) {
-            ws->buf[i] = (uint8_t *)malloc(k_tiers[t].cap);
+        for (uint32_t i = 0u; i < sl; ++i) {
+            ws->buf[i] = (uint8_t *)malloc(cp);
             if (!ws->buf[i]) {
                 ok = false;
                 break;
             }
         }
         if (ok) {
-            ws->slots = k_tiers[t].slots;
-            ws->cap = k_tiers[t].cap;
+            ws->slots = sl;
+            ws->cap = cp;
             return;
         }
         free_ftp_ring_bufs(ws);
@@ -386,7 +401,26 @@ static void *ftp_pp_producer(void *arg)
         if (ws->pp_exit) break;
 
         ws->pp_job_busy = true;
-        while (!ws->pp_job_stop && !ws->pp_job_eof && !s_ftp_stop && !ws->pp_exit) {
+        /* 限制同时读卡线程不超过 2 个：第 3 worker 仅重叠 OpenList STOR/226 网络等待，零额外 SD 争用 */
+        pthread_mutex_unlock(&ws->pp_lock);
+        bool sd_held = false;
+        pthread_mutex_lock(&s_sd_lock);
+        while (s_sd_active >= ZVP_FTP_MAX_SD_READ &&
+               !s_ftp_stop &&
+               !__atomic_load_n(&ws->pp_exit, __ATOMIC_RELAXED) &&
+               !__atomic_load_n(&ws->pp_job_stop, __ATOMIC_RELAXED)) {
+            pthread_cond_wait(&s_sd_cond, &s_sd_lock);
+        }
+        if (!s_ftp_stop &&
+            !__atomic_load_n(&ws->pp_exit, __ATOMIC_RELAXED) &&
+            !__atomic_load_n(&ws->pp_job_stop, __ATOMIC_RELAXED)) {
+            s_sd_active++;
+            sd_held = true;
+        }
+        pthread_mutex_unlock(&s_sd_lock);
+        pthread_mutex_lock(&ws->pp_lock);
+
+        while (sd_held && !ws->pp_job_stop && !ws->pp_job_eof && !s_ftp_stop && !ws->pp_exit) {
             while (ws->filled >= ws->slots && !ws->pp_job_stop && !s_ftp_stop && !ws->pp_exit) {
                 ws->pp_prod_waiting = true;
                 pthread_cond_wait(&ws->pp_cond, &ws->pp_lock);
@@ -420,6 +454,14 @@ static void *ftp_pp_producer(void *arg)
             if (ws->pp_cons_waiting) {
                 pthread_cond_signal(&ws->pp_cond);
             }
+        }
+        if (sd_held) {
+            pthread_mutex_unlock(&ws->pp_lock);
+            pthread_mutex_lock(&s_sd_lock);
+            if (s_sd_active > 0u) s_sd_active--;
+            pthread_cond_signal(&s_sd_cond);
+            pthread_mutex_unlock(&s_sd_lock);
+            pthread_mutex_lock(&ws->pp_lock);
         }
         ws->pp_job_active = false;
         ws->pp_job_busy = false;
@@ -498,8 +540,15 @@ static bool ftp_pp_begin(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx, int fh)
 static void ftp_pp_end(ftp_worker_state_t *ws, ftp_read_state_t *rs)
 {
     pthread_mutex_lock(&ws->pp_lock);
-    ws->pp_job_stop = true;
+    __atomic_store_n(&ws->pp_job_stop, true, __ATOMIC_RELAXED);
     pthread_cond_broadcast(&ws->pp_cond);
+    pthread_mutex_unlock(&ws->pp_lock);
+
+    pthread_mutex_lock(&s_sd_lock);
+    pthread_cond_broadcast(&s_sd_cond);
+    pthread_mutex_unlock(&s_sd_lock);
+
+    pthread_mutex_lock(&ws->pp_lock);
     while (ws->pp_job_busy || ws->pp_job_active) {
         pthread_cond_wait(&ws->pp_done_cond, &ws->pp_lock);
     }
@@ -513,10 +562,13 @@ static void ftp_pp_shutdown(ftp_worker_state_t *ws)
 {
     if (ws->pp_started) {
         pthread_mutex_lock(&ws->pp_lock);
-        ws->pp_exit = true;
-        ws->pp_job_stop = true;
+        __atomic_store_n(&ws->pp_exit, true, __ATOMIC_RELAXED);
+        __atomic_store_n(&ws->pp_job_stop, true, __ATOMIC_RELAXED);
         pthread_cond_broadcast(&ws->pp_cond);
         pthread_mutex_unlock(&ws->pp_lock);
+        pthread_mutex_lock(&s_sd_lock);
+        pthread_cond_broadcast(&s_sd_cond);
+        pthread_mutex_unlock(&s_sd_lock);
         if (ws->pp_fn_join) (void)ws->pp_fn_join(ws->pp_tid, NULL);
         ws->pp_started = false;
     }
@@ -625,9 +677,9 @@ static size_t ftp_read_callback(char *buffer, size_t size, size_t nitems, void *
     if (ws->wid == 0u && (now - st->last_ui_ms >= 250u || st->sent_bytes >= st->total_size)) {
         st->last_ui_ms = now;
         st->ctx->ftp_cur_sent_bytes = st->sent_bytes;
-            uint64_t elapsed = (now > st->start_ms) ? (now - st->start_ms) : 1u;
-            uint32_t kbps = (uint32_t)((st->sent_bytes * 1000u) / (elapsed * 1024u));
-            __atomic_store_n(&st->ctx->ftp_last_kbps, kbps, __ATOMIC_RELAXED);
+        uint64_t elapsed = (now > st->start_ms) ? (now - st->start_ms) : 1u;
+        uint32_t kbps = (uint32_t)((st->sent_bytes * 1000u) / (elapsed * 1024u));
+        __atomic_store_n(&st->ctx->ftp_last_kbps, kbps, __ATOMIC_RELAXED);
         uint32_t pct = (st->total_size > 0u)
             ? (uint32_t)((st->sent_bytes * 100u) / st->total_size) : 0u;
         if (pct > 100u) pct = 100u;
@@ -1228,6 +1280,7 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     if (file_size >= (256u * 1024u) && ws->slots >= 2u && ws->cap > 0u) {
         if (ftp_pp_begin(ws, ctx, fh)) {
             rs.pp_active = true;
+            rs.pp_was_active = true;
         }
     }
 
@@ -1322,7 +1375,7 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
         zvp_logf("[share] ftp[w%u] uploaded %s (%lluB in %llums, %uKB/s) [read=%llums pp=%d wait=%llums stalls=%u ring=%ux%uKB snd=%d zc=%d ctrl=%llums send=%llums r226=%llums] -> %s",
                  (unsigned)ws->wid, item->name, (unsigned long long)rs.sent_bytes,
                  (unsigned long long)dt, (unsigned)kbps,
-                 (unsigned long long)rs.pp_read_ms, rs.pp_active ? 1 : 0,
+                 (unsigned long long)rs.pp_read_ms, rs.pp_was_active ? 1 : 0,
                  (unsigned long long)rs.pp_wait_ms, (unsigned)rs.pp_stalls,
                  (unsigned)ws->slots, (unsigned)(ws->cap / 1024u),
                  __atomic_load_n(&s_ftp_sndbuf_ok, __ATOMIC_RELAXED), used_zc ? 1 : 0,
@@ -1758,6 +1811,9 @@ void zvp_share_ftp_stop(void)
     s_ftp_stop = true;
     pthread_cond_broadcast(&s_q_cond);
     pthread_mutex_unlock(&s_ftp_lock);
+    pthread_mutex_lock(&s_sd_lock);
+    pthread_cond_broadcast(&s_sd_cond);
+    pthread_mutex_unlock(&s_sd_lock);
     __atomic_store_n(&s_ftp_auto_active, 0, __ATOMIC_RELAXED);
     hook_reset_queue();
     fn_pt_join_t fn_jn = (fn_pt_join_t)dlsym(RTLD_DEFAULT, "pthread_join");
@@ -1824,13 +1880,15 @@ int zvp_share_ftp_push_pending(zvp_share_ctx_t *ctx)
     uint32_t added = 0u;
 
     pthread_mutex_lock(&s_ftp_lock);
-    /* 先把所有不在基准线的新照片入队，若没有则挑选最近 10 张未曾上传过的匹配照片 */
-    for (int i = (int)snap.count - 1; i >= 0; --i) {
-        const zvp_share_media_item_t *it = &snap.items[i];
-        if (!zvp_share_ftp_should_push_kind(&cfg, (zvp_share_media_kind_t)it->kind)) continue;
-        if (!list_contains_path(s_seen_paths, s_seen_count, it->path) &&
-            !list_contains_path(s_sent_paths, s_sent_count, it->path)) {
-            if (queue_push_locked(it) > 0) added++;
+    /* 零扫盘模式下 s_seen_count==0 时，默认手动推送仅取最近 10 张未传新图，避免误把全卡 512 张旧图全部入队 */
+    if (s_seen_count > 0u) {
+        for (int i = (int)snap.count - 1; i >= 0; --i) {
+            const zvp_share_media_item_t *it = &snap.items[i];
+            if (!zvp_share_ftp_should_push_kind(&cfg, (zvp_share_media_kind_t)it->kind)) continue;
+            if (!list_contains_path(s_seen_paths, s_seen_count, it->path) &&
+                !list_contains_path(s_sent_paths, s_sent_count, it->path)) {
+                if (queue_push_locked(it) > 0) added++;
+            }
         }
     }
     if (added == 0u) {
