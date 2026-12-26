@@ -71,6 +71,7 @@ typedef struct ftp_read_state {
     size_t           ra_len;
     bool             eof;
     bool             pp_active;
+    bool             pp_was_active;
     size_t           pp_pos;
     uint64_t         pp_read_ms;
     uint64_t         pp_wait_ms;
@@ -141,6 +142,7 @@ static uint32_t           s_ftp_inflight = 0u;
 static uint64_t           s_burst_start_ms = 0u;
 static uint64_t           s_burst_bytes = 0u;
 static uint32_t           s_burst_files = 0u;
+static uint32_t           s_consec_conn_fails = 0u;
 
 static zvp_share_media_item_t *s_queue = NULL;
 static uint32_t s_q_head = 0u;
@@ -625,9 +627,9 @@ static size_t ftp_read_callback(char *buffer, size_t size, size_t nitems, void *
     if (ws->wid == 0u && (now - st->last_ui_ms >= 250u || st->sent_bytes >= st->total_size)) {
         st->last_ui_ms = now;
         st->ctx->ftp_cur_sent_bytes = st->sent_bytes;
-            uint64_t elapsed = (now > st->start_ms) ? (now - st->start_ms) : 1u;
-            uint32_t kbps = (uint32_t)((st->sent_bytes * 1000u) / (elapsed * 1024u));
-            __atomic_store_n(&st->ctx->ftp_last_kbps, kbps, __ATOMIC_RELAXED);
+        uint64_t elapsed = (now > st->start_ms) ? (now - st->start_ms) : 1u;
+        uint32_t kbps = (uint32_t)((st->sent_bytes * 1000u) / (elapsed * 1024u));
+        __atomic_store_n(&st->ctx->ftp_last_kbps, kbps, __ATOMIC_RELAXED);
         uint32_t pct = (st->total_size > 0u)
             ? (uint32_t)((st->sent_bytes * 100u) / st->total_size) : 0u;
         if (pct > 100u) pct = 100u;
@@ -1228,6 +1230,7 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     if (file_size >= (256u * 1024u) && ws->slots >= 2u && ws->cap > 0u) {
         if (ftp_pp_begin(ws, ctx, fh)) {
             rs.pp_active = true;
+            rs.pp_was_active = true;
         }
     }
 
@@ -1322,7 +1325,7 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
         zvp_logf("[share] ftp[w%u] uploaded %s (%lluB in %llums, %uKB/s) [read=%llums pp=%d wait=%llums stalls=%u ring=%ux%uKB snd=%d zc=%d ctrl=%llums send=%llums r226=%llums] -> %s",
                  (unsigned)ws->wid, item->name, (unsigned long long)rs.sent_bytes,
                  (unsigned long long)dt, (unsigned)kbps,
-                 (unsigned long long)rs.pp_read_ms, rs.pp_active ? 1 : 0,
+                 (unsigned long long)rs.pp_read_ms, rs.pp_was_active ? 1 : 0,
                  (unsigned long long)rs.pp_wait_ms, (unsigned)rs.pp_stalls,
                  (unsigned)ws->slots, (unsigned)(ws->cap / 1024u),
                  __atomic_load_n(&s_ftp_sndbuf_ok, __ATOMIC_RELAXED), used_zc ? 1 : 0,
@@ -1637,6 +1640,7 @@ static void *ftp_worker_loop(void *arg)
             ctx->ftp_uploading = (s_ftp_inflight > 0u);
             if (!ctx->ftp_uploading) ctx->ftp_cur_file[0] = '\0';
             if (crc == 0) {
+                s_consec_conn_fails = 0u;
                 ctx->ftp_sent_ok++;
                 list_add_path(&s_sent_paths, &s_sent_count, &s_sent_cap, item.path);
                 list_add_path(&s_seen_paths, &s_seen_count, &s_seen_cap, item.path);
@@ -1647,9 +1651,29 @@ static void *ftp_worker_loop(void *arg)
                          (unsigned)ctx->ftp_sent_ok, (unsigned)ctx->ftp_last_kbps);
             } else if (!s_ftp_stop) {
                 ctx->ftp_sent_fail++;
-                const char *err_s = (s_curl_easy_strerror && crc > 0) ? s_curl_easy_strerror(crc) : "err";
-                snprintf(ctx->ftp_status_text, sizeof(ctx->ftp_status_text),
-                         ZVP_TR("失败(%d): %s", "Fail(%d): %s", "Lỗi(%d): %s", "失敗(%d): %s", "ล้มเหลว(%d): %s", "Gagal(%d): %s", "失敗(%d): %s"), crc, err_s);
+                if (crc == 7 /* CURLE_COULDNT_CONNECT */) {
+                    s_consec_conn_fails++;
+                    if (s_consec_conn_fails >= 3u && s_q_count > 0u) {
+                        uint32_t dropped = s_q_count;
+                        s_q_head = 0u;
+                        s_q_tail = 0u;
+                        s_q_count = 0u;
+                        ctx->ftp_queued = 0u;
+                        s_consec_conn_fails = 0u;
+                        snprintf(ctx->ftp_status_text, sizeof(ctx->ftp_status_text), "%s",
+                                 ZVP_TR("FTP断开已暂停", "FTP offline, paused", "FTP ngắt, tạm dừng", "FTP切断・一時停止", "FTP ขาดการเชื่อมต่อ", "FTP terputus", "FTP斷開已暫停"));
+                        zvp_logf("[share] ftp circuit-breaker: cleared %u queued files after 3x connect fail", (unsigned)dropped);
+                    } else {
+                        const char *err_s = (s_curl_easy_strerror && crc > 0) ? s_curl_easy_strerror(crc) : "err";
+                        snprintf(ctx->ftp_status_text, sizeof(ctx->ftp_status_text),
+                                 ZVP_TR("失败(%d): %s", "Fail(%d): %s", "Lỗi(%d): %s", "失敗(%d): %s", "ล้มเหลว(%d): %s", "Gagal(%d): %s", "失敗(%d): %s"), crc, err_s);
+                    }
+                } else {
+                    s_consec_conn_fails = 0u;
+                    const char *err_s = (s_curl_easy_strerror && crc > 0) ? s_curl_easy_strerror(crc) : "err";
+                    snprintf(ctx->ftp_status_text, sizeof(ctx->ftp_status_text),
+                             ZVP_TR("失败(%d): %s", "Fail(%d): %s", "Lỗi(%d): %s", "失敗(%d): %s", "ล้มเหลว(%d): %s", "Gagal(%d): %s", "失敗(%d): %s"), crc, err_s);
+                }
             }
             if (s_ftp_inflight == 0u && s_q_count == 0u && s_burst_files >= 2u) {
                 b_files = s_burst_files;
@@ -1702,6 +1726,7 @@ int zvp_share_ftp_start(zvp_share_ctx_t *ctx)
     s_burst_start_ms = 0u;
     s_burst_bytes = 0u;
     s_burst_files = 0u;
+    s_consec_conn_fails = 0u;
     __atomic_store_n(&s_prefer_pasv, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&s_ftp_sndbuf_ok, 0, __ATOMIC_RELAXED);
     s_ftp_ctx = ctx;
@@ -1824,8 +1849,9 @@ int zvp_share_ftp_push_pending(zvp_share_ctx_t *ctx)
     uint32_t added = 0u;
 
     pthread_mutex_lock(&s_ftp_lock);
-    /* 先把所有不在基准线的新照片入队，若没有则挑选最近 10 张未曾上传过的匹配照片 */
-    for (int i = (int)snap.count - 1; i >= 0; --i) {
+    /* 默认手动推送始终限额最近 10 张未传照片（防止零扫盘模式下把全卡 512 张旧图全部入队） */
+    uint32_t cap_batch = 10u;
+    for (uint32_t i = 0u; i < snap.count && added < cap_batch; ++i) {
         const zvp_share_media_item_t *it = &snap.items[i];
         if (!zvp_share_ftp_should_push_kind(&cfg, (zvp_share_media_kind_t)it->kind)) continue;
         if (!list_contains_path(s_seen_paths, s_seen_count, it->path) &&
@@ -1834,7 +1860,6 @@ int zvp_share_ftp_push_pending(zvp_share_ctx_t *ctx)
         }
     }
     if (added == 0u) {
-        uint32_t cap_batch = 10u;
         for (uint32_t i = 0u; i < snap.count && added < cap_batch; ++i) {
             const zvp_share_media_item_t *it = &snap.items[i];
             if (!zvp_share_ftp_should_push_kind(&cfg, (zvp_share_media_kind_t)it->kind)) continue;
