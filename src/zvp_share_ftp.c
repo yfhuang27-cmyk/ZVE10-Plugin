@@ -1437,72 +1437,142 @@ void zvp_share_ftp_note_photo_write(const char *path, int mode)
     __sync_lock_release(&g_ftp_hook_q.lock);
 }
 
-/* Read-only diagnostic probe for RAM-to-Wi-Fi zero-SD-read feasibility */
-static struct {
-    volatile int fh;
-    volatile uint32_t open_seq;
-    volatile uint32_t done_seq;
-    volatile uint32_t open_printed;
-    volatile uint32_t done_printed;
-    uint32_t calls;
-    uint64_t bytes;
-    uint32_t first_sz;
-    uint32_t max_sz;
-    int      first_rc;
-    uintptr_t first_ptr;
-    uint64_t open_ms;
-    int      mode;
-    char     name[32];
-    /* Snapshot written on close/timeout for safe logging from ftp_scan_loop */
-    int      done_fh;
-    int      done_mode;
-    uint32_t done_calls;
-    uint64_t done_bytes;
-    uint32_t done_first_sz;
-    uint32_t done_max_sz;
-    int      done_first_rc;
-    uintptr_t done_first_ptr;
-    uint64_t done_dt_ms;
-    uint8_t  done_timeout;
-    char     done_name[32];
-    int      open_fh_snap;
-    int      open_mode_snap;
-    char     open_name_snap[32];
-    volatile uint32_t total_writes_any;
-    volatile uint32_t total_closes_any;
-    volatile uint32_t total_opens_any;
-    volatile int      last_write_fh;
-    volatile uint32_t last_write_sz;
-    volatile uintptr_t last_write_ptr;
-} g_fsys_probe = { .fh = -1 };
+/* ============================================================================
+ * Zero-SD-read RAM -> Wi-Fi live streaming engine
+ * Captures sequential DCIM .JPG writes from Fsys_Write into on-demand chunks
+ * (hard-capped at 16 MB total across both workers, safe on 128 MB camera with
+ * ~29 MB reclaimable page cache) and streams straight out over TCP while Sony
+ * writes to SD. Each chunk is freed the instant send() completes.
+ * Holds only the trailing 64 KB until Fsys_Close, then fetches the exact file
+ * size via one stat_path call to strip FAT32 32 KB sector alignment padding.
+ * Any miss/abort/OOM/non-JPEG falls back seamlessly to the SD path.
+ * ========================================================================== */
+#define ZVP_RAM_SLOTS       2u
+#define ZVP_RAM_BUDGET_B    (16u * 1024u * 1024u)
+#define ZVP_RAM_CHUNK_MAX_B (8u * 1024u * 1024u)
+#define ZVP_RAM_FILE_MAX_B  (24u * 1024u * 1024u)
+#define ZVP_RAM_TAIL_HOLD_B (65536u)
 
-static void fsys_probe_flush_logs(void)
+typedef struct ftp_ram_chunk {
+    uint8_t              *data;
+    size_t                len;
+    size_t                off;
+    struct ftp_ram_chunk *next;
+} ftp_ram_chunk_t;
+
+typedef struct ftp_ram_slot {
+    bool             in_use;
+    bool             claimed;
+    bool             worker_busy;
+    bool             closed;
+    bool             aborted;
+    int              fh;
+    uint64_t         open_ms;
+    uint64_t         close_ms;
+    uint64_t         total_written;
+    uint64_t         total_sent;
+    uint32_t         chunks_total;
+    size_t           cur_bytes;
+    size_t           peak_bytes;
+    ftp_ram_chunk_t *head;
+    ftp_ram_chunk_t *tail;
+    pthread_cond_t   cond;
+    char             path[ZVP_FTP_HOOK_MAX];
+    char             name[48];
+} ftp_ram_slot_t;
+
+static pthread_mutex_t s_ram_lock = PTHREAD_MUTEX_INITIALIZER;
+static ftp_ram_slot_t  s_ram_slots[ZVP_RAM_SLOTS] = {
+    { .fh = -1, .cond = PTHREAD_COND_INITIALIZER },
+    { .fh = -1, .cond = PTHREAD_COND_INITIALIZER },
+};
+static volatile int    s_ram_active_fh[ZVP_RAM_SLOTS] = { -1, -1 };
+static volatile size_t s_ram_used_bytes = 0u;
+
+static bool hook_is_dcim_jpg_path(const char *path, size_t *out_len)
 {
-    uint32_t oseq = __atomic_load_n(&g_fsys_probe.open_seq, __ATOMIC_ACQUIRE);
-    if (oseq != g_fsys_probe.open_printed) {
-        g_fsys_probe.open_printed = oseq;
-        zvp_logf("[share] fsys_open %s fh=%d mode=0x%x (opens=%u writes=%u closes=%u)",
-                 g_fsys_probe.open_name_snap, g_fsys_probe.open_fh_snap,
-                 (unsigned)g_fsys_probe.open_mode_snap,
-                 (unsigned)__atomic_load_n(&g_fsys_probe.total_opens_any, __ATOMIC_RELAXED),
-                 (unsigned)__atomic_load_n(&g_fsys_probe.total_writes_any, __ATOMIC_RELAXED),
-                 (unsigned)__atomic_load_n(&g_fsys_probe.total_closes_any, __ATOMIC_RELAXED));
+    if (!path || !path[0]) return false;
+    size_t n = strlen(path);
+    if (n < 9u || n >= ZVP_FTP_HOOK_MAX) return false;
+    bool ext_ok = hook_ascii_ieq4(path + n - 4u, ".jpg") ||
+                  (n >= 10u && (path[n - 5u] == '.') &&
+                   hook_ascii_ieq4(path + n - 4u, "jpeg"));
+    if (!ext_ok) return false;
+    for (size_t i = 0u; i + 5u < n; ++i) {
+        if ((i == 0u || path[i - 1u] == '/' || path[i - 1u] == '\\') &&
+            hook_ascii_ieq4(path + i, "dcim") &&
+            (path[i + 4u] == '/' || path[i + 4u] == '\\')) {
+            if (out_len) *out_len = n;
+            return true;
+        }
     }
-    uint32_t dseq = __atomic_load_n(&g_fsys_probe.done_seq, __ATOMIC_ACQUIRE);
-    if (dseq != g_fsys_probe.done_printed) {
-        g_fsys_probe.done_printed = dseq;
-        zvp_logf("[share] fsys_probe %s%s fh=%d mode=0x%x calls=%u bytes=%llu first_sz=%u max_sz=%u first_rc=%d first_ptr=0x%lx dt=%llums (all_w=%u all_c=%u last_w_fh=%d sz=%u ptr=0x%lx)",
-                 g_fsys_probe.done_timeout ? "[TIMEOUT] " : "",
-                 g_fsys_probe.done_name, g_fsys_probe.done_fh, (unsigned)g_fsys_probe.done_mode,
-                 (unsigned)g_fsys_probe.done_calls, (unsigned long long)g_fsys_probe.done_bytes,
-                 (unsigned)g_fsys_probe.done_first_sz, (unsigned)g_fsys_probe.done_max_sz,
-                 g_fsys_probe.done_first_rc, (unsigned long)g_fsys_probe.done_first_ptr,
-                 (unsigned long long)g_fsys_probe.done_dt_ms,
-                 (unsigned)__atomic_load_n(&g_fsys_probe.total_writes_any, __ATOMIC_RELAXED),
-                 (unsigned)__atomic_load_n(&g_fsys_probe.total_closes_any, __ATOMIC_RELAXED),
-                 __atomic_load_n(&g_fsys_probe.last_write_fh, __ATOMIC_RELAXED),
-                 (unsigned)__atomic_load_n(&g_fsys_probe.last_write_sz, __ATOMIC_RELAXED),
-                 (unsigned long)__atomic_load_n(&g_fsys_probe.last_write_ptr, __ATOMIC_RELAXED));
+    return false;
+}
+
+static void ram_free_slot_chunks_locked(ftp_ram_slot_t *s)
+{
+    ftp_ram_chunk_t *c = s->head;
+    while (c) {
+        ftp_ram_chunk_t *nx = c->next;
+        size_t clen = c->len;
+        if (c->data) free(c->data);
+        free(c);
+        if (clen > 0u) {
+            size_t prev = __atomic_load_n(&s_ram_used_bytes, __ATOMIC_RELAXED);
+            size_t sub = (prev >= clen) ? clen : prev;
+            __atomic_sub_fetch(&s_ram_used_bytes, sub, __ATOMIC_RELEASE);
+        }
+        c = nx;
+    }
+    s->head = NULL;
+    s->tail = NULL;
+    s->cur_bytes = 0u;
+}
+
+static void ram_normalize_path(const char *in, char *out, size_t cap)
+{
+    if (!in || !out || cap == 0u) return;
+    size_t i = 0u;
+    for (; in[i] != '\0' && i + 1u < cap; ++i) {
+        out[i] = (in[i] == '\\') ? '/' : in[i];
+    }
+    out[i] = '\0';
+}
+
+static bool ram_path_is_active(const char *norm_path)
+{
+    if (!norm_path || !norm_path[0]) return false;
+    bool active = false;
+    pthread_mutex_lock(&s_ram_lock);
+    for (uint32_t i = 0u; i < ZVP_RAM_SLOTS; ++i) {
+        if (s_ram_slots[i].in_use && !s_ram_slots[i].aborted &&
+            strcmp(s_ram_slots[i].path, norm_path) == 0) {
+            active = true;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&s_ram_lock);
+    return active;
+}
+
+static void ram_sweep_stale_locked(uint64_t now_ms)
+{
+    for (uint32_t i = 0u; i < ZVP_RAM_SLOTS; ++i) {
+        ftp_ram_slot_t *s = &s_ram_slots[i];
+        if (!s->in_use) continue;
+        if (!s->closed && !s->aborted && (now_ms - s->open_ms > 15000u)) {
+            s->aborted = true;
+            __atomic_store_n(&s_ram_active_fh[i], -1, __ATOMIC_RELEASE);
+            pthread_cond_broadcast(&s->cond);
+        }
+        if (s->aborted && !s->worker_busy) {
+            ram_free_slot_chunks_locked(s);
+            __atomic_store_n(&s_ram_active_fh[i], -1, __ATOMIC_RELEASE);
+            s->in_use = false;
+            s->claimed = false;
+            s->fh = -1;
+            s->path[0] = '\0';
+        }
     }
 }
 
@@ -1511,85 +1581,521 @@ void zvp_share_ftp_note_photo_open_fh(const char *path, int mode, int fh)
     if (!__atomic_load_n(&s_ftp_auto_active, __ATOMIC_RELAXED)) return;
     if (!path || (mode & 2) == 0 || fh < 0) return;
     size_t plen = 0u;
-    if (!hook_is_dcim_photo_path(path, &plen)) return;
-    __atomic_add_fetch(&g_fsys_probe.total_opens_any, 1u, __ATOMIC_RELAXED);
+    if (!hook_is_dcim_jpg_path(path, &plen)) return;
+
+    char norm[ZVP_FTP_HOOK_MAX];
+    ram_normalize_path(path, norm, sizeof(norm));
+    const char *sl = strrchr(norm, '/');
+    const char *nm = sl ? (sl + 1) : norm;
     uint64_t now_ms = zvp_monotonic_ms();
-    int cur = __atomic_load_n(&g_fsys_probe.fh, __ATOMIC_RELAXED);
-    if (cur >= 0) {
-        if (now_ms - g_fsys_probe.open_ms > 10000u) {
-            g_fsys_probe.done_fh = cur;
-            g_fsys_probe.done_mode = g_fsys_probe.mode;
-            g_fsys_probe.done_calls = g_fsys_probe.calls;
-            g_fsys_probe.done_bytes = g_fsys_probe.bytes;
-            g_fsys_probe.done_first_sz = g_fsys_probe.first_sz;
-            g_fsys_probe.done_max_sz = g_fsys_probe.max_sz;
-            g_fsys_probe.done_first_rc = g_fsys_probe.first_rc;
-            g_fsys_probe.done_first_ptr = g_fsys_probe.first_ptr;
-            g_fsys_probe.done_dt_ms = now_ms - g_fsys_probe.open_ms;
-            g_fsys_probe.done_timeout = 1u;
-            memcpy(g_fsys_probe.done_name, g_fsys_probe.name, sizeof(g_fsys_probe.done_name));
-            __atomic_add_fetch(&g_fsys_probe.done_seq, 1u, __ATOMIC_RELEASE);
-            __atomic_store_n(&g_fsys_probe.fh, -1, __ATOMIC_RELEASE);
-        } else {
+
+    bool reserved = false;
+    pthread_mutex_lock(&s_ram_lock);
+    ram_sweep_stale_locked(now_ms);
+    for (uint32_t i = 0u; i < ZVP_RAM_SLOTS; ++i) {
+        ftp_ram_slot_t *s = &s_ram_slots[i];
+        if (!s->in_use && !s->worker_busy) {
+            s->in_use = true;
+            s->claimed = false;
+            s->worker_busy = false;
+            s->closed = false;
+            s->aborted = false;
+            s->fh = fh;
+            s->open_ms = now_ms;
+            s->close_ms = 0u;
+            s->total_written = 0u;
+            s->total_sent = 0u;
+            s->chunks_total = 0u;
+            s->cur_bytes = 0u;
+            s->peak_bytes = 0u;
+            s->head = NULL;
+            s->tail = NULL;
+            snprintf(s->path, sizeof(s->path), "%s", norm);
+            snprintf(s->name, sizeof(s->name), "%s", nm);
+            __atomic_store_n(&s_ram_active_fh[i], fh, __ATOMIC_RELEASE);
+            reserved = true;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&s_ram_lock);
+    (void)reserved;
+}
+
+void zvp_share_ftp_note_fsys_write_pre(int fh, const void *buf, unsigned int size)
+{
+    if (!__atomic_load_n(&s_ftp_auto_active, __ATOMIC_RELAXED)) return;
+    if (fh < 0 || !buf || size == 0u) return;
+    if (__atomic_load_n(&s_ram_active_fh[0], __ATOMIC_RELAXED) != fh &&
+        __atomic_load_n(&s_ram_active_fh[1], __ATOMIC_RELAXED) != fh) {
+        return;
+    }
+
+    int slot_idx = -1;
+    uint32_t seq_idx = 0u;
+    uint64_t cur_written = 0u;
+    pthread_mutex_lock(&s_ram_lock);
+    for (uint32_t i = 0u; i < ZVP_RAM_SLOTS; ++i) {
+        ftp_ram_slot_t *s = &s_ram_slots[i];
+        if (s->in_use && !s->aborted && !s->closed && s->fh == fh) {
+            slot_idx = (int)i;
+            seq_idx = s->chunks_total;
+            cur_written = s->total_written;
+            break;
+        }
+    }
+    if (slot_idx < 0) {
+        pthread_mutex_unlock(&s_ram_lock);
+        return;
+    }
+    if (size > ZVP_RAM_CHUNK_MAX_B || cur_written + (uint64_t)size > ZVP_RAM_FILE_MAX_B) {
+        ftp_ram_slot_t *s = &s_ram_slots[slot_idx];
+        s->aborted = true;
+        __atomic_store_n(&s_ram_active_fh[slot_idx], -1, __ATOMIC_RELEASE);
+        pthread_cond_broadcast(&s->cond);
+        pthread_mutex_unlock(&s_ram_lock);
+        return;
+    }
+    /* First chunk must be a real JPEG (SOI FF D8 FF) */
+    if (seq_idx == 0u) {
+        const uint8_t *b = (const uint8_t *)buf;
+        if (size < 4u || b[0] != 0xFFu || b[1] != 0xD8u || b[2] != 0xFFu) {
+            ftp_ram_slot_t *s = &s_ram_slots[slot_idx];
+            s->aborted = true;
+            __atomic_store_n(&s_ram_active_fh[slot_idx], -1, __ATOMIC_RELEASE);
+            pthread_cond_broadcast(&s->cond);
+            pthread_mutex_unlock(&s_ram_lock);
             return;
         }
     }
-    const char *sl = strrchr(path, '/');
-    const char *bs = strrchr(path, '\\');
-    const char *nm = (bs && (!sl || bs > sl)) ? (bs + 1) : (sl ? (sl + 1) : path);
-    g_fsys_probe.calls = 0u;
-    g_fsys_probe.bytes = 0u;
-    g_fsys_probe.first_sz = 0u;
-    g_fsys_probe.max_sz = 0u;
-    g_fsys_probe.first_rc = 0;
-    g_fsys_probe.first_ptr = 0u;
-    g_fsys_probe.open_ms = now_ms;
-    g_fsys_probe.mode = mode;
-    snprintf(g_fsys_probe.name, sizeof(g_fsys_probe.name), "%s", nm);
-    g_fsys_probe.open_fh_snap = fh;
-    g_fsys_probe.open_mode_snap = mode;
-    memcpy(g_fsys_probe.open_name_snap, g_fsys_probe.name, sizeof(g_fsys_probe.open_name_snap));
-    __atomic_add_fetch(&g_fsys_probe.open_seq, 1u, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_fsys_probe.fh, fh, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&s_ram_lock);
+
+    /* Reserve global RAM budget atomically before malloc/memcpy (outside locks) */
+    size_t used_after = __atomic_add_fetch(&s_ram_used_bytes, (size_t)size, __ATOMIC_ACQ_REL);
+    if (used_after > ZVP_RAM_BUDGET_B) {
+        __atomic_sub_fetch(&s_ram_used_bytes, (size_t)size, __ATOMIC_RELEASE);
+        pthread_mutex_lock(&s_ram_lock);
+        ftp_ram_slot_t *s = &s_ram_slots[slot_idx];
+        if (s->in_use && s->fh == fh && !s->aborted) {
+            s->aborted = true;
+            __atomic_store_n(&s_ram_active_fh[slot_idx], -1, __ATOMIC_RELEASE);
+            pthread_cond_broadcast(&s->cond);
+        }
+        pthread_mutex_unlock(&s_ram_lock);
+        return;
+    }
+
+    ftp_ram_chunk_t *ch = (ftp_ram_chunk_t *)malloc(sizeof(*ch));
+    uint8_t *data = ch ? (uint8_t *)malloc((size_t)size) : NULL;
+    if (!ch || !data) {
+        if (data) free(data);
+        if (ch) free(ch);
+        __atomic_sub_fetch(&s_ram_used_bytes, (size_t)size, __ATOMIC_RELEASE);
+        pthread_mutex_lock(&s_ram_lock);
+        ftp_ram_slot_t *s = &s_ram_slots[slot_idx];
+        if (s->in_use && s->fh == fh && !s->aborted) {
+            s->aborted = true;
+            __atomic_store_n(&s_ram_active_fh[slot_idx], -1, __ATOMIC_RELEASE);
+            pthread_cond_broadcast(&s->cond);
+        }
+        pthread_mutex_unlock(&s_ram_lock);
+        return;
+    }
+
+    /* Copy Sony's RAM JPEG chunk (~8 ms for 4 MB) before SD write blocks */
+    memcpy(data, buf, (size_t)size);
+    ch->data = data;
+    ch->len = (size_t)size;
+    ch->off = 0u;
+    ch->next = NULL;
+
+    bool wake_worker = false;
+    pthread_mutex_lock(&s_ram_lock);
+    ftp_ram_slot_t *s = &s_ram_slots[slot_idx];
+    if (s->in_use && s->fh == fh && !s->aborted && !s->closed) {
+        if (s->tail) {
+            s->tail->next = ch;
+        } else {
+            s->head = ch;
+        }
+        s->tail = ch;
+        s->total_written += (uint64_t)size;
+        s->chunks_total++;
+        s->cur_bytes += (size_t)size;
+        if (s->cur_bytes > s->peak_bytes) s->peak_bytes = s->cur_bytes;
+        wake_worker = (!s->claimed && s->chunks_total == 1u);
+        pthread_cond_signal(&s->cond);
+        ch = NULL;
+    }
+    pthread_mutex_unlock(&s_ram_lock);
+
+    if (ch) {
+        free(ch->data);
+        free(ch);
+        __atomic_sub_fetch(&s_ram_used_bytes, (size_t)size, __ATOMIC_RELEASE);
+    } else if (wake_worker) {
+        /* Wake an idle FTP worker immediately on Chunk 0 so ctrl overlaps SD write! */
+        pthread_mutex_lock(&s_ftp_lock);
+        pthread_cond_signal(&s_q_cond);
+        pthread_mutex_unlock(&s_ftp_lock);
+    }
 }
 
-void zvp_share_ftp_note_fsys_write(int fh, const void *buf, unsigned int size, int rc)
+void zvp_share_ftp_note_fsys_write_post(int fh, unsigned int size, int rc)
 {
+    if (rc == (int)size) return;
     if (!__atomic_load_n(&s_ftp_auto_active, __ATOMIC_RELAXED)) return;
-    __atomic_add_fetch(&g_fsys_probe.total_writes_any, 1u, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_fsys_probe.last_write_fh, fh, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_fsys_probe.last_write_sz, size, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_fsys_probe.last_write_ptr, (uintptr_t)buf, __ATOMIC_RELAXED);
-    if (fh != __atomic_load_n(&g_fsys_probe.fh, __ATOMIC_ACQUIRE)) return;
-    if (g_fsys_probe.calls == 0u) {
-        g_fsys_probe.first_sz = size;
-        g_fsys_probe.first_rc = rc;
-        g_fsys_probe.first_ptr = (uintptr_t)buf;
+    if (fh < 0) return;
+    if (__atomic_load_n(&s_ram_active_fh[0], __ATOMIC_RELAXED) != fh &&
+        __atomic_load_n(&s_ram_active_fh[1], __ATOMIC_RELAXED) != fh) {
+        return;
     }
-    g_fsys_probe.calls++;
-    g_fsys_probe.bytes += (uint64_t)size;
-    if (size > g_fsys_probe.max_sz) g_fsys_probe.max_sz = size;
+    pthread_mutex_lock(&s_ram_lock);
+    for (uint32_t i = 0u; i < ZVP_RAM_SLOTS; ++i) {
+        ftp_ram_slot_t *s = &s_ram_slots[i];
+        if (s->in_use && s->fh == fh && !s->aborted) {
+            s->aborted = true;
+            __atomic_store_n(&s_ram_active_fh[i], -1, __ATOMIC_RELEASE);
+            pthread_cond_broadcast(&s->cond);
+        }
+    }
+    pthread_mutex_unlock(&s_ram_lock);
 }
 
 void zvp_share_ftp_note_fsys_close(int fh)
 {
-    if (__atomic_load_n(&s_ftp_auto_active, __ATOMIC_RELAXED)) {
-        __atomic_add_fetch(&g_fsys_probe.total_closes_any, 1u, __ATOMIC_RELAXED);
+    if (fh < 0) return;
+    if (__atomic_load_n(&s_ram_active_fh[0], __ATOMIC_RELAXED) != fh &&
+        __atomic_load_n(&s_ram_active_fh[1], __ATOMIC_RELAXED) != fh) {
+        return;
     }
-    if (fh < 0 || fh != __atomic_load_n(&g_fsys_probe.fh, __ATOMIC_ACQUIRE)) return;
-    g_fsys_probe.done_fh = fh;
-    g_fsys_probe.done_mode = g_fsys_probe.mode;
-    g_fsys_probe.done_calls = g_fsys_probe.calls;
-    g_fsys_probe.done_bytes = g_fsys_probe.bytes;
-    g_fsys_probe.done_first_sz = g_fsys_probe.first_sz;
-    g_fsys_probe.done_max_sz = g_fsys_probe.max_sz;
-    g_fsys_probe.done_first_rc = g_fsys_probe.first_rc;
-    g_fsys_probe.done_first_ptr = g_fsys_probe.first_ptr;
-    g_fsys_probe.done_dt_ms = zvp_monotonic_ms() - g_fsys_probe.open_ms;
-    g_fsys_probe.done_timeout = 0u;
-    memcpy(g_fsys_probe.done_name, g_fsys_probe.name, sizeof(g_fsys_probe.done_name));
-    __atomic_add_fetch(&g_fsys_probe.done_seq, 1u, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_fsys_probe.fh, -1, __ATOMIC_RELEASE);
+    bool need_wake = false;
+    uint64_t now_ms = zvp_monotonic_ms();
+    pthread_mutex_lock(&s_ram_lock);
+    for (uint32_t i = 0u; i < ZVP_RAM_SLOTS; ++i) {
+        ftp_ram_slot_t *s = &s_ram_slots[i];
+        if (s->in_use && s->fh == fh) {
+            s->closed = true;
+            s->close_ms = now_ms;
+            __atomic_store_n(&s_ram_active_fh[i], -1, __ATOMIC_RELEASE);
+            pthread_cond_broadcast(&s->cond);
+            need_wake = (!s->claimed && !s->aborted && s->chunks_total > 0u);
+        }
+    }
+    pthread_mutex_unlock(&s_ram_lock);
+    if (need_wake) {
+        pthread_mutex_lock(&s_ftp_lock);
+        pthread_cond_signal(&s_q_cond);
+        pthread_mutex_unlock(&s_ftp_lock);
+    }
+}
+
+static bool ram_has_ready_job(void)
+{
+    bool found = false;
+    pthread_mutex_lock(&s_ram_lock);
+    for (uint32_t i = 0u; i < ZVP_RAM_SLOTS; ++i) {
+        ftp_ram_slot_t *s = &s_ram_slots[i];
+        if (s->in_use && !s->claimed && !s->worker_busy && !s->aborted && s->chunks_total > 0u) {
+            found = true;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&s_ram_lock);
+    return found;
+}
+
+static ftp_ram_slot_t *ram_claim_job(zvp_share_media_item_t *out_item)
+{
+    ftp_ram_slot_t *picked = NULL;
+    pthread_mutex_lock(&s_ram_lock);
+    ram_sweep_stale_locked(zvp_monotonic_ms());
+    for (uint32_t i = 0u; i < ZVP_RAM_SLOTS; ++i) {
+        ftp_ram_slot_t *s = &s_ram_slots[i];
+        if (s->in_use && !s->claimed && !s->worker_busy && !s->aborted && s->chunks_total > 0u) {
+            if (!picked || s->open_ms < picked->open_ms) {
+                picked = s;
+            }
+        }
+    }
+    if (picked) {
+        picked->claimed = true;
+        picked->worker_busy = true;
+        if (out_item) {
+            memset(out_item, 0, sizeof(*out_item));
+            snprintf(out_item->path, sizeof(out_item->path), "%s", picked->path);
+            snprintf(out_item->name, sizeof(out_item->name), "%s", picked->name);
+            out_item->kind = (uint8_t)ZVP_MEDIA_JPG;
+            out_item->size_bytes = picked->total_written;
+        }
+    }
+    pthread_mutex_unlock(&s_ram_lock);
+    return picked;
+}
+
+static void ram_release_slot(ftp_ram_slot_t *slot)
+{
+    if (!slot) return;
+    uint32_t idx = (uint32_t)(slot - s_ram_slots);
+    pthread_mutex_lock(&s_ram_lock);
+    ram_free_slot_chunks_locked(slot);
+    slot->worker_busy = false;
+    slot->claimed = false;
+    slot->aborted = true;
+    __atomic_store_n(&s_ram_active_fh[idx], -1, __ATOMIC_RELEASE);
+    slot->in_use = false;
+    slot->fh = -1;
+    slot->path[0] = '\0';
+    pthread_mutex_unlock(&s_ram_lock);
+}
+
+static void ram_shutdown_all(void)
+{
+    pthread_mutex_lock(&s_ram_lock);
+    for (uint32_t i = 0u; i < ZVP_RAM_SLOTS; ++i) {
+        ftp_ram_slot_t *s = &s_ram_slots[i];
+        s->aborted = true;
+        __atomic_store_n(&s_ram_active_fh[i], -1, __ATOMIC_RELEASE);
+        pthread_cond_broadcast(&s->cond);
+        if (!s->worker_busy) {
+            ram_free_slot_chunks_locked(s);
+            s->in_use = false;
+            s->claimed = false;
+            s->fh = -1;
+            s->path[0] = '\0';
+        }
+    }
+    pthread_mutex_unlock(&s_ram_lock);
+}
+
+/* Stream live JPEG directly from RAM chunks -> TCP (zero SD reads!) */
+static int ram_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
+                              ftp_ram_slot_t *slot, uint64_t *out_sent_bytes)
+{
+    if (out_sent_bytes) *out_sent_bytes = 0u;
+    if (!ws || !ctx || !slot) return -EINVAL;
+    ensure_sock_syms();
+
+    zvp_share_config_t cfg;
+    pthread_mutex_lock(&s_ftp_lock);
+    cfg = ctx->cfg;
+    pthread_mutex_unlock(&s_ftp_lock);
+    if (strncmp(cfg.ftp_url, "ftp://", 6) != 0) return -EINVAL;
+
+    uint32_t ip = 0u, data_ip = 0u;
+    uint16_t port = 0u, data_port = 0u;
+    char dir[160];
+    if (zc_parse_ftp_url(&cfg, &ip, &port, dir, sizeof(dir)) != 0) return -EINVAL;
+
+    char url[320];
+    if (zvp_share_build_ftp_url(&cfg, slot->name, url, sizeof(url)) != 0) return -EINVAL;
+
+    uint64_t start_ms = zvp_monotonic_ms();
+    uint64_t open_ms = slot->open_ms;
+    zvp_logf("[share] ftp[w%u] RAM start %s (e2e_open=%llums) -> %s",
+             (unsigned)ws->wid, slot->name,
+             (unsigned long long)((start_ms >= open_ms) ? (start_ms - open_ms) : 0u), url);
+
+    if (ws->wid == 0u) {
+        pthread_mutex_lock(&s_ftp_lock);
+        ctx->ftp_cur_total_bytes = 0u;
+        ctx->ftp_cur_sent_bytes = 0u;
+        snprintf(ctx->ftp_cur_file, sizeof(ctx->ftp_cur_file), "%s", slot->name);
+        snprintf(ctx->ftp_status_text, sizeof(ctx->ftp_status_text),
+                 ZVP_TR("直推 %s...", "Live %s...", "Trực tiếp %s...", "%s ライブ送信...", "ส่งสด %s...", "Langsung %s...", "直推 %s..."), slot->name);
+        pthread_mutex_unlock(&s_ftp_lock);
+    }
+
+    uint64_t t_zc0 = zvp_monotonic_ms();
+    char rbuf[512];
+    int code = -1;
+    for (int attempt = 0; attempt < 2 && !s_ftp_stop; ++attempt) {
+        bool reused = (ws->zc_ctrl_fd >= 0);
+        if (zc_ensure_ctrl(ws, &cfg, ip, port, dir) != 0) return 7;
+        code = zc_send_cmd(ws->zc_ctrl_fd, "PASV\r\n", rbuf, sizeof(rbuf), 4000);
+        if (code == 227 && zc_parse_pasv(rbuf, ip, &data_ip, &data_port)) {
+            break;
+        }
+        zc_close_ctrl(ws);
+        if (!reused || attempt == 1) return 7;
+    }
+    if (code != 227) return 7;
+
+    (void)data_ip;
+    int dfd = zc_connect_ipv4(ip, data_port, 5000, true);
+    if (dfd < 0) {
+        zc_close_ctrl(ws);
+        return 7;
+    }
+
+    char cmd[192];
+    snprintf(cmd, sizeof(cmd), "STOR %s\r\n", slot->name);
+    code = zc_send_cmd(ws->zc_ctrl_fd, cmd, rbuf, sizeof(rbuf), 5000);
+    if (code != 125 && code != 150) {
+        (void)close(dfd);
+        zc_close_ctrl(ws);
+        return -1;
+    }
+    uint64_t t_send0 = zvp_monotonic_ms();
+    uint64_t t_ctrl_ms = t_send0 - t_zc0;
+    uint64_t wait_ms = 0u, stat_ms = 0u, exact_size = 0u;
+    uint64_t sent_bytes = 0u;
+    bool ok = true;
+    uint32_t chunks_seen = 0u;
+    size_t peak_bytes = 0u;
+    uint64_t last_ui_ms = t_send0;
+
+    while (!s_ftp_stop) {
+        ftp_ram_chunk_t *ch = NULL;
+        size_t to_send = 0u;
+        bool is_closed = false;
+        bool is_aborted = false;
+        uint64_t total_written = 0u;
+
+        pthread_mutex_lock(&s_ram_lock);
+        for (;;) {
+            if (s_ftp_stop || slot->aborted) {
+                is_aborted = true;
+                break;
+            }
+            is_closed = slot->closed;
+            total_written = slot->total_written;
+            chunks_seen = slot->chunks_total;
+            peak_bytes = slot->peak_bytes;
+
+            if (is_closed && exact_size == 0u) {
+                break;
+            }
+            if (is_closed && exact_size > 0u && sent_bytes >= exact_size) {
+                break;
+            }
+            uint64_t buffered = (total_written > sent_bytes) ? (total_written - sent_bytes) : 0u;
+            uint64_t avail = is_closed
+                ? ((exact_size > sent_bytes) ? (exact_size - sent_bytes) : 0u)
+                : ((buffered > ZVP_RAM_TAIL_HOLD_B) ? (buffered - ZVP_RAM_TAIL_HOLD_B) : 0u);
+            if (avail > 0u && slot->head) {
+                ch = slot->head;
+                size_t ch_rem = ch->len - ch->off;
+                to_send = (avail < (uint64_t)ch_rem) ? (size_t)avail : ch_rem;
+                break;
+            }
+            uint64_t tw0 = zvp_monotonic_ms();
+            pthread_cond_wait(&slot->cond, &s_ram_lock);
+            wait_ms += (zvp_monotonic_ms() - tw0);
+        }
+        pthread_mutex_unlock(&s_ram_lock);
+
+        if (is_aborted || s_ftp_stop) {
+            ok = false;
+            break;
+        }
+        if (is_closed && exact_size == 0u) {
+            /* File closed: query exact FAT32 size once (zero data read) to strip <32KB sector pad */
+            uint64_t ts0 = zvp_monotonic_ms();
+            for (int st = 0; st < 4 && !s_ftp_stop; ++st) {
+                uint64_t sz = 0u;
+                if (ctx->ops.stat_path && ctx->ops.stat_path(slot->path, &sz, NULL) == 0 &&
+                    sz > 0u && sz <= total_written && (total_written - sz) <= 262144u) {
+                    exact_size = sz;
+                    break;
+                }
+                usleep(20000);
+            }
+            stat_ms = zvp_monotonic_ms() - ts0;
+            if (exact_size == 0u || exact_size < sent_bytes) {
+                zvp_logf("[share] ftp[w%u] RAM stat mismatch %s (exact=%llu written=%llu sent=%llu)",
+                         (unsigned)ws->wid, slot->name,
+                         (unsigned long long)exact_size, (unsigned long long)total_written,
+                         (unsigned long long)sent_bytes);
+                ok = false;
+                break;
+            }
+            continue;
+        }
+        if (is_closed && exact_size > 0u && sent_bytes >= exact_size) {
+            break;
+        }
+        if (!ch || to_send == 0u) continue;
+
+        if (zc_send_all(dfd, ch->data + ch->off, to_send) != 0) {
+            ok = false;
+            break;
+        }
+        sent_bytes += (uint64_t)to_send;
+
+        bool free_now = false;
+        size_t freed_len = 0u;
+        pthread_mutex_lock(&s_ram_lock);
+        ch->off += to_send;
+        slot->total_sent = sent_bytes;
+        if (ch->off >= ch->len || (exact_size > 0u && sent_bytes >= exact_size)) {
+            slot->head = ch->next;
+            if (!slot->head) slot->tail = NULL;
+            freed_len = ch->len;
+            if (slot->cur_bytes >= freed_len) slot->cur_bytes -= freed_len;
+            else slot->cur_bytes = 0u;
+            free_now = true;
+        }
+        pthread_mutex_unlock(&s_ram_lock);
+
+        if (free_now) {
+            free(ch->data);
+            free(ch);
+            if (freed_len > 0u) {
+                size_t prev = __atomic_load_n(&s_ram_used_bytes, __ATOMIC_RELAXED);
+                size_t sub = (prev >= freed_len) ? freed_len : prev;
+                __atomic_sub_fetch(&s_ram_used_bytes, sub, __ATOMIC_RELEASE);
+            }
+        }
+
+        uint64_t now = zvp_monotonic_ms();
+        if (ws->wid == 0u && (now - last_ui_ms >= 250u || (exact_size > 0u && sent_bytes >= exact_size))) {
+            last_ui_ms = now;
+            ctx->ftp_cur_sent_bytes = sent_bytes;
+            uint64_t elapsed = (now > start_ms) ? (now - start_ms) : 1u;
+            uint32_t kbps = (uint32_t)((sent_bytes * 1000u) / (elapsed * 1024u));
+            __atomic_store_n(&ctx->ftp_last_kbps, kbps, __ATOMIC_RELAXED);
+        }
+    }
+
+    if (s_ftp_fn_sso) {
+        int zero = 0;
+        (void)s_ftp_fn_sso(dfd, IPPROTO_TCP, TCP_CORK, &zero, (socklen_t)sizeof(zero));
+    }
+    (void)close(dfd);
+    uint64_t t_send_ms = zvp_monotonic_ms() - t_send0;
+
+    if (!ok) {
+        zvp_logf("[share] ftp[w%u] RAM send abort %s sent=%llu/%llu errno=%d",
+                 (unsigned)ws->wid, slot->name,
+                 (unsigned long long)sent_bytes, (unsigned long long)exact_size, errno);
+        zc_close_ctrl(ws);
+        return -1;
+    }
+
+    uint64_t t_r0 = zvp_monotonic_ms();
+    code = zc_read_reply(ws->zc_ctrl_fd, rbuf, sizeof(rbuf), 10000);
+    uint64_t t_reply_ms = zvp_monotonic_ms() - t_r0;
+    if (code != 226 && code != 250) {
+        zvp_logf("[share] ftp[w%u] RAM final reply code=%d r226=%llums",
+                 (unsigned)ws->wid, code, (unsigned long long)t_reply_ms);
+        zc_close_ctrl(ws);
+        return -1;
+    }
+
+    uint64_t end_ms = zvp_monotonic_ms();
+    uint64_t dt = (end_ms > start_ms) ? (end_ms - start_ms) : 1u;
+    uint64_t e2e = (end_ms > open_ms) ? (end_ms - open_ms) : dt;
+    uint32_t kbps = (uint32_t)((sent_bytes * 1000u) / (dt * 1024u));
+    __atomic_store_n(&ctx->ftp_last_kbps, kbps, __ATOMIC_RELAXED);
+    if (out_sent_bytes) *out_sent_bytes = sent_bytes;
+    zvp_logf("[share] ftp[w%u] uploaded %s (%lluB in %llums, %uKB/s) [RAM zc=1 ctrl=%llums send=%llums r226=%llums stat=%llums wait=%llums chunks=%u peak=%uKB e2e=%llums] -> %s",
+             (unsigned)ws->wid, slot->name, (unsigned long long)sent_bytes,
+             (unsigned long long)dt, (unsigned)kbps,
+             (unsigned long long)t_ctrl_ms, (unsigned long long)t_send_ms,
+             (unsigned long long)t_reply_ms, (unsigned long long)stat_ms,
+             (unsigned long long)wait_ms, (unsigned)chunks_seen,
+             (unsigned)(peak_bytes / 1024u), (unsigned long long)e2e, url);
+    return 0;
 }
 
 static bool hook_pop_photo(char *out_path, size_t cap)
@@ -1647,7 +2153,6 @@ static void *ftp_scan_loop(void *arg)
         }
 
         /* Step 1: 零 I/O 排空 Fsys_Open 写事件队列，毫秒级捕获新拍照片 */
-        fsys_probe_flush_logs();
         char raw_path[ZVP_FTP_HOOK_MAX];
         uint64_t t_now = zvp_monotonic_ms();
         while (!s_ftp_stop && hook_pop_photo(raw_path, sizeof(raw_path))) {
@@ -1740,9 +2245,16 @@ static void *ftp_scan_loop(void *arg)
             pend_cnt = write_idx;
 
             if (ready_cnt > 0u) {
+                bool skipped_ram[ZVP_FTP_PENDING_MAX];
+                memset(skipped_ram, 0, sizeof(skipped_ram));
                 pthread_mutex_lock(&s_ftp_lock);
                 for (uint32_t i = 0u; i < ready_cnt; ++i) {
-                    if (!list_contains_path(s_seen_paths, s_seen_count, ready_items[i].path)) {
+                    if (ram_path_is_active(ready_items[i].path)) {
+                        skipped_ram[i] = true;
+                        continue;
+                    }
+                    if (!list_contains_path(s_seen_paths, s_seen_count, ready_items[i].path) &&
+                        !list_contains_path(s_sent_paths, s_sent_count, ready_items[i].path)) {
                         if (queue_push_locked(&ready_items[i]) >= 0) {
                             list_add_path(&s_seen_paths, &s_seen_count, &s_seen_cap, ready_items[i].path);
                         }
@@ -1750,6 +2262,7 @@ static void *ftp_scan_loop(void *arg)
                 }
                 pthread_mutex_unlock(&s_ftp_lock);
                 for (uint32_t i = 0u; i < ready_cnt; ++i) {
+                    if (skipped_ram[i]) continue;
                     zvp_logf("[share] ftp instant enqueue: %s (%lluB, wait=%llums, tries=%u, batch=%u, defer=%u, src=hook)",
                              ready_items[i].name, (unsigned long long)ready_items[i].size_bytes,
                              (unsigned long long)max_wait_ms, (unsigned)ready_tries[i],
@@ -1762,6 +2275,7 @@ static void *ftp_scan_loop(void *arg)
     }
 
     __atomic_store_n(&s_ftp_auto_active, 0, __ATOMIC_RELAXED);
+    ram_shutdown_all();
     hook_reset_queue();
     if (pend) free(pend);
     zvp_logf("[share] ftp instant watcher exited");
@@ -1795,13 +2309,21 @@ static void *ftp_worker_loop(void *arg)
 
     while (!s_ftp_stop) {
         zvp_share_media_item_t item;
+        ftp_ram_slot_t *ram_slot = NULL;
         bool has_job = false;
 
         pthread_mutex_lock(&s_ftp_lock);
-        while (!s_ftp_stop && s_q_count == 0u) {
+        while (!s_ftp_stop && s_q_count == 0u && !ram_has_ready_job()) {
             pthread_cond_wait(&s_q_cond, &s_ftp_lock);
         }
-        has_job = (!s_ftp_stop) && queue_pop_locked(&item);
+        if (!s_ftp_stop) {
+            ram_slot = ram_claim_job(&item);
+            if (ram_slot) {
+                has_job = true;
+            } else {
+                has_job = queue_pop_locked(&item);
+            }
+        }
         if (has_job) {
             if (s_ftp_inflight == 0u) {
                 s_burst_start_ms = zvp_monotonic_ms();
@@ -1817,21 +2339,43 @@ static void *ftp_worker_loop(void *arg)
         if (has_job) {
             bool first_epsv = (__atomic_load_n(&s_prefer_pasv, __ATOMIC_RELAXED) == 0);
             uint64_t sent_bytes = 0u;
-            int crc = perform_single_upload(ws, ctx, &item, first_epsv, &sent_bytes);
-            if (crc != 0 && first_epsv && !s_ftp_stop) {
-                /* 兼容不支持 EPSV 的轻量手机 FTP Server，自动退回 PASV 并记住偏好 */
-                crc = perform_single_upload(ws, ctx, &item, false, &sent_bytes);
-                if (crc == 0) {
-                    __atomic_store_n(&s_prefer_pasv, 1, __ATOMIC_RELAXED);
-                    zvp_logf("[share] ftp switched preferred mode to PASV (epsv=0)");
+            int crc = 0;
+            if (ram_slot) {
+                crc = ram_perform_upload(ws, ctx, ram_slot, &sent_bytes);
+                ram_release_slot(ram_slot);
+                if (crc != 0 && crc != 7 && !s_ftp_stop) {
+                    /* RAM abort/stat mismatch: transparently fall back to SD queue */
+                    zvp_logf("[share] ftp[w%u] RAM fallback to SD queue: %s (rc=%d)",
+                             (unsigned)ws->wid, item.name, crc);
+                    pthread_mutex_lock(&s_ftp_lock);
+                    if (!list_contains_path(s_sent_paths, s_sent_count, item.path) &&
+                        !queue_contains_locked(item.path)) {
+                        item.size_bytes = 0u;
+                        (void)queue_push_locked(&item);
+                    }
+                    ws->cur_path[0] = '\0';
+                    if (s_ftp_inflight > 0u) s_ftp_inflight--;
+                    ctx->ftp_uploading = (s_ftp_inflight > 0u);
+                    pthread_mutex_unlock(&s_ftp_lock);
+                    continue;
                 }
-            } else if (crc != 0 && crc != -EINVAL && crc != -ENOSYS && !s_ftp_stop) {
-                /* 瞬时 Wi-Fi 抖动自动短退避重试一次（跳过不可恢复配置/符号错误） */
-                usleep(400000);
-                if (!s_ftp_stop) {
-                    crc = perform_single_upload(ws, ctx, &item,
-                                                __atomic_load_n(&s_prefer_pasv, __ATOMIC_RELAXED) == 0,
-                                                &sent_bytes);
+            } else {
+                crc = perform_single_upload(ws, ctx, &item, first_epsv, &sent_bytes);
+                if (crc != 0 && first_epsv && !s_ftp_stop) {
+                    /* 兼容不支持 EPSV 的轻量手机 FTP Server，自动退回 PASV 并记住偏好 */
+                    crc = perform_single_upload(ws, ctx, &item, false, &sent_bytes);
+                    if (crc == 0) {
+                        __atomic_store_n(&s_prefer_pasv, 1, __ATOMIC_RELAXED);
+                        zvp_logf("[share] ftp switched preferred mode to PASV (epsv=0)");
+                    }
+                } else if (crc != 0 && crc != -EINVAL && crc != -ENOSYS && !s_ftp_stop) {
+                    /* 瞬时 Wi-Fi 抖动自动短退避重试一次（跳过不可恢复配置/符号错误） */
+                    usleep(400000);
+                    if (!s_ftp_stop) {
+                        crc = perform_single_upload(ws, ctx, &item,
+                                                    __atomic_load_n(&s_prefer_pasv, __ATOMIC_RELAXED) == 0,
+                                                    &sent_bytes);
+                    }
                 }
             }
             uint32_t b_files = 0u;
@@ -1988,6 +2532,7 @@ void zvp_share_ftp_stop(void)
     pthread_cond_broadcast(&s_q_cond);
     pthread_mutex_unlock(&s_ftp_lock);
     __atomic_store_n(&s_ftp_auto_active, 0, __ATOMIC_RELAXED);
+    ram_shutdown_all();
     hook_reset_queue();
     fn_pt_join_t fn_jn = (fn_pt_join_t)dlsym(RTLD_DEFAULT, "pthread_join");
     if (s_scan_started && fn_jn) {

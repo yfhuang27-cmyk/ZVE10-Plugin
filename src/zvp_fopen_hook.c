@@ -41,7 +41,8 @@ extern void zvp_filter_log_note_photo_write(const char *path, int mode);
 #if defined(ZVP_FEAT_FILE_SHARE) && ZVP_FEAT_FILE_SHARE
 extern void zvp_share_ftp_note_photo_write(const char *path, int mode);
 extern void zvp_share_ftp_note_photo_open_fh(const char *path, int mode, int fh);
-extern void zvp_share_ftp_note_fsys_write(int fh, const void *buf, unsigned int size, int rc);
+extern void zvp_share_ftp_note_fsys_write_pre(int fh, const void *buf, unsigned int size);
+extern void zvp_share_ftp_note_fsys_write_post(int fh, unsigned int size, int rc);
 extern void zvp_share_ftp_note_fsys_close(int fh);
 #endif
 
@@ -559,8 +560,9 @@ int Fsys_Write(int fh, const void *buf, unsigned int size)
     }
     if (!fn) return -1;
     if (zvp_runtime_is_bypassed()) return fn(fh, buf, size);
+    zvp_share_ftp_note_fsys_write_pre(fh, buf, size);
     int rc = fn(fh, buf, size);
-    zvp_share_ftp_note_fsys_write(fh, buf, size, rc);
+    zvp_share_ftp_note_fsys_write_post(fh, size, rc);
     return rc;
 }
 
