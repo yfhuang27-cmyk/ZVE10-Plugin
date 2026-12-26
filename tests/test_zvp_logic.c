@@ -3849,8 +3849,8 @@ static void test_zoom_lever_remap(void)
     assert(zvp_input_is_zoom_keycode(ZVP_KEY_ZOOM_T_AUX));
     assert(!zvp_input_is_zoom_keycode(ZVP_KEY_ISO));
 
-    /* 验证全部 28 个配置项的标签与目标键码表有效性（虚拟模式拨盘、姿势引导与手动 AWB 锁定不占原厂键槽） */
-    assert(ZVP_ZOOM_FUNC_COUNT == 28);
+    /* 验证全部 29 个配置项的标签与目标键码表有效性（虚拟模式拨盘、姿势引导、手动 AWB 锁定与文件共享不占原厂键槽） */
+    assert(ZVP_ZOOM_FUNC_COUNT == 29);
     for (uint32_t f = 0u; f < ZVP_ZOOM_FUNC_COUNT; f++) {
         const char *zh = zvp_zoom_func_label((zvp_zoom_func_t)f, ZVP_LABEL_ZH);
         const char *en = zvp_zoom_func_label((zvp_zoom_func_t)f, ZVP_LABEL_EN);
@@ -3862,7 +3862,7 @@ static void test_zoom_lever_remap(void)
             f == ZVP_ZOOM_FUNC_STOCK || f == ZVP_ZOOM_FUNC_DISABLE ||
             f == ZVP_ZOOM_FUNC_SAFETY_SHUTTER || f == ZVP_ZOOM_FUNC_LUT_DRAWER ||
             f == ZVP_ZOOM_FUNC_MODE_DIAL || f == ZVP_ZOOM_FUNC_POSE_GUIDE ||
-            f == ZVP_ZOOM_FUNC_AWB_LOCK) {
+            f == ZVP_ZOOM_FUNC_AWB_LOCK || f == ZVP_ZOOM_FUNC_FILE_SHARE) {
             assert(kc == 0u);
         } else {
             assert((kc & 0xFFFF0000u) == 0x15010000u);
@@ -11916,6 +11916,17 @@ static void test_rec_lock_state_machine_and_zoom_lever(void)
     uint32_t act_r = zvp_input_process_key(&ist, ZVP_KEY_ZOOM_W, false, 14050u);
     assert(act_r == ZVP_ACT_CONSUME_SYS);
     assert(ist.awb_lock_toggle_seq == 1u);
+
+    /* 9. 变焦拨杆 ZVP_ZOOM_FUNC_FILE_SHARE：不占虚拟槽，按下递增原子计数并吞掉按键 */
+    assert(zvp_zoom_func_selectable(ZVP_ZOOM_FUNC_FILE_SHARE));
+    zvp_zoom_build_slot_plan(ZVP_ZOOM_FUNC_STOCK, ZVP_ZOOM_FUNC_FILE_SHARE, &plan);
+    assert(plan.vslot_used == 0u && plan.w_keycode == 0u && plan.t_keycode == 0u);
+    zvp_input_set_zoom_map(&ist, ZVP_ZOOM_FUNC_STOCK, ZVP_ZOOM_FUNC_FILE_SHARE);
+    assert(ist.share_toggle_seq == 0u);
+    assert(zvp_input_process_key(&ist, ZVP_KEY_ZOOM_T, true, 15000u) == ZVP_ACT_CONSUME_SYS);
+    assert(ist.share_toggle_seq == 1u);
+    assert(zvp_input_process_key(&ist, ZVP_KEY_ZOOM_T, false, 15050u) == ZVP_ACT_CONSUME_SYS);
+    assert(ist.share_toggle_seq == 1u);
 #endif
 
     printf("  [OK] test_rec_lock_state_machine_and_zoom_lever\n");

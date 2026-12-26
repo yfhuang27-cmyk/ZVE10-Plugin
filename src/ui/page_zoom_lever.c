@@ -89,6 +89,11 @@ static bool zoom_func_visible(zvp_zoom_func_t func)
         return false;
     }
 #endif
+#if !ZVP_FEAT_FILE_SHARE
+    if (func == ZVP_ZOOM_FUNC_FILE_SHARE) {
+        return false;
+    }
+#endif
     /* 已删除的「虚拟C2 / 虚拟C3」槽位在 ZV-E10 上不存在，不可选 */
     return zvp_zoom_func_selectable(func);
 }
@@ -581,6 +586,7 @@ static void control_build(zvp_ui_t *ui, lv_obj_t *page)
         ZVP_ZOOM_FUNC_MODE_DIAL, /* 替换原曝光模式P·A·S·M位置 */
         ZVP_ZOOM_FUNC_DISABLE,
         ZVP_ZOOM_FUNC_SAFETY_SHUTTER,
+        ZVP_ZOOM_FUNC_FILE_SHARE,
         ZVP_ZOOM_FUNC_LUT_DRAWER,
         ZVP_ZOOM_FUNC_POSE_GUIDE,
         ZVP_ZOOM_FUNC_ISO,

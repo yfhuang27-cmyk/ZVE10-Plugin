@@ -753,6 +753,7 @@ static int mod_share_init(zvp_runtime_t *rt, uint32_t c1_code)
 #endif
     zvp_share_init(&rt->share, &ops);
     (void)zvp_share_load_config(&rt->share);
+    rt->handled_share_toggle_seq = __atomic_load_n(&rt->input.share_toggle_seq, __ATOMIC_ACQUIRE);
     return 0;
 }
 
@@ -760,6 +761,27 @@ static bool mod_share_tick(zvp_runtime_t *rt, uint64_t now_ms,
                            bool *out_need_ui_refresh, bool *out_need_overlay_sync)
 {
     (void)out_need_overlay_sync;
+    if (zvp_runtime_is_power_quiescing()) {
+        return false;
+    }
+    if (rt->wake_quiet_until_ms != 0u && now_ms < rt->wake_quiet_until_ms) {
+        return false;
+    }
+    uint32_t cur_seq = __atomic_load_n(&rt->input.share_toggle_seq, __ATOMIC_ACQUIRE);
+    if (cur_seq != rt->handled_share_toggle_seq) {
+        rt->handled_share_toggle_seq = cur_seq;
+        if (rt->guard_cleared && !rt->share.busy) {
+            bool next = !rt->share.desired_enabled && rt->share.state != ZVP_SHARE_READY;
+            int rc = zvp_share_set_enabled(&rt->share, next);
+            zvp_logf("[share] zoom lever toggle -> %d rc=%d state=%d",
+                     next ? 1 : 0, rc, (int)rt->share.state);
+            if (rt->ui.built && rt->input.menu_visible && out_need_ui_refresh) {
+                *out_need_ui_refresh = true;
+            }
+        } else if (rt->share.busy) {
+            zvp_logf("[share] zoom lever toggle ignored (busy state=%d)", (int)rt->share.state);
+        }
+    }
 #if !defined(ZVP_HOST_TEST)
     if (rt->share.state == ZVP_SHARE_OFF && !rt->share.desired_enabled && !rt->share.busy) {
         zvp_share_plat_on_resume();
@@ -778,6 +800,15 @@ static bool mod_share_tick(zvp_runtime_t *rt, uint64_t now_ms,
         if (out_need_ui_refresh) *out_need_ui_refresh = true;
     }
     return false;
+}
+
+static bool mod_share_needs_fast_tick(const zvp_runtime_t *rt, uint64_t now_ms)
+{
+    if (rt->wake_quiet_until_ms != 0u && now_ms < rt->wake_quiet_until_ms) {
+        return false;
+    }
+    uint32_t cur_seq = __atomic_load_n(&rt->input.share_toggle_seq, __ATOMIC_ACQUIRE);
+    return cur_seq != rt->handled_share_toggle_seq;
 }
 
 static void mod_share_on_resume(zvp_runtime_t *rt, const char *reason)
@@ -829,6 +860,7 @@ static const zvp_module_t k_mod_share = {
     .name             = "file_share",
     .init             = mod_share_init,
     .tick             = mod_share_tick,
+    .needs_fast_tick  = mod_share_needs_fast_tick,
     .on_resume        = mod_share_on_resume,
     .on_power_quiesce = mod_share_power_quiesce,
     .reset_factory    = mod_share_reset_factory,

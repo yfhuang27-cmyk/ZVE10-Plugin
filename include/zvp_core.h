@@ -308,7 +308,8 @@ typedef enum zvp_zoom_func {
     ZVP_ZOOM_FUNC_MODE_DIAL      = 25, /* 虚拟模式拨盘（可单独绑定 W / T 或两端同时占用，不占原厂键槽） */
     ZVP_ZOOM_FUNC_POSE_GUIDE     = 26, /* 姿势线稿引导开关/切下一张（纯插件动作，不占原厂键槽） */
     ZVP_ZOOM_FUNC_AWB_LOCK       = 27, /* 手动 AWB 锁定开关（纯插件动作，不占原厂键槽） */
-    ZVP_ZOOM_FUNC_COUNT          = 28
+    ZVP_ZOOM_FUNC_FILE_SHARE     = 28, /* 无线文件共享快捷启停（纯插件动作，不占原厂键槽） */
+    ZVP_ZOOM_FUNC_COUNT          = 29
 } zvp_zoom_func_t;
 
 /* 存活虚拟槽位数量：槽 0 = C4 (0x150103A0，机身无物理键)，
@@ -455,6 +456,8 @@ typedef struct zvp_input_state {
     } extra_floats[ZVP_INPUT_MAX_EXTRA_FLOATS];
     /* 变焦拨杆触发手动 AWB 锁定的原子计数（避免占用已满的 32 位 act_mask） */
     volatile uint32_t awb_lock_toggle_seq;
+    /* 变焦拨杆快捷启停无线文件共享的原子计数（避免占用已满的 32 位 act_mask） */
+    volatile uint32_t share_toggle_seq;
 
     /* 零浮窗姿势引导 V2：W/T 无冲突临时顺序切姿 + 调参 15% 淡出触发（零占 act_mask / Backup 槽） */
     bool pose_active;
