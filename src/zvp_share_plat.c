@@ -716,6 +716,27 @@ static void run_wl_post_ap_tune(uint8_t ch)
     log_wl_chanspec("ap_chanspec");
 }
 
+static void log_wl_cmd_one(const char *tag, const char *cmd)
+{
+    static const char *const wl_path = "/usr/bin/wl";
+    if (access(wl_path, X_OK) != 0 || !cmd) return;
+    const char *const argv_c[] = { wl_path, "-i", "wlan0", cmd, NULL };
+    if (run_cmd_wait(argv_c, "/tmp/zvp_net/wl.log", 1000) == 0) {
+        log_file_tail(tag, "/tmp/zvp_net/wl.log");
+    }
+}
+
+static void log_wl_link_stats(const char *prefix)
+{
+    char tag[48];
+    snprintf(tag, sizeof(tag), "%s_chanspec", prefix); log_wl_cmd_one(tag, "chanspec");
+    snprintf(tag, sizeof(tag), "%s_rate", prefix);     log_wl_cmd_one(tag, "rate");
+    snprintf(tag, sizeof(tag), "%s_nrate", prefix);    log_wl_cmd_one(tag, "nrate");
+    snprintf(tag, sizeof(tag), "%s_rssi", prefix);     log_wl_cmd_one(tag, "rssi");
+    snprintf(tag, sizeof(tag), "%s_noise", prefix);    log_wl_cmd_one(tag, "noise");
+    snprintf(tag, sizeof(tag), "%s_txpwr1", prefix);   log_wl_cmd_one(tag, "txpwr1");
+}
+
 static void run_wl_post_sta_tune(void)
 {
     static const char *const wl_path = "/usr/bin/wl";
@@ -725,8 +746,11 @@ static void run_wl_post_sta_tune(void)
     int rc_pm = run_cmd_wait(argv_pm, "/tmp/zvp_net/wl.log", 1000);
     const char *const argv_mpc[] = { wl_path, "-i", "wlan0", "mpc", "0", NULL };
     int rc_mpc = run_cmd_wait(argv_mpc, "/tmp/zvp_net/wl.log", 1000);
-    zvp_logf("[share] wl post STA PM=0(%d) mpc=0(%d)", rc_pm, rc_mpc);
-    log_wl_chanspec("sta_chanspec");
+    const char *const argv_roam[] = { wl_path, "-i", "wlan0", "roam_off", "1", NULL };
+    int rc_roam = run_cmd_wait(argv_roam, "/tmp/zvp_net/wl.log", 1000);
+    zvp_logf("[share] wl post STA PM=0(%d) mpc=0(%d) roam_off=1(%d)",
+             rc_pm, rc_mpc, rc_roam);
+    log_wl_link_stats("sta");
 }
 
 static int load_custom_kmods(fn_get_bcmdhd_args_t fn_args, bool ap_mode)
@@ -938,6 +962,9 @@ static int share_plat_wifi_down_ex(bool allow_fork)
 {
     pthread_mutex_lock(&s_wifi_lock);
     int wait_steps = allow_fork ? 12 : 4;
+    if (allow_fork && s_started_by_us && has_net_if("wlan0")) {
+        log_wl_link_stats("sta_end");
+    }
     stop_pump_daemon(allow_fork);
     kill_managed_pid_ex(&s_dhcpd_pid, "dhcpd", wait_steps);
     kill_managed_pid_ex(&s_wpa_pid, "wpa_supplicant", wait_steps);
@@ -1671,16 +1698,25 @@ static int share_plat_wifi_up(const zvp_share_config_t *cfg,
     if (!cfg) return -EINVAL;
     pthread_mutex_lock(&s_wifi_lock);
 
-    /* 借鉴 zvp_wifi_shell.c：若原厂 Wi-Fi 已连接并获得局域网 IPv4，STA 模式下直接复用 */
+    /* 借鉴 zvp_wifi_shell.c：若原厂 Wi-Fi 已连接并获得局域网 IPv4，STA 模式下直接复用；
+     * 但若已配置目标 STA SSID 且检测到的只是原厂 Wi-Fi Direct (p2p*) AP 接口，则不可复用，
+     * 先安全卸载驱动再走 wlan0 STA 连接目标热点。 */
     if (cfg->wifi_mode == ZVP_SHARE_WIFI_STA) {
         char ex_ip[32] = { 0 }, ex_if[24] = { 0 };
         if (!s_started_by_us && detect_existing_ipv4(ex_ip, sizeof(ex_ip), ex_if, sizeof(ex_if))) {
-            snprintf(out_ip, ip_cap, "%s", ex_ip);
-            snprintf(out_ssid, ssid_cap, "%s", cfg->sta_ssid[0] ? cfg->sta_ssid : ex_if);
-            zvp_logf("[share] reusing existing Wi-Fi %s (%s)", ex_if, ex_ip);
-            pthread_mutex_unlock(&s_wifi_lock);
-            share_upm_acquire_no_sleep();
-            return 0;
+            bool is_p2p = (strncmp(ex_if, "p2p", 3) == 0);
+            if (!(is_p2p && cfg->sta_ssid[0] != '\0')) {
+                snprintf(out_ip, ip_cap, "%s", ex_ip);
+                snprintf(out_ssid, ssid_cap, "%s", cfg->sta_ssid[0] ? cfg->sta_ssid : ex_if);
+                zvp_logf("[share] reusing existing Wi-Fi %s (%s)", ex_if, ex_ip);
+                pthread_mutex_unlock(&s_wifi_lock);
+                share_upm_acquire_no_sleep();
+                return 0;
+            }
+            zvp_logf("[share] STA mode skipping stock %s (%s), tearing down before connecting %s",
+                     ex_if, ex_ip, cfg->sta_ssid);
+            (void)hw_power_down_wifi(true);
+            usleep(200000);
         }
     }
 
@@ -2044,6 +2080,86 @@ static int share_plat_scan_dcim(zvp_share_media_vec_t *io_vec, uint32_t max_item
     free(fi_file);
     zvp_hal_fsys_io_unlock();
     return 0;
+}
+
+/* 边拍边推专用轻量快扫：跳过 M4ROOT/CLIP 和历史空目录，仅扫描最新 DCIM 子目录 */
+int zvp_share_plat_scan_latest_photos(zvp_share_media_vec_t *io_vec, uint32_t max_items,
+                                      const char *cached_dir, char *out_dir, size_t out_dir_cap)
+{
+    if (!io_vec || max_items == 0u) return -EINVAL;
+    io_vec->count = 0u;
+
+    zvp_hal_fsys_io_lock();
+    resolve_fsys();
+    if (!s_fs_mounts || !s_fs_first || !s_fs_next) {
+        zvp_hal_fsys_io_unlock();
+        return -ENOSYS;
+    }
+    uint8_t *fi_dir = (uint8_t *)calloc(1u, 2088u);
+    uint8_t *fi_file = (uint8_t *)calloc(1u, 2088u);
+    if (!fi_dir || !fi_file) {
+        free(fi_dir);
+        free(fi_file);
+        zvp_hal_fsys_io_unlock();
+        return -ENOMEM;
+    }
+
+    char target_dir[64] = { 0 };
+    char target_label[32] = { 0 };
+    if (cached_dir && cached_dir[0]) {
+        snprintf(target_dir, sizeof(target_dir), "%s", cached_dir);
+        const char *sl = strrchr(target_dir, '/');
+        snprintf(target_label, sizeof(target_label), "%s", sl ? (sl + 1) : target_dir);
+    } else {
+        uint32_t drives = s_fs_mounts();
+        for (int pass = 0; pass < 2 && !target_dir[0]; ++pass) {
+            for (uint32_t d = 0u; d < 26u && !target_dir[0]; ++d) {
+                if ((drives & (1u << d)) == 0u) continue;
+                if ((pass == 0 && d == 1u) || (pass == 1 && d != 1u)) continue;
+                char dcim_root[24];
+                snprintf(dcim_root, sizeof(dcim_root), "%c:/DCIM", (char)('A' + d));
+                char used_pat[96] = { 0 };
+                char best_name[32] = { 0 };
+                if (fsys_find_first_any(dcim_root, fi_dir, used_pat, sizeof(used_pat)) == 0) {
+                    do {
+                        const char *sub_name = NULL;
+                        memcpy(&sub_name, fi_dir, sizeof(sub_name));
+                        uint8_t sub_attr = fi_dir[38u];
+                        if (!sub_name || !sub_name[0] || strcmp(sub_name, ".") == 0 || strcmp(sub_name, "..") == 0) {
+                            continue;
+                        }
+                        if ((sub_attr & 0x10u) == 0u) continue;
+                        if (sub_name[0] >= '0' && sub_name[0] <= '9') {
+                            if (!best_name[0] || strcmp(sub_name, best_name) > 0) {
+                                snprintf(best_name, sizeof(best_name), "%s", sub_name);
+                            }
+                        }
+                    } while (s_fs_next(fi_dir) == 0);
+                }
+                if (best_name[0]) {
+                    snprintf(target_dir, sizeof(target_dir), "%s/%s", dcim_root, best_name);
+                    snprintf(target_label, sizeof(target_label), "%s", best_name);
+                }
+            }
+        }
+    }
+
+    int debug_logged = 0;
+    uint32_t skipped_empty = 0u;
+    int rc = -ENOENT;
+    if (target_dir[0]) {
+        scan_media_folder(target_dir, target_label, io_vec, max_items,
+                          fi_file, &debug_logged, &skipped_empty, false);
+        if (out_dir && out_dir_cap > 0u) {
+            snprintf(out_dir, out_dir_cap, "%s", target_dir);
+        }
+        rc = 0;
+    }
+
+    free(fi_dir);
+    free(fi_file);
+    zvp_hal_fsys_io_unlock();
+    return rc;
 }
 
 static int fs_entry_cmp(const void *a, const void *b)
