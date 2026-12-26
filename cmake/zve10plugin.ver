@@ -26,6 +26,8 @@
     fopen;
     fopen64;
     Fsys_Open;
+    Fsys_Write;
+    Fsys_Close;
     Fsys_Remove;
     _ZN11ObjAvbbcCmn10OsalSndMsgEjPKhj;
     _ZN12AvbbcPhycMemC1EjjNS_10CACHE_MODEEj;
