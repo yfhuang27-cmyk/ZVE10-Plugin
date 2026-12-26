@@ -391,8 +391,7 @@ static void pin_thread_to_cpu(int cpu, const char *role)
 static void *ftp_pp_producer(void *arg)
 {
     ftp_worker_state_t *ws = (ftp_worker_state_t *)arg;
-    /* Keep each worker + its ring producer off CPU0 (mmc1 SD IRQ) & CPU1 (dhd IRQ): w0->CPU3 (mmc0), w1->CPU2 */
-    pin_thread_to_cpu((ws->wid == 0u) ? 3 : 2, (ws->wid == 0u) ? "pp0" : "pp1");
+    /* Let SD read producers float freely (avoids starving same-core TX/read seen in v9: 997ms vs 635ms) */
     pthread_mutex_lock(&ws->pp_lock);
     while (1) {
         while (!ws->pp_job_active && !ws->pp_exit) {
