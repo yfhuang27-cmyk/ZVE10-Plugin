@@ -369,8 +369,9 @@ static int run_cmd_wait(const char *const argv[], const char *log_path, int time
                 return -errno;
             }
         }
-        usleep(50000);
-        elapsed += 50;
+        int step_ms = (elapsed < 50) ? 10 : 50;
+        usleep((useconds_t)(step_ms * 1000));
+        elapsed += step_ms;
     }
     (void)kill(pid, SIGKILL);
     (void)waitpid(pid, &status, 0);
@@ -748,8 +749,11 @@ static void run_wl_post_sta_tune(void)
     int rc_mpc = run_cmd_wait(argv_mpc, "/tmp/zvp_net/wl.log", 1000);
     const char *const argv_roam[] = { wl_path, "-i", "wlan0", "roam_off", "1", NULL };
     int rc_roam = run_cmd_wait(argv_roam, "/tmp/zvp_net/wl.log", 1000);
-    zvp_logf("[share] wl post STA PM=0(%d) mpc=0(%d) roam_off=1(%d)",
-             rc_pm, rc_mpc, rc_roam);
+    /* RAM-only TCP tuning: avoid stale RF-dip ssthresh/cwnd poisoning across PASV uploads */
+    int rc_nms = write_text_file("/proc/sys/net/ipv4/tcp_no_metrics_save", "1\n", 2u);
+    int rc_ssai = write_text_file("/proc/sys/net/ipv4/tcp_slow_start_after_idle", "0\n", 2u);
+    zvp_logf("[share] wl post STA PM=0(%d) mpc=0(%d) roam_off=1(%d) tcp_nms=1(%d) ssai=0(%d)",
+             rc_pm, rc_mpc, rc_roam, rc_nms, rc_ssai);
     log_wl_link_stats("sta");
 }
 
