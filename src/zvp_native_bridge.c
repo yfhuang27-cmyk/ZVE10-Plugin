@@ -2290,6 +2290,12 @@ void zvp_bridge_read_shoot_state(zvp_shoot_state_t *out)
         s_expmode.wrap_dtor(util_buf);
     }
 }
+
+bool zvp_bridge_is_movie_mode(void)
+{
+    expmode_resolve();
+    return s_expmode.movie_mode && s_expmode.movie_mode();
+}
 #endif /* ZVP_FEAT_ZOOM_LEVER */
 
 int zvp_bridge_write_shoot_category(uint8_t raw_category)

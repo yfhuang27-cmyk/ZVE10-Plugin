@@ -354,6 +354,7 @@ void zvp_ui_overlay_status_sync(zvp_ui_t *ui, bool show, const zvp_runtime_t *rt
 #if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
 void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt);
 void zvp_ui_overlay_lut_badge_sync(zvp_ui_t *ui, bool show, const zvp_runtime_t *rt);
+void zvp_ui_overlay_lut_badge_poll_pos(void);
 #endif
 
 #if ZVP_FEAT_SOUND

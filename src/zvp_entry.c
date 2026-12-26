@@ -2987,6 +2987,15 @@ static void runtime_on_animate_at(uint64_t now)
 #endif
     bool status_overlay_active = temp_overlay_active || awbl_overlay_active ||
                                  lut_badge_overlay_active || share_overlay_active;
+#if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
+    if (lut_badge_overlay_active || share_overlay_active) {
+        static uint64_t s_last_lut_pos_poll_ms = 0u;
+        if (s_last_lut_pos_poll_ms == 0u || (now - s_last_lut_pos_poll_ms) >= 200u) {
+            s_last_lut_pos_poll_ms = now;
+            zvp_ui_overlay_lut_badge_poll_pos();
+        }
+    }
+#endif
     bool any_display_active = overlay_active || status_overlay_active || pose_overlay_active;
 #if ZVP_FEAT_ASPECT
     bool aspect_active = zvp_aspect_should_display(&g_rt.aspect, g_rt.input.menu_visible);

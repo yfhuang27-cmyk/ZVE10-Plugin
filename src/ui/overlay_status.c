@@ -22,12 +22,15 @@
 #define ZVP_OV_PAD_R      2
 
 #if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
-/* 左下角滤镜名 + 无线共享/上传状态浮窗：紧贴原厂底部拍照参数栏（y=428..479）上沿 */
-#define ZVP_OV_LUT_X      12
-#define ZVP_OV_LUT_Y      398
-#define ZVP_OV_LUT_W      320
-#define ZVP_OV_LUT_H      30
-#define ZVP_OV_LUT_TEXT_X 1
+/* 左下角滤镜名 + 无线共享/上传状态浮窗：拍照贴原厂底栏（y=428..479）上沿；
+ * 视频模式下原厂 STBY/REC 与 0:00 计时占左下角，自动移至左上角（x=18, y=42）与右上温度对称且避开红框 */
+#define ZVP_OV_LUT_X       12
+#define ZVP_OV_LUT_Y       398
+#define ZVP_OV_LUT_MOVIE_X 18
+#define ZVP_OV_LUT_MOVIE_Y 42
+#define ZVP_OV_LUT_W       320
+#define ZVP_OV_LUT_H       30
+#define ZVP_OV_LUT_TEXT_X  1
 #endif
 
 enum {
@@ -63,6 +66,7 @@ typedef struct {
     ov_item_t share_it;
 #endif
     bool      lut_shown;
+    bool      lut_movie_pos;
 #endif
     bool      pending;
 } ov_state_t;
@@ -363,12 +367,39 @@ static int32_t ov_item_width(const ov_item_t *it)
     return t ? lv_text_get_width(t, (uint32_t)strlen(t), &zvp_font_zh18, 0) : 0;
 }
 
+static void ov_lut_update_pos(void)
+{
+    if (!s_ov.lut_win) {
+        return;
+    }
+    bool in_movie = false;
+#if ZVP_FEAT_ZOOM_LEVER
+    in_movie = zvp_bridge_is_movie_mode();
+#endif
+    if (in_movie == s_ov.lut_movie_pos) {
+        return;
+    }
+    s_ov.lut_movie_pos = in_movie;
+    lv_obj_set_pos(s_ov.lut_win,
+                   in_movie ? ZVP_OV_LUT_MOVIE_X : ZVP_OV_LUT_X,
+                   in_movie ? ZVP_OV_LUT_MOVIE_Y : ZVP_OV_LUT_Y);
+    s_ov.pending = true;
+}
+
+void zvp_ui_overlay_lut_badge_poll_pos(void)
+{
+    if (s_ov.lut_shown) {
+        ov_lut_update_pos();
+    }
+}
+
 void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 {
     (void)ui;
     if (!s_ov.lut_win || !rt) {
         return;
     }
+    ov_lut_update_pos();
 
     bool lut_vis = false;
 #if ZVP_FEAT_LUT

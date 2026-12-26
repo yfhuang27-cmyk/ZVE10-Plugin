@@ -197,6 +197,7 @@ typedef struct zvp_wb_state {
 
 bool zvp_bridge_wb_read(zvp_wb_state_t *out);
 void zvp_bridge_read_shoot_state(zvp_shoot_state_t *out);
+bool zvp_bridge_is_movie_mode(void);
 bool zvp_runtime_should_handle_native_touch(void);
 void zvp_bridge_cleanup_internal_drive_b(void);
 int zvp_bridge_ensure_ticker(zvp_native_bridge_t *br);
