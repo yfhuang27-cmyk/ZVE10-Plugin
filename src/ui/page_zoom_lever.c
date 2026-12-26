@@ -820,7 +820,7 @@ static bool control_handle_modal_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t a
     if (cur_vis < 0 && vis_cnt > 0) cur_vis = 0;
 
     if (act_mask & ZVP_ACT_NAV_ENTER) {
-        select_pk_item(ui, rt, (uint32_t)vis_idx[cur_vis]);
+        if (vis_cnt > 0) select_pk_item(ui, rt, (uint32_t)vis_idx[cur_vis]);
         return true;
     }
     if (act_mask & ZVP_ACT_DIAL_PREV) {

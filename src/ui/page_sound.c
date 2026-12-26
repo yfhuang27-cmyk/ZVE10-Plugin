@@ -1034,9 +1034,9 @@ static bool tools_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
         } else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) {
             zvp_ui_set_focus_obj(ui, s_tools.btn_snd_enable);
 #if ZVP_FEAT_FILE_SHARE
-        } else if ((act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) && s_tools.btn_share_open) {
-            zvp_ui_set_focus_obj(ui, s_tools.btn_share_open);
-        } else if (act_mask & ZVP_ACT_NAV_DOWN) {
+        } else if (act_mask & ZVP_ACT_NAV_RIGHT) {
+            if (s_tools.btn_share_open) zvp_ui_set_focus_obj(ui, s_tools.btn_share_open);
+        } else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) {
             zvp_ui_set_focus_obj(ui, s_tools.btn_snd_prev);
 #else
         } else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) {
@@ -1080,9 +1080,17 @@ static bool tools_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
             if (s_tools.top_col_count >= 3) tools_focus_top(ui, 2, true);
             else if (s_tools.top_col_count > 0) tools_focus_top(ui, s_tools.top_col_count - 1, true);
             else zvp_ui_shell_focus_active_tab(ui);
-        } else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) {
+        } else if (act_mask & ZVP_ACT_NAV_LEFT) {
 #if ZVP_FEAT_SOUND
             zvp_ui_set_focus_obj(ui, s_tools.btn_mini_enable ? s_tools.btn_mini_enable : s_tools.btn_snd_enable);
+#else
+            if (s_tools.top_col_count > 0) tools_focus_top(ui, s_tools.top_col_count - 1, true);
+            else zvp_ui_shell_focus_active_tab(ui);
+#endif
+        } else if (act_mask & ZVP_ACT_DIAL_PREV) {
+#if ZVP_FEAT_SOUND
+            zvp_ui_set_focus_obj(ui, s_tools.btn_snd_test ? s_tools.btn_snd_test
+                                    : (s_tools.btn_mini_enable ? s_tools.btn_mini_enable : s_tools.btn_snd_enable));
 #else
             if (s_tools.top_col_count > 0) tools_focus_top(ui, s_tools.top_col_count - 1, true);
             else zvp_ui_shell_focus_active_tab(ui);

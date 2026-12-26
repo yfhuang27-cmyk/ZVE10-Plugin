@@ -46,6 +46,7 @@ typedef struct zvp_share_ui_ctx {
     lv_obj_t *lbl_ftp_auto_val;
 
     lv_obj_t *btn_ftp_push;
+    lv_obj_t *lbl_ftp_push_title;
     lv_obj_t *lbl_ftp_push_val;
 
     /* 二维码弹窗（按需创建、关闭即销毁） */
@@ -61,6 +62,7 @@ typedef struct zvp_share_ui_ctx {
     lv_obj_t *ap_btn_back;
     lv_obj_t *ap_btn_sd;
     lv_obj_t *ap_btn_scan;
+    lv_obj_t *ap_lbl_scan;
     lv_obj_t *ap_rows[ZVP_SHARE_MAX_SCAN_APS];
     uint32_t  ap_row_cnt;
     volatile bool scan_busy;
@@ -285,6 +287,7 @@ static void share_close_ap_modal(zvp_ui_t *ui)
         s_sh.ap_btn_back = NULL;
         s_sh.ap_btn_sd = NULL;
         s_sh.ap_btn_scan = NULL;
+        s_sh.ap_lbl_scan = NULL;
         s_sh.ap_row_cnt = 0u;
         memset(s_sh.ap_rows, 0, sizeof(s_sh.ap_rows));
         if (ui && s_sh.btn_router) {
@@ -416,6 +419,14 @@ static void trigger_wifi_scan_async(zvp_runtime_t *rt)
     s_sh.scan_busy = true;
     s_sh.scan_last_rc = 0;
     s_sh.scan_dirty = false;
+    if (s_sh.ap_lbl_scan) {
+        zvp_ui_set_label_if_changed(
+            s_sh.ap_lbl_scan,
+            ZVP_TR("扫描中", "Busy", "Đang quét", "検索中", "กำลังสแกน", "Memindai", "掃描中"));
+    }
+    if (s_sh.ap_btn_scan) {
+        zvp_ui_set_mini_btn_tone(s_sh.ap_btn_scan, ZVP_UI_TONE_NEUTRAL);
+    }
     if (s_sh.ap_lbl_hint) {
         zvp_ui_set_label_if_changed(
             s_sh.ap_lbl_hint,
@@ -534,6 +545,7 @@ static void share_open_ap_modal(zvp_ui_t *ui, zvp_runtime_t *rt)
                                       ZVP_TR("扫描", "Scan", "Quét", "スキャン", "สแกน", "Pindai", "掃描"),
                                       &zvp_font_zh18, ZVP_COLOR_FOCUS_AMBER);
     lv_obj_center(lsc);
+    s_sh.ap_lbl_scan = lsc;
 
     (void)zvp_ui_make_divider(m, 16, 49, 608, 1, ZVP_UI_OPA_B1_DIVIDER);
 
@@ -883,6 +895,7 @@ void zvp_ui_share_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
                                               "ส่งภาพที่รออยู่ไป FTP ทันที", "Kirim Foto Tertunda ke FTP", "立即推送待傳照片到 FTP 伺服器"),
                                        &zvp_font_zh20, ZVP_COLOR_WHITE);
     lv_obj_set_pos(lf_t, 16, 10);
+    s_sh.lbl_ftp_push_title = lf_t;
     s_sh.lbl_ftp_push_val = zvp_ui_make_label(s_sh.btn_ftp_push, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
     lv_obj_set_pos(s_sh.lbl_ftp_push_val, 16, 39);
     lv_obj_set_width(s_sh.lbl_ftp_push_val, 576);
@@ -910,6 +923,11 @@ bool zvp_ui_share_subpage_is_open(void)
 
 lv_obj_t *zvp_ui_share_subpage_initial_focus(void)
 {
+    zvp_runtime_t *rt = zvp_runtime_get();
+    /* Wi-Fi 已就绪时默认聚焦「立即推送」，避免误按 OK 关掉热点/连接 */
+    if (rt && rt->share.state == ZVP_SHARE_READY && s_sh.btn_ftp_push) {
+        return s_sh.btn_ftp_push;
+    }
     return s_sh.btn_toggle;
 }
 
@@ -928,6 +946,16 @@ void zvp_ui_share_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     if (s_sh.scan_dirty && s_sh.ap_modal) {
         share_ap_rebuild_list(rt);
         s_sh.scan_dirty = false;
+    }
+    if (s_sh.ap_modal && !s_sh.scan_busy) {
+        if (s_sh.ap_lbl_scan) {
+            zvp_ui_set_label_if_changed(
+                s_sh.ap_lbl_scan,
+                ZVP_TR("扫描", "Scan", "Quét", "スキャン", "สแกน", "Pindai", "掃描"));
+        }
+        if (s_sh.ap_btn_scan) {
+            zvp_ui_set_mini_btn_tone(s_sh.ap_btn_scan, ZVP_UI_TONE_AMBER);
+        }
     }
 
     const char *st_lbl = ZVP_TR("待机", "OFF", "Tắt", "待機", "ปิด", "OFF", "待機");
@@ -987,6 +1015,10 @@ void zvp_ui_share_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
                  (sh->cfg.ap_channel >= 36u) ? "5G" : "2.4G");
     }
     zvp_ui_set_label_if_changed(s_sh.lbl_channel_val, chb);
+    lv_obj_set_style_text_color(
+        s_sh.lbl_channel_val,
+        (sh->cfg.wifi_mode == ZVP_SHARE_WIFI_AP) ? ZVP_COLOR_WHITE : ZVP_COLOR_TEXT_DIS,
+        0);
 
     zvp_ui_set_label_if_changed(s_sh.lbl_qr_val,
                                 ZVP_TR("扫码打开 >", "Show QR >", "Mở QR >", "表示 >", "แสดง QR >", "Lihat QR >", "掃碼開啟 >"));
@@ -998,6 +1030,25 @@ void zvp_ui_share_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         ftp_auto ? ZVP_TR("自动开启", "Auto ON", "Tự động bật", "自動オン", "อัตโนมัติเปิด", "Oto ON", "自動開啟")
                  : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉"));
 
+    if (s_sh.lbl_ftp_push_title) {
+        bool offline = (!sh->busy && sh->state != ZVP_SHARE_READY);
+        zvp_ui_set_label_if_changed(
+            s_sh.lbl_ftp_push_title,
+            offline ? ZVP_TR("开启 Wi-Fi 并推送待传照片到 FTP",
+                             "Start Wi-Fi & Push Pending Photos to FTP",
+                             "Bật Wi-Fi & Đẩy ảnh chờ lên FTP",
+                             "Wi-Fi開始して未送信写真をFTPへ送信",
+                             "เปิด Wi-Fi และส่งภาพไป FTP",
+                             "Nyalakan Wi-Fi & Kirim Foto ke FTP",
+                             "開啟 Wi-Fi 並推送待傳照片到 FTP")
+                    : ZVP_TR("立即推送待传照片到 FTP 服务器",
+                             "Push Pending Photos to FTP Now",
+                             "Đẩy ngay ảnh chờ lên FTP",
+                             "未送信写真を今すぐFTPへ送信",
+                             "ส่งภาพที่รออยู่ไป FTP ทันที",
+                             "Kirim Foto Tertunda ke FTP",
+                             "立即推送待傳照片到 FTP 伺服器"));
+    }
     zvp_ui_set_label_if_changed(s_sh.lbl_ftp_push_val, sh->ftp_status_text);
 }
 
@@ -1014,7 +1065,7 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
         lv_obj_t *cur = ui->focused_obj;
         if (cur == s_sh.ap_btn_back) {
             if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.ap_btn_sd);
-            else if (act_mask & ZVP_ACT_NAV_ENTER) share_close_ap_modal(ui);
+            else if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_LEFT)) share_close_ap_modal(ui);
             else if (act_mask & ZVP_ACT_NAV_DOWN && s_sh.ap_row_cnt > 0u) zvp_ui_set_focus_obj(ui, s_sh.ap_rows[0]);
             return true;
         }
@@ -1078,15 +1129,17 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
     }
     if (cur == s_sh.btn_toggle) {
         if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_back);
-        else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_channel);
+        else if (act_mask & ZVP_ACT_DIAL_NEXT) zvp_ui_set_focus_obj(ui, s_sh.btn_wifi_mode);
+        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_channel);
         else if (act_mask & ZVP_ACT_NAV_ENTER) on_toggle_clicked(NULL);
         return true;
     }
     if (cur == s_sh.btn_wifi_mode) {
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_back);
+        else if (act_mask & ZVP_ACT_NAV_LEFT) { if (s_sh.on_back) s_sh.on_back(ui); }
         else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_router);
         else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
-        else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_back);
+        else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_toggle);
         else if (act_mask & ZVP_ACT_NAV_ENTER) on_wifi_mode_clicked(NULL);
         return true;
     }
@@ -1101,15 +1154,17 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
     if (cur == s_sh.btn_channel) {
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_toggle);
         else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_router);
-        else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_auto);
+        else if (act_mask & ZVP_ACT_DIAL_NEXT) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
+        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_auto);
         else if (act_mask & ZVP_ACT_NAV_ENTER) on_channel_clicked(NULL);
         return true;
     }
     if (cur == s_sh.btn_qr) {
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_wifi_mode);
+        else if (act_mask & ZVP_ACT_NAV_LEFT) { if (s_sh.on_back) s_sh.on_back(ui); }
         else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_auto);
         else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
-        else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_wifi_mode);
+        else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_channel);
         else if (act_mask & ZVP_ACT_NAV_ENTER) share_open_qr_modal(ui, rt);
         return true;
     }
@@ -1121,7 +1176,9 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
         return true;
     }
     if (cur == s_sh.btn_ftp_push) {
-        if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
+        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
+        else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_auto);
+        else if (act_mask & ZVP_ACT_NAV_LEFT) { if (s_sh.on_back) s_sh.on_back(ui); }
         else if (act_mask & ZVP_ACT_NAV_ENTER) on_ftp_push_clicked(NULL);
         return true;
     }
