@@ -2164,6 +2164,7 @@ static void *ftp_scan_loop(void *arg)
     ftp_pending_item_t *pend = (ftp_pending_item_t *)calloc(ZVP_FTP_PENDING_MAX, sizeof(*pend));
     uint32_t pend_cnt = 0u;
     uint64_t last_hook_ms = 0u;
+    uint64_t last_pm_ms = 0u;
 
     while (!s_ftp_stop) {
         zvp_share_config_t cfg;
@@ -2301,6 +2302,11 @@ static void *ftp_scan_loop(void *arg)
                 }
             }
         } else {
+            if (pend_cnt == 0u && !ctx->ftp_uploading && (last_pm_ms == 0u || t_now - last_pm_ms >= 2000u)) {
+                last_pm_ms = t_now;
+                extern void zvp_share_plat_enforce_pm0(void);
+                zvp_share_plat_enforce_pm0();
+            }
             usleep(25000);
         }
     }
@@ -2471,6 +2477,8 @@ static void *ftp_worker_loop(void *arg)
                          (unsigned)b_files, (unsigned long long)b_bytes,
                          (unsigned long long)b_ms, (unsigned)agg_kbps,
                          (unsigned)ZVP_FTP_WORKERS);
+                extern void zvp_share_plat_log_wl_diag(const char *tag);
+                zvp_share_plat_log_wl_diag("post_burst");
             }
         }
     }
