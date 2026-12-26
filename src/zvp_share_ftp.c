@@ -1582,6 +1582,8 @@ void zvp_share_ftp_note_photo_open_fh(const char *path, int mode, int fh)
     if (!path || (mode & 2) == 0 || fh < 0) return;
     size_t plen = 0u;
     if (!hook_is_dcim_jpg_path(path, &plen)) return;
+    /* Avoid claiming a doomed RAM slot (and opening a 0-byte STOR) when >6MB of 16MB budget is still held */
+    if (__atomic_load_n(&s_ram_used_bytes, __ATOMIC_RELAXED) > (6u * 1024u * 1024u)) return;
 
     char norm[ZVP_FTP_HOOK_MAX];
     ram_normalize_path(path, norm, sizeof(norm));
@@ -1962,14 +1964,15 @@ static int ram_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
             chunks_seen = slot->chunks_total;
             peak_bytes = slot->peak_bytes;
 
-            if (is_closed && exact_size == 0u) {
-                break;
-            }
+            uint64_t buffered = (total_written > sent_bytes) ? (total_written - sent_bytes) : 0u;
             if (is_closed && exact_size > 0u && sent_bytes >= exact_size) {
                 break;
             }
-            uint64_t buffered = (total_written > sent_bytes) ? (total_written - sent_bytes) : 0u;
-            uint64_t avail = is_closed
+            /* Stream all bulk bytes BEFORE querying stat_path; only resolve exact size on the final <=64KB tail */
+            if (is_closed && exact_size == 0u && buffered <= ZVP_RAM_TAIL_HOLD_B) {
+                break;
+            }
+            uint64_t avail = (exact_size > 0u)
                 ? ((exact_size > sent_bytes) ? (exact_size - sent_bytes) : 0u)
                 : ((buffered > ZVP_RAM_TAIL_HOLD_B) ? (buffered - ZVP_RAM_TAIL_HOLD_B) : 0u);
             if (avail > 0u && slot->head) {
@@ -2065,9 +2068,10 @@ static int ram_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     uint64_t t_send_ms = zvp_monotonic_ms() - t_send0;
 
     if (!ok) {
-        zvp_logf("[share] ftp[w%u] RAM send abort %s sent=%llu/%llu errno=%d",
+        zvp_logf("[share] ftp[w%u] RAM send abort %s sent=%llu/%llu aborted=%d stop=%d errno=%d",
                  (unsigned)ws->wid, slot->name,
-                 (unsigned long long)sent_bytes, (unsigned long long)exact_size, errno);
+                 (unsigned long long)sent_bytes, (unsigned long long)exact_size,
+                 slot->aborted ? 1 : 0, s_ftp_stop ? 1 : 0, errno);
         zc_close_ctrl(ws);
         return -1;
     }
