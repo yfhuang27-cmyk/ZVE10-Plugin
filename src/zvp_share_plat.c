@@ -717,25 +717,26 @@ static void run_wl_post_ap_tune(uint8_t ch)
     log_wl_chanspec("ap_chanspec");
 }
 
-static void log_wl_cmd_one(const char *tag, const char *cmd)
-{
-    static const char *const wl_path = "/usr/bin/wl";
-    if (access(wl_path, X_OK) != 0 || !cmd) return;
-    const char *const argv_c[] = { wl_path, "-i", "wlan0", cmd, NULL };
-    if (run_cmd_wait(argv_c, "/tmp/zvp_net/wl.log", 1000) == 0) {
-        log_file_tail(tag, "/tmp/zvp_net/wl.log");
-    }
-}
-
 static void log_wl_link_stats(const char *prefix)
 {
-    char tag[48];
-    snprintf(tag, sizeof(tag), "%s_chanspec", prefix); log_wl_cmd_one(tag, "chanspec");
-    snprintf(tag, sizeof(tag), "%s_rate", prefix);     log_wl_cmd_one(tag, "rate");
-    snprintf(tag, sizeof(tag), "%s_nrate", prefix);    log_wl_cmd_one(tag, "nrate");
-    snprintf(tag, sizeof(tag), "%s_rssi", prefix);     log_wl_cmd_one(tag, "rssi");
-    snprintf(tag, sizeof(tag), "%s_noise", prefix);    log_wl_cmd_one(tag, "noise");
-    snprintf(tag, sizeof(tag), "%s_txpwr1", prefix);   log_wl_cmd_one(tag, "txpwr1");
+    static const char *const wl_path = "/usr/bin/wl";
+    if (access(wl_path, X_OK) != 0) return;
+    /* 单次 shell 合并 6 次 wl 查询，省去 ~0.8-0.9s fork/exec 开销 */
+    const char *const argv_batch[] = {
+        "/bin/sh", "-c",
+        "W=/usr/bin/wl; echo -n 'cs='; $W -i wlan0 chanspec 2>/dev/null; "
+        "echo -n 'rate='; $W -i wlan0 rate 2>/dev/null; "
+        "echo -n 'nrate='; $W -i wlan0 nrate 2>/dev/null; "
+        "echo -n 'rssi='; $W -i wlan0 rssi 2>/dev/null; "
+        "echo -n 'noise='; $W -i wlan0 noise 2>/dev/null; "
+        "echo -n 'txpwr='; $W -i wlan0 txpwr1 2>/dev/null",
+        NULL
+    };
+    if (run_cmd_wait(argv_batch, "/tmp/zvp_net/wl.log", 2000) == 0) {
+        char tag[48];
+        snprintf(tag, sizeof(tag), "%s_stats", prefix ? prefix : "wl");
+        log_file_tail(tag, "/tmp/zvp_net/wl.log");
+    }
 }
 
 static void run_wl_post_sta_tune(void)
@@ -743,17 +744,17 @@ static void run_wl_post_sta_tune(void)
     static const char *const wl_path = "/usr/bin/wl";
     if (access(wl_path, X_OK) != 0) return;
 
-    const char *const argv_pm[] = { wl_path, "-i", "wlan0", "PM", "0", NULL };
-    int rc_pm = run_cmd_wait(argv_pm, "/tmp/zvp_net/wl.log", 1000);
-    const char *const argv_mpc[] = { wl_path, "-i", "wlan0", "mpc", "0", NULL };
-    int rc_mpc = run_cmd_wait(argv_mpc, "/tmp/zvp_net/wl.log", 1000);
-    const char *const argv_roam[] = { wl_path, "-i", "wlan0", "roam_off", "1", NULL };
-    int rc_roam = run_cmd_wait(argv_roam, "/tmp/zvp_net/wl.log", 1000);
+    const char *const argv_tune[] = {
+        "/bin/sh", "-c",
+        "/usr/bin/wl -i wlan0 PM 0; /usr/bin/wl -i wlan0 mpc 0; /usr/bin/wl -i wlan0 roam_off 1",
+        NULL
+    };
+    int rc_tune = run_cmd_wait(argv_tune, "/tmp/zvp_net/wl.log", 2000);
     /* RAM-only TCP tuning: avoid stale RF-dip ssthresh/cwnd poisoning across PASV uploads */
     int rc_nms = write_text_file("/proc/sys/net/ipv4/tcp_no_metrics_save", "1\n", 2u);
     int rc_ssai = write_text_file("/proc/sys/net/ipv4/tcp_slow_start_after_idle", "0\n", 2u);
-    zvp_logf("[share] wl post STA PM=0(%d) mpc=0(%d) roam_off=1(%d) tcp_nms=1(%d) ssai=0(%d)",
-             rc_pm, rc_mpc, rc_roam, rc_nms, rc_ssai);
+    zvp_logf("[share] wl post STA tune(PM=0,mpc=0,roam_off=1)=%d tcp_nms=1(%d) ssai=0(%d)",
+             rc_tune, rc_nms, rc_ssai);
     log_wl_link_stats("sta");
 }
 

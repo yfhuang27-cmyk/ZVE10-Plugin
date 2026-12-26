@@ -646,6 +646,8 @@ typedef struct ftp_pending_item {
     uint64_t               last_sz;
     uint32_t               tries;
     uint64_t               first_ms;
+    bool                   ready;
+    bool                   deferred;
 } ftp_pending_item_t;
 
 static int pending_find(const ftp_pending_item_t *arr, uint32_t cnt, const char *path)
@@ -1447,6 +1449,7 @@ static void *ftp_scan_loop(void *arg)
 
     ftp_pending_item_t *pend = (ftp_pending_item_t *)calloc(ZVP_FTP_PENDING_MAX, sizeof(*pend));
     uint32_t pend_cnt = 0u;
+    uint64_t last_hook_ms = 0u;
 
     while (!s_ftp_stop) {
         zvp_share_config_t cfg;
@@ -1498,41 +1501,63 @@ static void *ftp_scan_loop(void *arg)
                 pend[pend_cnt].last_sz = 0u;
                 pend[pend_cnt].tries = 0u;
                 pend[pend_cnt].first_ms = t_now;
+                pend[pend_cnt].ready = false;
+                pend[pend_cnt].deferred = false;
+                if (t_now > last_hook_ms) last_hook_ms = t_now;
                 pend_cnt++;
             }
         }
 
-        /* Step 2: 整批并行 stat_path 校验落盘完成（需连续两次非零且相等，绝不推 0B/半截文件） */
+        /* Step 2: 整批并行 stat_path 校验落盘 + 自适应连拍写卡避让（单拍零延迟，连拍避开半双工 SD 抢占） */
         if (pend && pend_cnt > 0u && ctx->ops.stat_path) {
             usleep(80000);
             if (s_ftp_stop) break;
             zvp_share_media_item_t ready_items[ZVP_FTP_PENDING_MAX];
             uint32_t ready_tries[ZVP_FTP_PENDING_MAX];
+            uint8_t  ready_defer[ZVP_FTP_PENDING_MAX];
             uint32_t ready_cnt = 0u;
             uint64_t max_wait_ms = 0u;
             uint64_t now_chk = zvp_monotonic_ms();
             uint32_t write_idx = 0u;
+            uint32_t orig_cnt = pend_cnt;
 
-            for (uint32_t i = 0u; i < pend_cnt; ++i) {
-                uint64_t sz2 = 0u;
-                int src = ctx->ops.stat_path(pend[i].item.path, &sz2, NULL);
-                if (src == 0 && sz2 > 0u && pend[i].last_sz > 0u && sz2 == pend[i].last_sz) {
-                    pend[i].item.size_bytes = sz2;
-                    ready_tries[ready_cnt] = pend[i].tries + 1u;
-                    ready_items[ready_cnt++] = pend[i].item;
-                    uint64_t wms = (now_chk >= pend[i].first_ms) ? (now_chk - pend[i].first_ms) : 0u;
-                    if (wms > max_wait_ms) max_wait_ms = wms;
+            for (uint32_t i = 0u; i < orig_cnt; ++i) {
+                if (!pend[i].ready) {
+                    uint64_t sz2 = 0u;
+                    int src = ctx->ops.stat_path(pend[i].item.path, &sz2, NULL);
+                    if (src == 0 && sz2 > 0u && pend[i].last_sz > 0u && sz2 == pend[i].last_sz) {
+                        pend[i].item.size_bytes = sz2;
+                        pend[i].ready = true;
+                        pend[i].tries++;
+                    } else {
+                        pend[i].tries++;
+                        if (pend[i].tries >= 50u) {
+                            zvp_logf("[share] ftp hook timeout drop %s (last_sz=%llu rc=%d)",
+                                     pend[i].item.name, (unsigned long long)pend[i].last_sz, src);
+                            continue;
+                        }
+                        if (src == 0 && sz2 > 0u) pend[i].last_sz = sz2;
+                        if (write_idx != i) pend[write_idx] = pend[i];
+                        write_idx++;
+                        continue;
+                    }
+                }
+
+                uint64_t age_ms = (now_chk >= pend[i].first_ms) ? (now_chk - pend[i].first_ms) : 0u;
+                uint64_t quiet_ms = (last_hook_ms > 0u && now_chk >= last_hook_ms)
+                                        ? (now_chk - last_hook_ms) : 9999u;
+                bool burst_active = (last_hook_ms > pend[i].first_ms + 80u) || (orig_cnt > 1u);
+                if (burst_active && quiet_ms < 650u && age_ms < 1500u) {
+                    pend[i].deferred = true;
+                    if (write_idx != i) pend[write_idx] = pend[i];
+                    write_idx++;
                     continue;
                 }
-                pend[i].tries++;
-                if (pend[i].tries >= 50u) {
-                    zvp_logf("[share] ftp hook timeout drop %s (last_sz=%llu rc=%d)",
-                             pend[i].item.name, (unsigned long long)pend[i].last_sz, src);
-                    continue;
-                }
-                if (src == 0 && sz2 > 0u) pend[i].last_sz = sz2;
-                if (write_idx != i) pend[write_idx] = pend[i];
-                write_idx++;
+
+                ready_tries[ready_cnt] = pend[i].tries;
+                ready_defer[ready_cnt] = pend[i].deferred ? 1u : 0u;
+                ready_items[ready_cnt++] = pend[i].item;
+                if (age_ms > max_wait_ms) max_wait_ms = age_ms;
             }
             pend_cnt = write_idx;
 
@@ -1547,10 +1572,10 @@ static void *ftp_scan_loop(void *arg)
                 }
                 pthread_mutex_unlock(&s_ftp_lock);
                 for (uint32_t i = 0u; i < ready_cnt; ++i) {
-                    zvp_logf("[share] ftp instant enqueue: %s (%lluB, wait=%llums, tries=%u, batch=%u, src=hook)",
+                    zvp_logf("[share] ftp instant enqueue: %s (%lluB, wait=%llums, tries=%u, batch=%u, defer=%u, src=hook)",
                              ready_items[i].name, (unsigned long long)ready_items[i].size_bytes,
                              (unsigned long long)max_wait_ms, (unsigned)ready_tries[i],
-                             (unsigned)ready_cnt);
+                             (unsigned)ready_cnt, (unsigned)ready_defer[i]);
                 }
             }
         } else {
