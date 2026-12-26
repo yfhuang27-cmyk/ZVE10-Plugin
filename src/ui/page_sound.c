@@ -238,6 +238,15 @@ static void tools_enter_subpage(zvp_ui_t *ui, zvp_tool_sub_t sub)
 }
 
 #if ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_FILM_BRACKET || ZVP_FEAT_DOUBLE_EXP || ZVP_FEAT_FILE_SHARE
+#if ZVP_FEAT_FILE_SHARE
+void zvp_ui_open_share_page(zvp_ui_t *ui, zvp_runtime_t *rt)
+{
+    if (!ui || !ui->built || !rt) return;
+    zvp_ui_switch_page(ui, ZVP_PAGE_TOOLS);
+    tools_enter_subpage(ui, ZVP_TOOL_SUB_SHARE);
+}
+#endif
+
 static void tools_exit_to_bento(zvp_ui_t *ui)
 {
     zvp_tool_sub_t prev = s_tools.submode;

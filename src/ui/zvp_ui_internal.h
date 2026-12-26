@@ -370,6 +370,7 @@ bool      zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
 bool      zvp_ui_share_subpage_is_open(void);
 lv_obj_t *zvp_ui_share_subpage_initial_focus(void);
 void      zvp_ui_share_reset_state(void);
+void      zvp_ui_open_share_page(zvp_ui_t *ui, zvp_runtime_t *rt);
 #endif
 
 #ifdef __cplusplus

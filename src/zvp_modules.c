@@ -743,6 +743,7 @@ static const zvp_module_t k_mod_wifi = {
 
 #if ZVP_FEAT_FILE_SHARE
 extern bool zvp_ui_share_subpage_is_open(void);
+extern void zvp_ui_open_share_page(zvp_ui_t *ui, zvp_runtime_t *rt);
 static int mod_share_init(zvp_runtime_t *rt, uint32_t c1_code)
 {
     (void)c1_code;
@@ -770,16 +771,35 @@ static bool mod_share_tick(zvp_runtime_t *rt, uint64_t now_ms,
     uint32_t cur_seq = __atomic_load_n(&rt->input.share_toggle_seq, __ATOMIC_ACQUIRE);
     if (cur_seq != rt->handled_share_toggle_seq) {
         rt->handled_share_toggle_seq = cur_seq;
-        if (rt->guard_cleared && !rt->share.busy) {
-            bool next = !rt->share.desired_enabled && rt->share.state != ZVP_SHARE_READY;
-            int rc = zvp_share_set_enabled(&rt->share, next);
-            zvp_logf("[share] zoom lever toggle -> %d rc=%d state=%d",
-                     next ? 1 : 0, rc, (int)rt->share.state);
-            if (rt->ui.built && rt->input.menu_visible && out_need_ui_refresh) {
+        if (rt->guard_cleared) {
+            if (!rt->share.busy && !rt->share.desired_enabled && rt->share.state != ZVP_SHARE_READY) {
+                int rc = zvp_share_set_enabled(&rt->share, true);
+                zvp_logf("[share] zoom lever auto-start rc=%d state=%d", rc, (int)rt->share.state);
+            } else {
+                zvp_logf("[share] zoom lever open page (busy=%d desired=%d state=%d)",
+                         rt->share.busy ? 1 : 0, rt->share.desired_enabled ? 1 : 0, (int)rt->share.state);
+            }
+#if !defined(ZVP_HOST_TEST)
+#if ZVP_FEAT_FILM_BRACKET
+            if (zvp_fbrk_is_active(&rt->fbrk)) {
+                (void)zvp_fbrk_cancel(&rt->fbrk, ZVP_FBRK_ERR_MENU_OPEN);
+            }
+#endif
+            rt->lvgl.cur_touch_pressed = false;
+            rt->tp_head = rt->tp_tail;
+            rt->input.lut_drawer_open = false;
+            rt->input.lut_ruler_active = false;
+            rt->input.menu_visible = true;
+            /* Ensure lazy LVGL UI tree is built even if menu was never opened since boot */
+            zvp_ui_set_visible(&rt->ui, true);
+            if (rt->ui.built) {
+                zvp_ui_open_share_page(&rt->ui, rt);
+                zvp_ui_set_visible(&rt->ui, true);
+            }
+#endif
+            if (out_need_ui_refresh) {
                 *out_need_ui_refresh = true;
             }
-        } else if (rt->share.busy) {
-            zvp_logf("[share] zoom lever toggle ignored (busy state=%d)", (int)rt->share.state);
         }
     }
 #if !defined(ZVP_HOST_TEST)
