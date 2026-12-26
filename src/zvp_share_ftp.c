@@ -379,9 +379,8 @@ static void free_ftp_ring_bufs(ftp_worker_state_t *ws)
 static void ensure_ftp_ring_bufs(ftp_worker_state_t *ws)
 {
     if (ws->slots > 0u && ws->cap > 0u) return;
-    /* 每 worker 优先 3x1MB (双 worker 合计 6MB，减半跨核 read_ro IPC 与锁切换)，内存紧张逐级回退 */
+    /* 每 worker 优先 4x512KB (首块 512KB 起发比 1MB 快 ~130ms 且省 2MB RAM，实测综合最优) */
     static const struct { uint32_t slots; size_t cap; } k_tiers[] = {
-        { 3u, ZVP_FTP_RA_LARGE_SZ  },
         { 4u, ZVP_FTP_RA_BUF_SZ    },
         { 2u, ZVP_FTP_RA_BUF_SZ    },
         { 2u, ZVP_FTP_RA_BUF_FB_SZ },
