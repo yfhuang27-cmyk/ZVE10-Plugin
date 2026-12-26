@@ -237,6 +237,17 @@ typedef enum {
 } zvp_fn_long_mode_t;
 
 typedef enum {
+    ZVP_SQ_ACTION_OFF        = 0, /* 原厂三档 (拍照↔录像↔S&Q) */
+    ZVP_SQ_ACTION_SKIP       = 1, /* 跳过 S&Q (拍照↔录像) */
+    ZVP_SQ_ACTION_FILE_SHARE = 2, /* 拦截 S&Q -> 回拍照并启停无线文件共享 */
+    ZVP_SQ_ACTION_LUT_DRAWER = 3, /* 拦截 S&Q -> 回拍照并开关滤镜抽屉 */
+    ZVP_SQ_ACTION_PALETTE    = 4, /* 拦截 S&Q -> 回拍照并开关调色盘 */
+    ZVP_SQ_ACTION_POSE_GUIDE = 5, /* 拦截 S&Q -> 回拍照并开关/切换姿势引导 */
+    ZVP_SQ_ACTION_SAFETY     = 6, /* 拦截 S&Q -> 回拍照并循环安全快门 */
+    ZVP_SQ_ACTION_COUNT      = 7
+} zvp_sq_action_t;
+
+typedef enum {
     ZVP_ACT_NONE = 0,
     ZVP_ACT_TOGGLE_MENU = 1 << 0,
     ZVP_ACT_NAV_UP      = 1 << 1,
@@ -375,7 +386,8 @@ typedef struct zvp_input_state {
     bool pose_edge_swipe_enabled;
     zvp_fn_long_mode_t fn_long_mode;
     bool fn_long_enabled; /* 与 fn_long_mode != ZVP_FN_LONG_OFF 同步保持 */
-    bool skip_sq_enabled;
+    zvp_sq_action_t sq_action;
+    bool skip_sq_enabled; /* 与 sq_action != ZVP_SQ_ACTION_OFF 同步保持 */
     bool lut_ruler_active;
     bool auto_flip;
     bool hw_flipped;
@@ -530,6 +542,7 @@ void zvp_input_set_pose_runtime_flags(zvp_input_state_t *st,
                                       bool param_fade_enabled);
 void zvp_input_set_fn_long_mode(zvp_input_state_t *st, zvp_fn_long_mode_t mode);
 void zvp_input_set_fn_long_enabled(zvp_input_state_t *st, bool enable);
+void zvp_input_set_sq_action(zvp_input_state_t *st, zvp_sq_action_t action);
 void zvp_input_set_skip_sq_enabled(zvp_input_state_t *st, bool enable);
 /* 机顶模式键跳过 S&Q（Issue #115 两阶段安全实现）：
  * 阶段 1：录像态 (cur_mode == 1) 按模式键时按原厂流程进入 S&Q 准备态并记录 armed；

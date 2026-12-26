@@ -7704,8 +7704,10 @@ static void test_lut_drawer_swipe_gates_and_keys(void)
     assert(zvp_input_process_touch(&st, 110, 220, true) == ZVP_ACT_CONSUME_SYS);
     assert(zvp_input_process_touch(&st, 110, 220, false) == ZVP_ACT_CONSUME_SYS);
 
-    /* 4. 抽屉开启期间：快门键 S1/S2 直通放行，滚轮与导航键接入抽屉 */
-    assert(zvp_input_process_key(&st, 0x15010020u, true, 1000u) == ZVP_ACT_NONE);
+    /* 4. 抽屉开启期间：S1 半按直通原厂对焦并关闭抽屉回拍摄；S2 放行；滚轮与导航键接入抽屉 */
+    assert(zvp_input_process_key(&st, 0x15010020u, true, 1000u) == ZVP_ACT_CLOSE_LUT_DRAWER);
+    assert(!st.lut_drawer_open);
+    zvp_input_set_lut_drawer_open(&st, true);
     assert(zvp_input_process_key(&st, 0x15010030u, true, 1010u) == ZVP_ACT_NONE);
     assert(zvp_input_process_key(&st, ZVP_KEY_RIGHT, true, 1020u) == (ZVP_ACT_NAV_RIGHT | ZVP_ACT_CONSUME_SYS));
     assert(zvp_input_process_dial(&st, ZVP_KEY_DIAL_WHEEL, 1) == (ZVP_ACT_DIAL_NEXT | ZVP_ACT_CONSUME_SYS));
@@ -11333,6 +11335,14 @@ static void test_skip_sq_mode_remap(void)
 
     zvp_input_set_skip_sq_enabled(&st, false);
     assert(!st.skip_sq_enabled);
+    assert(st.sq_action == ZVP_SQ_ACTION_OFF);
+#if ZVP_FEAT_FILE_SHARE
+    zvp_input_set_sq_action(&st, ZVP_SQ_ACTION_FILE_SHARE);
+    assert(st.sq_action == ZVP_SQ_ACTION_FILE_SHARE && st.skip_sq_enabled);
+    assert(zvp_input_skip_sq_should_arm(st.skip_sq_enabled, 1u));
+#endif
+    zvp_input_set_sq_action(&st, (zvp_sq_action_t)99);
+    assert(st.sq_action == ZVP_SQ_ACTION_OFF && !st.skip_sq_enabled);
     printf("  [OK] test_skip_sq_mode_remap\n");
 }
 

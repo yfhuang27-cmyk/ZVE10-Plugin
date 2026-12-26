@@ -166,13 +166,41 @@ static void trigger_c1_mode_toggle(zvp_runtime_t *rt, const char *src)
     zvp_ui_refresh(&rt->ui);
 }
 
-static void trigger_skip_sq_toggle(zvp_runtime_t *rt, const char *src)
+static void trigger_sq_action_cycle(zvp_runtime_t *rt, int delta, const char *src)
 {
     if (!rt) return;
-    bool next = !rt->input.skip_sq_enabled;
-    zvp_input_set_skip_sq_enabled(&rt->input, next);
+    static const zvp_sq_action_t k_sq_modes[] = {
+        ZVP_SQ_ACTION_OFF,
+        ZVP_SQ_ACTION_SKIP,
+#if ZVP_FEAT_FILE_SHARE
+        ZVP_SQ_ACTION_FILE_SHARE,
+#endif
+#if ZVP_FEAT_LUT
+        ZVP_SQ_ACTION_LUT_DRAWER,
+#endif
+#if ZVP_FEAT_PALETTE
+        ZVP_SQ_ACTION_PALETTE,
+#endif
+#if ZVP_FEAT_POSE_GUIDE
+        ZVP_SQ_ACTION_POSE_GUIDE,
+#endif
+#if ZVP_FEAT_SAFETY_SHUTTER
+        ZVP_SQ_ACTION_SAFETY,
+#endif
+    };
+    const int cnt = (int)(sizeof(k_sq_modes) / sizeof(k_sq_modes[0]));
+    int cur = 0;
+    for (int i = 0; i < cnt; ++i) {
+        if (k_sq_modes[i] == rt->input.sq_action) {
+            cur = i;
+            break;
+        }
+    }
+    int nxt = (cur + delta) % cnt;
+    if (nxt < 0) nxt += cnt;
+    zvp_input_set_sq_action(&rt->input, k_sq_modes[nxt]);
     zvp_runtime_save_prefs();
-    zvp_logf("ui skip_sq(%s) -> %d", src ? src : "?", next ? 1 : 0);
+    zvp_logf("ui sq_action(%s) -> %d", src ? src : "?", (int)rt->input.sq_action);
     zvp_ui_refresh(&rt->ui);
 }
 
@@ -295,7 +323,7 @@ static void trigger_row_kind(zvp_ui_t *ui, zvp_runtime_t *rt, zvp_ctrl_row_kind_
         trigger_c1_mode_toggle(rt, src);
         break;
     case ZVP_CTRL_ROW_SKIP_SQ:
-        trigger_skip_sq_toggle(rt, src);
+        trigger_sq_action_cycle(rt, 1, src);
         break;
 #if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
     case ZVP_CTRL_ROW_FN_LONG:
@@ -448,7 +476,7 @@ static void control_build(zvp_ui_t *ui, lv_obj_t *page)
     add_ctrl_row(ZVP_CTRL_ROW_DIAL_CENTER, ZVP_TR("长按中央键", "Hold Center", "Giữ nút giữa", "中央ボタン長押し", "กดปุ่มกลางค้าง", "Tahan Tengah", "長按中央鍵"),
                  row_y0 + s_ctrl.row_cnt * row_step, row_h, row_ty);
 #endif
-    add_ctrl_row(ZVP_CTRL_ROW_SKIP_SQ, ZVP_TR("模式键跳过 S&Q", "Skip S&Q Mode", "Bỏ qua S&Q", "モード切替でS&Qスキップ", "ข้ามโหมด S&Q", "Lewati Mode S&Q", "模式鍵跳過 S&Q"),
+    add_ctrl_row(ZVP_CTRL_ROW_SKIP_SQ, ZVP_TR("模式键 S&Q 自定义", "Mode S&Q Action", "Nút S&Q tùy chỉnh", "モード S&Q 割当", "กำหนดปุ่ม S&Q", "Aksi Mode S&Q", "模式鍵 S&Q 自訂"),
                  row_y0 + s_ctrl.row_cnt * row_step, row_h, row_ty);
 
     const int32_t bot_w = (expected_bots == 3) ? 196 : ((expected_bots == 2) ? 299 : 608);
@@ -692,14 +720,41 @@ static void control_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
             lv_obj_set_style_text_color(lv, ZVP_COLOR_WHITE, 0);
             break;
         }
-        case ZVP_CTRL_ROW_SKIP_SQ:
-            zvp_ui_set_label_if_changed(lv,
-                                        rt->input.skip_sq_enabled
-                                            ? ZVP_TR("已启用 (拍照↔录像)", "Enabled (Still/Movie)", "Bật (Ảnh/Video)", "有効 (静止画↔動画)", "เปิด (ภาพนิ่ง↔วิดีโอ)", "Aktif (Foto/Video)", "已啟用 (拍照↔錄影)")
-                                            : ZVP_TR("已关闭 (原厂三档)", "Disabled (Stock 3-Way)", "Tắt (Gốc 3 chế độ)", "無効 (純正3モード)", "ปิด (3 โหมดเดิม)", "Mati (3-Mode Asli)", "已關閉 (原廠三檔)"));
-            lv_obj_set_style_text_color(lv,
-                                        rt->input.skip_sq_enabled ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_TEXT_SUB, 0);
+        case ZVP_CTRL_ROW_SKIP_SQ: {
+            const char *sq_txt = ZVP_TR("原厂三档 (含 S&Q)", "Stock 3-Way (S&Q)", "Gốc 3 chế độ (S&Q)", "純正3モード (S&Q有)", "3 โหมดเดิม (มี S&Q)", "3-Mode Asli (S&Q)", "原廠三檔 (含 S&Q)");
+            lv_color_t sq_col = ZVP_COLOR_TEXT_SUB;
+            switch (rt->input.sq_action) {
+            case ZVP_SQ_ACTION_SKIP:
+                sq_txt = ZVP_TR("跳过 S&Q (拍照↔录像)", "Skip S&Q (Still/Movie)", "Bỏ S&Q (Ảnh/Video)", "S&Qスキップ (静↔動)", "ข้าม S&Q (นิ่ง↔วิดีโอ)", "Lewati S&Q (Foto/Video)", "跳過 S&Q (拍照↔錄影)");
+                sq_col = ZVP_COLOR_EDIT_GREEN;
+                break;
+            case ZVP_SQ_ACTION_FILE_SHARE:
+                sq_txt = ZVP_TR("S&Q -> 文件共享", "S&Q -> File Share", "S&Q -> Chia sẻ", "S&Q -> ファイル共有", "S&Q -> แชร์ไฟล์", "S&Q -> Berbagi File", "S&Q -> 檔案共享");
+                sq_col = ZVP_COLOR_EDIT_GREEN;
+                break;
+            case ZVP_SQ_ACTION_LUT_DRAWER:
+                sq_txt = ZVP_TR("S&Q -> 滤镜抽屉", "S&Q -> Filters", "S&Q -> Bộ lọc", "S&Q -> フィルタ", "S&Q -> ฟิลเตอร์", "S&Q -> Filter", "S&Q -> 濾鏡抽屜");
+                sq_col = ZVP_COLOR_EDIT_GREEN;
+                break;
+            case ZVP_SQ_ACTION_PALETTE:
+                sq_txt = ZVP_TR("S&Q -> 调色盘", "S&Q -> Color Pad", "S&Q -> Bảng màu", "S&Q -> パレット", "S&Q -> พาเลตต์", "S&Q -> Palet", "S&Q -> 調色盤");
+                sq_col = ZVP_COLOR_EDIT_GREEN;
+                break;
+            case ZVP_SQ_ACTION_POSE_GUIDE:
+                sq_txt = ZVP_TR("S&Q -> 姿势引导", "S&Q -> Pose Guide", "S&Q -> Dáng", "S&Q -> ポーズ", "S&Q -> ท่าโพส", "S&Q -> Pose", "S&Q -> 姿勢引導");
+                sq_col = ZVP_COLOR_EDIT_GREEN;
+                break;
+            case ZVP_SQ_ACTION_SAFETY:
+                sq_txt = ZVP_TR("S&Q -> 安全快门", "S&Q -> Safety Shutter", "S&Q -> Tốc độ an toàn", "S&Q -> 安全シャッター", "S&Q -> ชัตเตอร์ปลอดภัย", "S&Q -> Rana Aman", "S&Q -> 安全快門");
+                sq_col = ZVP_COLOR_EDIT_GREEN;
+                break;
+            default:
+                break;
+            }
+            zvp_ui_set_label_if_changed(lv, sq_txt);
+            lv_obj_set_style_text_color(lv, sq_col, 0);
             break;
+        }
 #if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
         case ZVP_CTRL_ROW_FN_LONG: {
             const char *fn_txt = ZVP_TR("关闭长按 (原厂 Fn)", "OFF (Stock Fn)", "Tắt giữ (Fn gốc)", "長押し切 (純正 Fn)", "ปิดกดค้าง (Fn เดิม)", "OFF (Fn Asli)", "關閉長按 (原廠 Fn)");
@@ -908,8 +963,9 @@ static bool control_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
                     trigger_fn_long_cycle(rt, -1, "key_left");
                 } else
 #endif
-                if (s_ctrl.row_kinds[i] == ZVP_CTRL_ROW_C1 ||
-                    s_ctrl.row_kinds[i] == ZVP_CTRL_ROW_SKIP_SQ ||
+                if (s_ctrl.row_kinds[i] == ZVP_CTRL_ROW_SKIP_SQ) {
+                    trigger_sq_action_cycle(rt, -1, "key_left");
+                } else if (s_ctrl.row_kinds[i] == ZVP_CTRL_ROW_C1 ||
                     s_ctrl.row_kinds[i] == ZVP_CTRL_ROW_DIAL_DIR ||
                     s_ctrl.row_kinds[i] == ZVP_CTRL_ROW_DIAL_CENTER) {
                     trigger_row_kind(ui, rt, s_ctrl.row_kinds[i], "key_left");

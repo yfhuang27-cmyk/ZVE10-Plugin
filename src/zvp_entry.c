@@ -756,7 +756,7 @@ void zvp_runtime_save_prefs(void)
                          (g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT)        ? 2u :
                          (g_rt.input.fn_long_mode == ZVP_FN_LONG_PALETTE)    ? 0u : 1u;
 #endif
-    cfg.pb_reserved[2] = g_rt.input.skip_sq_enabled ? 1u : 0u;
+    cfg.pb_reserved[2] = (uint8_t)g_rt.input.sq_action;
 #if ZVP_FEAT_ASPECT
     cfg.aspect_enabled = g_rt.aspect.enabled ? 1u : 0u;
     cfg.aspect_preset = g_rt.aspect.preset_idx;
@@ -1471,13 +1471,14 @@ static void load_prefs_and_apply(void)
 #else
         zvp_input_set_fn_long_mode(&g_rt.input, ZVP_FN_LONG_OFF);
 #endif
-        /* Issue #115：录像 Backup 崩溃自愈的本次开机强制关闭 skip_sq，正常开机按配置恢复 */
+        /* Issue #115：录像 Backup 崩溃自愈的本次开机强制关闭 S&Q 自定义，正常开机按配置恢复 (0=关,1=跳过,2..6=自定义动作) */
+        zvp_sq_action_t sqa = (cfg.pb_reserved[2] < (uint8_t)ZVP_SQ_ACTION_COUNT)
+                                  ? (zvp_sq_action_t)cfg.pb_reserved[2]
+                                  : ZVP_SQ_ACTION_OFF;
 #if ZVP_FEAT_HIRES
-        zvp_input_set_skip_sq_enabled(&g_rt.input,
-                                      cfg.pb_reserved[2] == 1u && !s_movie_boot_recovered);
-#else
-        zvp_input_set_skip_sq_enabled(&g_rt.input, cfg.pb_reserved[2] == 1u);
+        if (s_movie_boot_recovered) sqa = ZVP_SQ_ACTION_OFF;
 #endif
+        zvp_input_set_sq_action(&g_rt.input, sqa);
     } else {
         zvp_input_set_edge_swipe_enabled(&g_rt.input, true);
 #if ZVP_FEAT_PALETTE
@@ -4457,21 +4458,44 @@ void *_ZN12InputService11createEventEmh(void *self, unsigned long ev_id, unsigne
             return NULL;
         }
     }
-    if (g_rt.plugin_active && (g_rt.input.menu_visible || g_rt.input.lut_drawer_open)) {
-        if (is_touch_event_id(ev_id)) {
-            return NULL;
-        }
+    if (g_rt.plugin_active && (g_rt.input.menu_visible || g_rt.input.lut_drawer_open
+#if ZVP_FEAT_PALETTE
+        || g_rt.palette.enabled
+#endif
+    )) {
         uint32_t ev32 = (uint32_t)ev_id;
-        /* 半按快门(S1)直达 createEvent 兜底：仅关 C1 插件菜单，不关滤镜抽屉。
-         * 不吞事件、不重复触发（主路径已关则 menu_visible 已为 false），对焦照常透传原厂。 */
+        /* 半按快门(S1)直达 createEvent 兜底：无论处于哪一插件页面/浮层，一律收起回拍摄取景。
+         * 不吞事件、不阻塞原厂 AF，对焦照常透传原厂。 */
         {
             uint32_t s1_base = ev32 & 0xFFFFFFF0u;
             uint32_t s1_edge = ev32 & 0xFu;
             if ((s1_base == 0x15010020u || s1_base == 0x15010230u) &&
-                (s1_edge == 0u || s1_edge == 2u) && g_rt.input.menu_visible) {
-                g_rt.input.menu_visible = false;
-                enqueue_action_mask(ZVP_ACT_CLOSE_MENU); /* 只关菜单，滤镜抽屉不受影响 */
+                (s1_edge == 0u || s1_edge == 2u)) {
+                uint32_t s1_act = ZVP_ACT_NONE;
+                if (g_rt.input.menu_visible) {
+                    g_rt.input.menu_visible = false;
+                    s1_act |= ZVP_ACT_CLOSE_MENU;
+                }
+                if (g_rt.input.lut_drawer_open) {
+                    g_rt.input.lut_drawer_open = false;
+                    g_rt.input.lut_ruler_active = false;
+                    s1_act |= ZVP_ACT_CLOSE_LUT_DRAWER;
+                }
+#if ZVP_FEAT_PALETTE
+                if (g_rt.palette.enabled) {
+                    s1_act |= ZVP_ACT_TOGGLE_PALETTE;
+                }
+#endif
+                if (s1_act != ZVP_ACT_NONE) {
+                    enqueue_action_mask(s1_act);
+                }
             }
+        }
+        if (!g_rt.input.menu_visible && !g_rt.input.lut_drawer_open) {
+            return NULL;
+        }
+        if (is_touch_event_id(ev_id)) {
+            return NULL;
         }
         /* 实机日志确认：ZV-E10 轮盘中心 OK 键走 viewUnified2.so 0x429b14 直接调用 createEvent，
          * 不经过 snd_InfraInputEvent_to_InputServant：按下=0x15010042，松开=0x15010041，连发=0x15010044 */
@@ -4662,6 +4686,47 @@ void _ZN14CmnViewExpMode20openNextShootingViewEv(void *self)
         zvp_logf("[skip_sq] still branch prepared, opening still view");
         open_fn(self);
         zvp_logf("[skip_sq] openNextShootingView returned");
+        switch (g_rt.input.sq_action) {
+#if ZVP_FEAT_FILE_SHARE
+        case ZVP_SQ_ACTION_FILE_SHARE:
+            zvp_logf("[skip_sq] action -> FILE_SHARE");
+            __atomic_add_fetch(&g_rt.input.share_toggle_seq, 1u, __ATOMIC_RELEASE);
+            break;
+#endif
+#if ZVP_FEAT_LUT
+        case ZVP_SQ_ACTION_LUT_DRAWER:
+            zvp_logf("[skip_sq] action -> LUT_DRAWER");
+            if (g_rt.input.lut_drawer_open) {
+                g_rt.input.lut_drawer_open = false;
+                g_rt.input.lut_ruler_active = false;
+                enqueue_action_mask(ZVP_ACT_CLOSE_LUT_DRAWER);
+            } else {
+                g_rt.input.lut_drawer_open = true;
+                enqueue_action_mask(ZVP_ACT_OPEN_LUT_DRAWER);
+            }
+            break;
+#endif
+#if ZVP_FEAT_PALETTE
+        case ZVP_SQ_ACTION_PALETTE:
+            zvp_logf("[skip_sq] action -> PALETTE");
+            enqueue_action_mask(ZVP_ACT_TOGGLE_PALETTE);
+            break;
+#endif
+#if ZVP_FEAT_POSE_GUIDE
+        case ZVP_SQ_ACTION_POSE_GUIDE:
+            zvp_logf("[skip_sq] action -> POSE_GUIDE");
+            enqueue_action_mask(ZVP_ACT_CYCLE_POSE_GUIDE);
+            break;
+#endif
+#if ZVP_FEAT_SAFETY_SHUTTER
+        case ZVP_SQ_ACTION_SAFETY:
+            zvp_logf("[skip_sq] action -> SAFETY");
+            enqueue_action_mask(ZVP_ACT_CYCLE_SAFETY_SHUTTER);
+            break;
+#endif
+        default:
+            break;
+        }
         return;
     }
     zvp_logf("[skip_sq] redirect failed rc=%d, fallback stock SQ view", rc);

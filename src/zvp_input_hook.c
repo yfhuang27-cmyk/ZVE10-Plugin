@@ -614,11 +614,36 @@ void zvp_input_set_fn_long_enabled(zvp_input_state_t *st, bool enable)
     zvp_input_set_fn_long_mode(st, enable ? ZVP_FN_LONG_PALETTE : ZVP_FN_LONG_OFF);
 }
 
+void zvp_input_set_sq_action(zvp_input_state_t *st, zvp_sq_action_t action)
+{
+    if (!st) {
+        return;
+    }
+    if ((uint32_t)action >= (uint32_t)ZVP_SQ_ACTION_COUNT) {
+        action = ZVP_SQ_ACTION_OFF;
+    }
+#if !ZVP_FEAT_FILE_SHARE
+    if (action == ZVP_SQ_ACTION_FILE_SHARE) action = ZVP_SQ_ACTION_OFF;
+#endif
+#if !ZVP_FEAT_LUT
+    if (action == ZVP_SQ_ACTION_LUT_DRAWER) action = ZVP_SQ_ACTION_OFF;
+#endif
+#if !ZVP_FEAT_PALETTE
+    if (action == ZVP_SQ_ACTION_PALETTE) action = ZVP_SQ_ACTION_OFF;
+#endif
+#if !ZVP_FEAT_POSE_GUIDE
+    if (action == ZVP_SQ_ACTION_POSE_GUIDE) action = ZVP_SQ_ACTION_OFF;
+#endif
+#if !ZVP_FEAT_SAFETY_SHUTTER
+    if (action == ZVP_SQ_ACTION_SAFETY) action = ZVP_SQ_ACTION_OFF;
+#endif
+    st->sq_action = action;
+    st->skip_sq_enabled = (action != ZVP_SQ_ACTION_OFF);
+}
+
 void zvp_input_set_skip_sq_enabled(zvp_input_state_t *st, bool enable)
 {
-    if (st) {
-        st->skip_sq_enabled = enable;
-    }
+    zvp_input_set_sq_action(st, enable ? ZVP_SQ_ACTION_SKIP : ZVP_SQ_ACTION_OFF);
 }
 
 uint8_t zvp_input_remap_shooting_mode(bool skip_sq_enabled,
@@ -1090,13 +1115,22 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
         return act;
     }
 
-    /* 半按快门(S1)：仅关闭 C1 插件菜单，绝不关闭滤镜抽屉（否则滤镜选择会被误退出）。
-     * 不含 CONSUME_SYS：半按照常透传原厂完成自动对焦，与虚拟拨盘快门取消同一惯例。 */
-    if (is_press && st->menu_visible) {
+    /* 半按快门(S1)：无论处于插件菜单还是滤镜抽屉，统一立即收起回拍摄取景。
+     * 不含 CONSUME_SYS：半按照常透传原厂完成自动对焦，与系统一致。 */
+    if (is_press && (st->menu_visible || st->lut_drawer_open)) {
         uint32_t s1_base = keycode & ~0xFu;
         if (s1_base == 0x15010020u || s1_base == 0x15010230u) {
-            st->menu_visible = false;
-            return ZVP_ACT_CLOSE_MENU; /* 只关菜单，lut_drawer_open 原样保留 */
+            uint32_t act = ZVP_ACT_NONE;
+            if (st->menu_visible) {
+                st->menu_visible = false;
+                act |= ZVP_ACT_CLOSE_MENU;
+            }
+            if (st->lut_drawer_open) {
+                st->lut_drawer_open = false;
+                st->lut_ruler_active = false;
+                act |= ZVP_ACT_CLOSE_LUT_DRAWER;
+            }
+            return act;
         }
     }
 
