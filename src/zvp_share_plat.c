@@ -666,33 +666,40 @@ static void run_wl_preinit(void)
     static const char *const wl_path = "/usr/bin/wl";
     if (access(wl_path, X_OK) != 0) return;
 
-    const char *const argv_c0[] = { wl_path, "-i", "wlan0", "country", NULL };
-    (void)run_cmd_wait(argv_c0, "/tmp/zvp_net/wl.log", 1500);
-    log_file_tail("wl_country_before", "/tmp/zvp_net/wl.log");
-
-    /* BCM4339 老 CLM 表中 CN 仅开 149..165，会锁死国内路由器常用的 36..64；
-     * 与 AP 模式一致优先用 US（覆盖 36..64 与 149..165），失败时回退 CN。 */
-    const char *const argv_us[] = { wl_path, "-i", "wlan0", "country", "US", NULL };
-    int rc_cc = run_cmd_wait(argv_us, "/tmp/zvp_net/wl.log", 1500);
-    const char *chosen = "US";
-    if (rc_cc != 0) {
-        const char *const argv_cn[] = { wl_path, "-i", "wlan0", "country", "CN", NULL };
-        rc_cc = run_cmd_wait(argv_cn, "/tmp/zvp_net/wl.log", 1500);
-        chosen = (rc_cc == 0) ? "CN" : "XR";
+    /* 单次 shell 合并全部 preinit wl 命令（省去 5 次 fork/exec，约 -1.1~1.3s 启动耗时）；
+     * BCM4339 老 CLM 表中 CN 仅开 149..165，优先 US（覆盖 36..64 与 149..165），失败回退 CN。 */
+    const char *const argv_pre[] = {
+        "/bin/sh", "-c",
+        "W=/usr/bin/wl; "
+        "CC=US; $W -i wlan0 country US >/dev/null 2>&1 || { CC=CN; $W -i wlan0 country CN >/dev/null 2>&1 || CC=XR; }; "
+        "$W -i wlan0 mpc 0 >/dev/null 2>&1; RC_M=$?; "
+        "$W -i wlan0 dynamic_bw 1 >/dev/null 2>&1; RC_B=$?; "
+        "$W -i wlan0 bw_cap 5g 7 >/dev/null 2>&1; RC_C=$?; "
+        "echo \"cc=$CC mpc=$RC_M dyn_bw=$RC_B bw_cap5g=$RC_C\"",
+        NULL
+    };
+    int rc_pre = run_cmd_wait(argv_pre, "/tmp/zvp_net/wl.log", 2500);
+    if (rc_pre == 0) {
+        FILE *fp = fopen("/tmp/zvp_net/wl.log", "r");
+        if (fp) {
+            char line[64] = { 0 };
+            if (fgets(line, sizeof(line), fp) && strncmp(line, "cc=", 3) == 0) {
+                char cc[4] = { 0 };
+                size_t n = 0u;
+                while (n < 2u && line[3u + n] >= 'A' && line[3u + n] <= 'Z') {
+                    cc[n] = line[3u + n];
+                    n++;
+                }
+                if (n == 2u) {
+                    snprintf(s_active_country, sizeof(s_active_country), "%s", cc);
+                }
+            }
+            fclose(fp);
+        }
+        log_file_tail("wl_preinit", "/tmp/zvp_net/wl.log");
+    } else {
+        zvp_logf("[share] wl preinit rc=%d", rc_pre);
     }
-    snprintf(s_active_country, sizeof(s_active_country), "%s", chosen);
-
-    const char *const argv_mpc[] = { wl_path, "-i", "wlan0", "mpc", "0", NULL };
-    int rc_mpc = run_cmd_wait(argv_mpc, "/tmp/zvp_net/wl.log", 1500);
-    const char *const argv_bw[] = { wl_path, "-i", "wlan0", "dynamic_bw", "1", NULL };
-    int rc_bw = run_cmd_wait(argv_bw, "/tmp/zvp_net/wl.log", 1500);
-    const char *const argv_cap0[] = { wl_path, "-i", "wlan0", "bw_cap", "5g", NULL };
-    (void)run_cmd_wait(argv_cap0, "/tmp/zvp_net/wl.log", 1000);
-    log_file_tail("wl_bwcap5g_before", "/tmp/zvp_net/wl.log");
-    const char *const argv_cap7[] = { wl_path, "-i", "wlan0", "bw_cap", "5g", "7", NULL };
-    int rc_cap = run_cmd_wait(argv_cap7, "/tmp/zvp_net/wl.log", 1000);
-    zvp_logf("[share] wl country=%s(%d) mpc=0(%d) dyn_bw=%d bw_cap5g=7(%d)",
-             s_active_country, rc_cc, rc_mpc, rc_bw, rc_cap);
 }
 
 static void log_wl_chanspec(const char *tag)
