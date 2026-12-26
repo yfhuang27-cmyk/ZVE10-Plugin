@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -375,9 +376,23 @@ static void ensure_ftp_ring_bufs(ftp_worker_state_t *ws)
     }
 }
 
+static void pin_thread_to_cpu(int cpu, const char *role)
+{
+#if defined(__arm__) && defined(SYS_sched_setaffinity)
+    if (cpu < 0 || cpu >= 4) return;
+    unsigned long mask = (1ul << cpu);
+    long rc = syscall(SYS_sched_setaffinity, 0, sizeof(mask), &mask);
+    zvp_logf("[share] ftp pin %s -> cpu%d rc=%ld", role ? role : "?", cpu, rc);
+#else
+    (void)cpu; (void)role;
+#endif
+}
+
 static void *ftp_pp_producer(void *arg)
 {
     ftp_worker_state_t *ws = (ftp_worker_state_t *)arg;
+    /* Keep each worker + its ring producer off CPU0 (mmc1 SD IRQ) & CPU1 (dhd IRQ): w0->CPU3 (mmc0), w1->CPU2 */
+    pin_thread_to_cpu((ws->wid == 0u) ? 3 : 2, (ws->wid == 0u) ? "pp0" : "pp1");
     pthread_mutex_lock(&ws->pp_lock);
     while (1) {
         while (!ws->pp_job_active && !ws->pp_exit) {
@@ -817,6 +832,14 @@ static int zc_connect_ipv4(uint32_t ip_net, uint16_t port, int timeout_ms, bool 
             int sndbuf = ZVP_FTP_SNDBUF_SZ;
             if (s_ftp_fn_sso(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, (socklen_t)sizeof(sndbuf)) == 0) {
                 __atomic_store_n(&s_ftp_sndbuf_ok, 1, __ATOMIC_RELAXED);
+                static volatile int s_logged_sndbuf = 0;
+                if (s_ftp_fn_gso && !__atomic_exchange_n(&s_logged_sndbuf, 1, __ATOMIC_RELAXED)) {
+                    int actual = 0;
+                    socklen_t al = (socklen_t)sizeof(actual);
+                    if (s_ftp_fn_gso(fd, SOL_SOCKET, SO_SNDBUF, &actual, &al) == 0) {
+                        zvp_logf("[share] zc data SO_SNDBUF req=%d actual=%d", sndbuf, actual);
+                    }
+                }
             }
             (void)s_ftp_fn_sso(fd, IPPROTO_TCP, TCP_NODELAY, &no, (socklen_t)sizeof(no));
             (void)s_ftp_fn_sso(fd, IPPROTO_TCP, TCP_CORK, &yes, (socklen_t)sizeof(yes));
@@ -1594,6 +1617,7 @@ static void *ftp_worker_loop(void *arg)
 {
     ftp_worker_state_t *ws = (ftp_worker_state_t *)arg;
     zvp_share_ctx_t *ctx = s_ftp_ctx;
+    pin_thread_to_cpu((ws->wid == 0u) ? 3 : 2, (ws->wid == 0u) ? "w0" : "w1");
     zvp_logf("[share] ftp worker #%u ready", (unsigned)ws->wid);
 
     /* 预热 socket 符号、4x512KB 环缓冲与零拷贝持久控制连接，消除首张冷启动 ~2.5s 抖动 */

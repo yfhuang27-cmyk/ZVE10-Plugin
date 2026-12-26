@@ -750,6 +750,9 @@ static void log_wl_link_stats(const char *prefix)
         "echo -n 'nrate='; $W -i wlan0 nrate 2>/dev/null; "
         "echo -n 'rssi='; $W -i wlan0 rssi 2>/dev/null; "
         "echo -n 'noise='; $W -i wlan0 noise 2>/dev/null; "
+        "echo -n 'sgi='; $W -i wlan0 sgi_tx 2>/dev/null; "
+        "echo -n 'mpdu='; $W -i wlan0 ampdu_mpdu 2>/dev/null; "
+        "echo -n 'ba='; $W -i wlan0 ampdu_ba_wsize 2>/dev/null; "
         "echo -n 'txpwr='; $W -i wlan0 txpwr1 2>/dev/null",
         NULL
     };
@@ -767,7 +770,8 @@ static void run_wl_post_sta_tune(void)
 
     const char *const argv_tune[] = {
         "/bin/sh", "-c",
-        "/usr/bin/wl -i wlan0 PM 0; /usr/bin/wl -i wlan0 mpc 0; /usr/bin/wl -i wlan0 roam_off 1",
+        "/usr/bin/wl -i wlan0 PM 0; /usr/bin/wl -i wlan0 mpc 0; "
+        "/usr/bin/wl -i wlan0 roam_off 1; /usr/bin/wl -i wlan0 sgi_tx 1 2>/dev/null",
         NULL
     };
     int rc_tune = run_cmd_wait(argv_tune, "/tmp/zvp_net/wl.log", 2000);
