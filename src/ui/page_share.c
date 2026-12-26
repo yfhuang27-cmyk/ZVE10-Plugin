@@ -746,6 +746,16 @@ static void on_ftp_push_clicked(lv_event_t *e)
     (void)e;
     zvp_runtime_t *rt = zvp_runtime_get();
     if (!rt) return;
+    /* Wi-Fi 未就绪时点「立即补传」自动拉起 Wi-Fi（未配 SSID 则弹出选热点窗），避免静默无效 */
+    if (!rt->share.busy && rt->share.state != ZVP_SHARE_READY) {
+        if (rt->share.cfg.wifi_mode == ZVP_SHARE_WIFI_STA && !rt->share.cfg.sta_ssid[0]) {
+            share_open_ap_modal(&rt->ui, rt);
+            return;
+        }
+        (void)zvp_share_set_enabled(&rt->share, true);
+        zvp_ui_refresh(&rt->ui);
+        return;
+    }
     (void)zvp_share_trigger_ftp_push(&rt->share);
     zvp_ui_refresh(&rt->ui);
 }
@@ -1063,7 +1073,7 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
     if (cur == s_sh.btn_back) {
         if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_toggle);
         else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_wifi_mode);
-        else if (act_mask & ZVP_ACT_NAV_ENTER) { if (s_sh.on_back) s_sh.on_back(ui); }
+        else if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_LEFT)) { if (s_sh.on_back) s_sh.on_back(ui); }
         return true;
     }
     if (cur == s_sh.btn_toggle) {
