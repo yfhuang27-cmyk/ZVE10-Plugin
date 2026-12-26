@@ -130,6 +130,7 @@ typedef struct ftp_worker_state {
 } ftp_worker_state_t;
 
 static pthread_mutex_t    s_ftp_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t    s_tx_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t     s_q_cond = PTHREAD_COND_INITIALIZER;
 static pthread_mutex_t    s_curl_load_lock = PTHREAD_MUTEX_INITIALIZER;
 static ftp_worker_state_t s_workers[ZVP_FTP_WORKERS];
@@ -1105,6 +1106,11 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     uint64_t t_send0 = zvp_monotonic_ms();
     rs->t_ctrl_ms = t_send0 - t_zc0;
 
+    /* Serialize bulk TCP send across w0/w1: eliminates OpenList GOMAXPROCS=1 dual-STOR starvation
+     * while keeping open_ro/read_ro prefetch + PASV/STOR ctrl + r226 wait 100% overlapped! */
+    pthread_mutex_lock(&s_tx_lock);
+    uint64_t t_tx0 = zvp_monotonic_ms();
+
     bool ok = true;
     while (!s_ftp_stop) {
         pthread_mutex_lock(&ws->pp_lock);
@@ -1165,7 +1171,8 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     }
     (void)close(dfd);
     uint64_t t_send1 = zvp_monotonic_ms();
-    rs->t_send_ms = t_send1 - t_send0;
+    pthread_mutex_unlock(&s_tx_lock);
+    rs->t_send_ms = t_send1 - t_tx0;
 
     if (!ok) {
         zvp_logf("[share] zc: send fail sent=%llu/%llu errno=%d",
@@ -2046,7 +2053,10 @@ static int ram_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
         }
         if (!ch || to_send == 0u) continue;
 
-        if (zc_send_all(dfd, ch->data + ch->off, to_send) != 0) {
+        pthread_mutex_lock(&s_tx_lock);
+        int sr = zc_send_all(dfd, ch->data + ch->off, to_send);
+        pthread_mutex_unlock(&s_tx_lock);
+        if (sr != 0) {
             ok = false;
             break;
         }
