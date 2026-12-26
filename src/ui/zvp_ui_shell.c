@@ -638,6 +638,13 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
                 }
             }
             if (ui->built) {
+                static bool s_prev_menu_vis = false;
+                static bool s_prev_drw_vis = false;
+                bool closed_big_panel = (s_prev_menu_vis && !show_menu) ||
+                                        (s_prev_drw_vis && !show_drawer);
+                s_prev_menu_vis = show_menu;
+                s_prev_drw_vis = show_drawer;
+
                 if (ui->m1_shell) {
                     zvp_ui_set_hidden_if_changed(ui->m1_shell, (!show_menu || ui->workbench_mode));
                 }
@@ -665,6 +672,17 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #if ZVP_FEAT_ZOOM_LEVER
                 sync_mode_dial_visual(ui, rt, show_dial, zvp_monotonic_ms());
 #endif
+                /* 关闭菜单/抽屉但仍有常驻角标(WF/LUT/温度)时，status_only 会跳过 LVGL 重绘，
+                 * 必须立即清画布并整屏重绘一次，彻底杜绝暗色遮罩残影留在拍摄/视频/回放画面上 */
+                if (closed_big_panel) {
+                    zvp_bridge_clear_canvas(&rt->bridge);
+                    if (ui->scr) {
+                        lv_obj_invalidate(ui->scr);
+                    }
+                    if (rt->lvgl.disp) {
+                        lv_refr_now(rt->lvgl.disp);
+                    }
+                }
             } else {
 #if ZVP_FEAT_PB_FOCUS
                 zvp_ui_overlay_pb_focus_sync(ui, show_pb_focus, pb_x, pb_y, pb_w, pb_h);
