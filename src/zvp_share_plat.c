@@ -756,6 +756,8 @@ static void log_wl_link_stats(const char *prefix)
         "echo -n 'sgi='; $W -i wlan0 sgi_tx 2>/dev/null; "
         "echo -n 'ba='; $W -i wlan0 ampdu_ba_wsize 2>/dev/null; "
         "echo -n 'roam='; $W -i wlan0 roam_off 2>/dev/null; "
+        "echo -n 'txpwr='; $W -i wlan0 txpwr1 2>/dev/null; "
+        "for p in dhd_dpcpoll disable_proptx dhd_doflow; do echo -n \"$p=\"; cat /sys/module/bcmdhd/parameters/$p 2>/dev/null; done; "
         "$W -i wlan0 counters 2>/dev/null | grep -o -E 'txframe [0-9]+|txretrans [0-9]+|txfail [0-9]+|txnoack [0-9]+|rxbadfcs [0-9]+|rxbadplcp [0-9]+|rxcrsglitch [0-9]+'",
         NULL
     };
@@ -814,8 +816,8 @@ static int load_custom_kmods(fn_get_bcmdhd_args_t fn_args, bool ap_mode)
     if (ap_mode) {
         snprintf(mod_args, sizeof(mod_args), "%s op_mode=2", orig_args);
     } else {
-        /* Bypass PropTX/WLFC host credit queuing on SDIO to reduce RTT jitter and push bursts straight out */
-        snprintf(mod_args, sizeof(mod_args), "%s disable_proptx=1", orig_args);
+        /* Test dhd_dpcpoll=1 alongside disable_proptx=1 to bypass SDIO IRQ coalescing latency (~20ms RTT floor) */
+        snprintf(mod_args, sizeof(mod_args), "%s disable_proptx=1 dhd_dpcpoll=1", orig_args);
     }
 
     /* bcmdhd 仅依赖 mmc_core/cfg80211，不加载 wlanIrq.ko 以免向 0xf8001280 写入卸载时不清除的中断位 */
@@ -824,6 +826,11 @@ static int load_custom_kmods(fn_get_bcmdhd_args_t fn_args, bool ap_mode)
     int l4 = insmod_ko_file("/usr/kmod/mmc_core.ko", "");
     int l5 = insmod_ko_file("/usr/kmod/mmcioWrapper.ko", "");
     int l6 = (l5 == 0) ? insmod_ko_file("/usr/kmod/bcmdhd.ko", mod_args) : -ENODEV;
+    if (!ap_mode && l5 == 0 && l6 != 0) {
+        zvp_logf("[share] STA bcmdhd dpcpoll=1 failed (rc=%d), falling back to disable_proptx=1", l6);
+        snprintf(mod_args, sizeof(mod_args), "%s disable_proptx=1", orig_args);
+        l6 = insmod_ko_file("/usr/kmod/bcmdhd.ko", mod_args);
+    }
     zvp_logf("[share] %s custom kmods args='%s' rc=(%d,%d,%d,%d,%d)",
              ap_mode ? "AP" : "STA", mod_args, l2, l3, l4, l5, l6);
     return (l2 == 0 && l3 == 0 && l4 == 0 && l5 == 0 && l6 == 0) ? 0 : -EIO;
