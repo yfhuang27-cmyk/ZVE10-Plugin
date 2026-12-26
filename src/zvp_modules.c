@@ -772,11 +772,23 @@ static bool mod_share_tick(zvp_runtime_t *rt, uint64_t now_ms,
     if (cur_seq != rt->handled_share_toggle_seq) {
         rt->handled_share_toggle_seq = cur_seq;
         if (rt->guard_cleared) {
+#if !defined(ZVP_HOST_TEST)
+            /* 已在共享页上再次长按 Fn：直接收起菜单回取景（保持后台 Wi-Fi 与边拍边推继续运行！） */
+            if (rt->input.menu_visible && zvp_ui_share_subpage_is_open()) {
+                rt->lvgl.cur_touch_pressed = false;
+                rt->tp_head = rt->tp_tail;
+                rt->input.menu_visible = false;
+                zvp_ui_set_visible(&rt->ui, false);
+                zvp_logf("[share] hotkey close page -> viewfinder (state=%d)", (int)rt->share.state);
+                if (out_need_overlay_sync) *out_need_overlay_sync = true;
+                return false;
+            }
+#endif
             if (!rt->share.busy && !rt->share.desired_enabled && rt->share.state != ZVP_SHARE_READY) {
                 int rc = zvp_share_set_enabled(&rt->share, true);
-                zvp_logf("[share] zoom lever auto-start rc=%d state=%d", rc, (int)rt->share.state);
+                zvp_logf("[share] hotkey auto-start rc=%d state=%d", rc, (int)rt->share.state);
             } else {
-                zvp_logf("[share] zoom lever open page (busy=%d desired=%d state=%d)",
+                zvp_logf("[share] hotkey open page (busy=%d desired=%d state=%d)",
                          rt->share.busy ? 1 : 0, rt->share.desired_enabled ? 1 : 0, (int)rt->share.state);
             }
 #if !defined(ZVP_HOST_TEST)
@@ -800,6 +812,9 @@ static bool mod_share_tick(zvp_runtime_t *rt, uint64_t now_ms,
             if (out_need_ui_refresh) {
                 *out_need_ui_refresh = true;
             }
+            if (out_need_overlay_sync) {
+                *out_need_overlay_sync = true;
+            }
         }
     }
 #if !defined(ZVP_HOST_TEST)
@@ -811,13 +826,19 @@ static bool mod_share_tick(zvp_runtime_t *rt, uint64_t now_ms,
 #if !defined(ZVP_HOST_TEST)
     sub_open = zvp_ui_share_subpage_is_open();
 #endif
-    if (!rt->share.busy && !rt->share.http_running && !rt->share.ftp_uploading && !sub_open) {
+    bool sh_active = rt->share.busy || rt->share.state != ZVP_SHARE_OFF ||
+                     rt->share.http_running || rt->share.ftp_uploading;
+    if (!sh_active && !sub_open) {
         return false;
     }
     static uint64_t s_last_share_ui_ms = 0u;
-    if (rt->ui.built && rt->input.menu_visible && now_ms - s_last_share_ui_ms >= 400u) {
+    if (rt->ui.built && now_ms - s_last_share_ui_ms >= 400u) {
         s_last_share_ui_ms = now_ms;
-        if (out_need_ui_refresh) *out_need_ui_refresh = true;
+        if (rt->input.menu_visible) {
+            if (out_need_ui_refresh) *out_need_ui_refresh = true;
+        } else if (sh_active) {
+            if (out_need_overlay_sync) *out_need_overlay_sync = true;
+        }
     }
     return false;
 }

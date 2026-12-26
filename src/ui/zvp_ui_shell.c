@@ -579,7 +579,13 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #else
     bool show_awbl = false;
 #endif
-    bool show_status = show_temp || show_awbl;
+#if ZVP_FEAT_FILE_SHARE
+    bool show_share_ov = (!show_menu && !show_drawer && !pb_open &&
+                          (rt->share.busy || rt->share.state != ZVP_SHARE_OFF));
+#else
+    bool show_share_ov = false;
+#endif
+    bool show_status = show_temp || show_awbl || show_share_ov;
 
 #if ZVP_FEAT_ASPECT
     bool show_aspect = zvp_aspect_should_display(&rt->aspect,

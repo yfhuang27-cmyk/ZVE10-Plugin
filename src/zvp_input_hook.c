@@ -1208,7 +1208,7 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
                                          ZVP_ACT_REPLAY_FN);
 #if ZVP_FEAT_FILE_SHARE
             if (fn_mode == ZVP_FN_LONG_FILE_SHARE && !prev_fired && st->fn_long_fired &&
-                !st->playback_active && !st->native_ui_open && !st->menu_visible) {
+                !st->playback_active && !st->native_ui_open) {
                 __atomic_add_fetch(&st->share_toggle_seq, 1u, __ATOMIC_RELEASE);
             }
 #endif
@@ -1472,7 +1472,7 @@ uint32_t zvp_input_tick(zvp_input_state_t *st, uint64_t now_ms)
         } else if (st->fn_long_mode == ZVP_FN_LONG_FILE_SHARE) {
 #if ZVP_FEAT_FILE_SHARE
             act |= ZVP_ACT_CONSUME_SYS;
-            if (!st->playback_active && !st->native_ui_open && !st->menu_visible) {
+            if (!st->playback_active && !st->native_ui_open) {
                 __atomic_add_fetch(&st->share_toggle_seq, 1u, __ATOMIC_RELEASE);
             }
 #endif
