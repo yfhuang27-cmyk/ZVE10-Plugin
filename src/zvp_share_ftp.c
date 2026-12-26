@@ -1437,6 +1437,70 @@ void zvp_share_ftp_note_photo_write(const char *path, int mode)
     __sync_lock_release(&g_ftp_hook_q.lock);
 }
 
+/* Read-only diagnostic probe for RAM-to-Wi-Fi zero-SD-read feasibility */
+static struct {
+    volatile int fh;
+    uint32_t calls;
+    uint64_t bytes;
+    uint32_t first_sz;
+    uint32_t max_sz;
+    int      first_rc;
+    uint32_t magic;
+    uint64_t open_ms;
+    char     name[32];
+} g_fsys_probe = { -1, 0u, 0u, 0u, 0u, 0, 0u, 0u, { 0 } };
+
+void zvp_share_ftp_note_photo_open_fh(const char *path, int mode, int fh)
+{
+    if (!__atomic_load_n(&s_ftp_auto_active, __ATOMIC_RELAXED)) return;
+    if (!path || (mode & 2) == 0 || fh < 0) return;
+    size_t plen = 0u;
+    if (!hook_is_dcim_photo_path(path, &plen)) return;
+    if (__atomic_load_n(&g_fsys_probe.fh, __ATOMIC_RELAXED) >= 0) return;
+    const char *sl = strrchr(path, '/');
+    const char *bs = strrchr(path, '\\');
+    const char *nm = (bs && (!sl || bs > sl)) ? (bs + 1) : (sl ? (sl + 1) : path);
+    g_fsys_probe.calls = 0u;
+    g_fsys_probe.bytes = 0u;
+    g_fsys_probe.first_sz = 0u;
+    g_fsys_probe.max_sz = 0u;
+    g_fsys_probe.first_rc = 0;
+    g_fsys_probe.magic = 0u;
+    g_fsys_probe.open_ms = zvp_monotonic_ms();
+    snprintf(g_fsys_probe.name, sizeof(g_fsys_probe.name), "%s", nm);
+    __atomic_store_n(&g_fsys_probe.fh, fh, __ATOMIC_RELEASE);
+}
+
+void zvp_share_ftp_note_fsys_write(int fh, const void *buf, unsigned int size, int rc)
+{
+    if (!__atomic_load_n(&s_ftp_auto_active, __ATOMIC_RELAXED)) return;
+    if (fh != __atomic_load_n(&g_fsys_probe.fh, __ATOMIC_ACQUIRE)) return;
+    if (g_fsys_probe.calls == 0u) {
+        g_fsys_probe.first_sz = size;
+        g_fsys_probe.first_rc = rc;
+        if (buf && size >= 4u) {
+            const uint8_t *b = (const uint8_t *)buf;
+            g_fsys_probe.magic = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) |
+                                 ((uint32_t)b[2] << 8) | (uint32_t)b[3];
+        }
+    }
+    g_fsys_probe.calls++;
+    g_fsys_probe.bytes += (uint64_t)size;
+    if (size > g_fsys_probe.max_sz) g_fsys_probe.max_sz = size;
+}
+
+void zvp_share_ftp_note_fsys_close(int fh)
+{
+    if (fh < 0 || fh != __atomic_load_n(&g_fsys_probe.fh, __ATOMIC_ACQUIRE)) return;
+    uint64_t dt = zvp_monotonic_ms() - g_fsys_probe.open_ms;
+    zvp_logf("[share] fsys_probe %s fh=%d calls=%u bytes=%llu first_sz=%u max_sz=%u first_rc=%d magic=0x%08x dt=%llums",
+             g_fsys_probe.name, fh, (unsigned)g_fsys_probe.calls,
+             (unsigned long long)g_fsys_probe.bytes, (unsigned)g_fsys_probe.first_sz,
+             (unsigned)g_fsys_probe.max_sz, g_fsys_probe.first_rc,
+             (unsigned)g_fsys_probe.magic, (unsigned long long)dt);
+    __atomic_store_n(&g_fsys_probe.fh, -1, __ATOMIC_RELEASE);
+}
+
 static bool hook_pop_photo(char *out_path, size_t cap)
 {
     if (!out_path || cap == 0u) return false;

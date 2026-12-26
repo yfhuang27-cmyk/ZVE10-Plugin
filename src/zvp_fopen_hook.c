@@ -40,6 +40,9 @@ extern void zvp_filter_log_note_photo_write(const char *path, int mode);
 #endif
 #if defined(ZVP_FEAT_FILE_SHARE) && ZVP_FEAT_FILE_SHARE
 extern void zvp_share_ftp_note_photo_write(const char *path, int mode);
+extern void zvp_share_ftp_note_photo_open_fh(const char *path, int mode, int fh);
+extern void zvp_share_ftp_note_fsys_write(int fh, const void *buf, unsigned int size, int rc);
+extern void zvp_share_ftp_note_fsys_close(int fh);
 #endif
 
 /* 不包含 <stdio.h>，避免 glibc 的 __REDIRECT 将 fopen 改名为 fopen64 */
@@ -536,10 +539,46 @@ int Fsys_Open(const char *path, int *out_fh, int mode)
 #if defined(ZVP_FEAT_FILE_SHARE) && ZVP_FEAT_FILE_SHARE
         /* 零阻塞记录新拍 DCIM 照片写盘路径，FTP 模式直接即拍即传、零扫盘 */
         zvp_share_ftp_note_photo_write(path, mode);
+        if (out_fh) zvp_share_ftp_note_photo_open_fh(path, mode, *out_fh);
 #endif
     }
     return rc;
 }
+
+#if defined(ZVP_FEAT_FILE_SHARE) && ZVP_FEAT_FILE_SHARE
+typedef int (*zvp_fn_fsys_write_t)(int fh, const void *buf, unsigned int size);
+typedef int (*zvp_fn_fsys_close_t)(int fh);
+
+int Fsys_Write(int fh, const void *buf, unsigned int size)
+{
+    static zvp_fn_fsys_write_t real_fn = NULL;
+    zvp_fn_fsys_write_t fn = __atomic_load_n(&real_fn, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (zvp_fn_fsys_write_t)resolve_fsys_next_sym("Fsys_Write");
+        if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
+    }
+    if (!fn) return -1;
+    if (zvp_runtime_is_bypassed()) return fn(fh, buf, size);
+    int rc = fn(fh, buf, size);
+    zvp_share_ftp_note_fsys_write(fh, buf, size, rc);
+    return rc;
+}
+
+int Fsys_Close(int fh)
+{
+    static zvp_fn_fsys_close_t real_fn = NULL;
+    zvp_fn_fsys_close_t fn = __atomic_load_n(&real_fn, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (zvp_fn_fsys_close_t)resolve_fsys_next_sym("Fsys_Close");
+        if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
+    }
+    if (!fn) return -1;
+    if (!zvp_runtime_is_bypassed()) {
+        zvp_share_ftp_note_fsys_close(fh);
+    }
+    return fn(fh);
+}
+#endif
 
 /* 拦截索尼删除文件：仅在进入前零阻塞通知回放对焦模块取消待读/清框并开启静默窗。
  * libInfraFsys.so 内部已自带设备互斥锁 (fsys_GetDeviceMutexId / fsysDep_UnlockDevice)，

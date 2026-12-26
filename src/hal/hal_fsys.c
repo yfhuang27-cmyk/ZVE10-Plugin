@@ -122,7 +122,7 @@ static void resolve_fsys_syms(void)
     if (!s_fsys_read)       s_fsys_read       = (zvp_fn_fsys_read_t)zvp_hal_find_sym("Fsys_Read", NULL);
     if (!s_fsys_write)      s_fsys_write      = (zvp_fn_fsys_write_t)resolve_libinfrafsys_sym("Fsys_Write");
     if (!s_fsys_seek)       s_fsys_seek       = (zvp_fn_fsys_seek_t)resolve_libinfrafsys_sym("Fsys_Seek");
-    if (!s_fsys_close)      s_fsys_close      = (zvp_fn_fsys_close_t)zvp_hal_find_sym("Fsys_Close", NULL);
+    if (!s_fsys_close)      s_fsys_close      = (zvp_fn_fsys_close_t)resolve_libinfrafsys_sym("Fsys_Close");
     if (!s_fsys_free)       s_fsys_free       = (zvp_fn_fsys_get_free_t)zvp_hal_find_sym("Fsys_GetFreeSpace", NULL);
     if (!s_fsys_remove)     s_fsys_remove     = resolve_fsys_remove_raw();
     if (!s_fsys_mkdir)      s_fsys_mkdir      = (zvp_fn_fsys_mkdir_t)resolve_libinfrafsys_sym("Fsys_Mkdir");
