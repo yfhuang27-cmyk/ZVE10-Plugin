@@ -25,7 +25,7 @@ __asm__(".symver dlsym, dlsym@GLIBC_2.4");
 #define ZVP_FTP_RING_MAX     4u
 #define ZVP_FTP_RA_BUF_SZ    (512u * 1024u)
 #define ZVP_FTP_RA_BUF_FB_SZ (256u * 1024u)
-#define ZVP_FTP_SNDBUF_SZ    (1024 * 1024)
+#define ZVP_FTP_SNDBUF_SZ    (2 * 1024 * 1024)
 #define ZVP_FTP_UPLOAD_BUF   1048576L
 #define ZVP_FTP_STACK_SZ     (256u * 1024u)
 #define ZVP_FTP_PENDING_MAX  64u

@@ -26,7 +26,7 @@ __asm__(".symver dlsym, dlsym@GLIBC_2.4");
 #define ZVP_HTTP_RA_MIN_SZ     (512u * 1024u)
 #define ZVP_HTTP_HDR_READ      (64u * 1024u)
 #define ZVP_HTTP_STACK_SZ      (192u * 1024u)
-#define ZVP_HTTP_SNDBUF_SZ     (1024 * 1024)
+#define ZVP_HTTP_SNDBUF_SZ     (2 * 1024 * 1024)
 #define ZVP_HTTP_KA_MAX_REQS   64
 #define ZVP_HTTP_KA_IDLE_MS   10000
 #define ZVP_THUMB_GRID_MAX    (192u * 1024u)

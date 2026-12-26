@@ -705,6 +705,26 @@ static void log_wl_chanspec(const char *tag)
     }
 }
 
+static void tune_tcp_and_sdio_irq(const char *mode_tag)
+{
+    /* RAM-only TCP + SDIO IRQ tuning: 2MB wmem/backlog + offload mmc0 (Wi-Fi SDIO) IRQ to CPU3
+     * away from CPU0 (mmc1 SD card / emmc0 / hwtimer0) + prevent stale route metric poisoning. */
+    int rc_wmax = write_text_file("/proc/sys/net/core/wmem_max", "2097152\n", 8u);
+    int rc_tw = write_text_file("/proc/sys/net/ipv4/tcp_wmem", "1048576 1048576 2097152\n", 24u);
+    int rc_bl = write_text_file("/proc/sys/net/core/netdev_max_backlog", "4096\n", 5u);
+    int rc_nms = write_text_file("/proc/sys/net/ipv4/tcp_no_metrics_save", "1\n", 2u);
+    int rc_ssai = write_text_file("/proc/sys/net/ipv4/tcp_slow_start_after_idle", "0\n", 2u);
+    const char *const argv_irq[] = {
+        "/bin/sh", "-c",
+        "IRQ=$(grep 'mmc0' /proc/interrupts | sed 's/^ *\\([0-9][0-9]*\\):.*/\\1/'); "
+        "[ -n \"$IRQ\" ] && [ -w \"/proc/irq/$IRQ/smp_affinity\" ] && echo 8 > \"/proc/irq/$IRQ/smp_affinity\"",
+        NULL
+    };
+    int rc_irq = run_cmd_wait(argv_irq, "/dev/null", 1000);
+    zvp_logf("[share] io-tune(%s): wmax=%d tw=%d bl=%d nms=%d ssai=%d mmc0_cpu3=%d",
+             mode_tag ? mode_tag : "wifi", rc_wmax, rc_tw, rc_bl, rc_nms, rc_ssai, rc_irq);
+}
+
 static void run_wl_post_ap_tune(uint8_t ch)
 {
     (void)ch;
@@ -714,6 +734,7 @@ static void run_wl_post_ap_tune(uint8_t ch)
     const char *const argv_pm[] = { wl_path, "-i", "wlan0", "PM", "0", NULL };
     int rc_pm = run_cmd_wait(argv_pm, "/tmp/zvp_net/wl.log", 1000);
     zvp_logf("[share] wl post AP PM=0 rc=%d", rc_pm);
+    tune_tcp_and_sdio_irq("AP");
     log_wl_chanspec("ap_chanspec");
 }
 
@@ -750,11 +771,8 @@ static void run_wl_post_sta_tune(void)
         NULL
     };
     int rc_tune = run_cmd_wait(argv_tune, "/tmp/zvp_net/wl.log", 2000);
-    /* RAM-only TCP tuning: avoid stale RF-dip ssthresh/cwnd poisoning across PASV uploads */
-    int rc_nms = write_text_file("/proc/sys/net/ipv4/tcp_no_metrics_save", "1\n", 2u);
-    int rc_ssai = write_text_file("/proc/sys/net/ipv4/tcp_slow_start_after_idle", "0\n", 2u);
-    zvp_logf("[share] wl post STA tune(PM=0,mpc=0,roam_off=1)=%d tcp_nms=1(%d) ssai=0(%d)",
-             rc_tune, rc_nms, rc_ssai);
+    tune_tcp_and_sdio_irq("STA");
+    zvp_logf("[share] wl post STA tune=%d", rc_tune);
     log_wl_link_stats("sta");
 }
 
