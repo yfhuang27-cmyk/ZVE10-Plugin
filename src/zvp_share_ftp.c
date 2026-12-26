@@ -175,6 +175,23 @@ static void *resolve_curl_sym(const char *name)
     return sym;
 }
 
+static void ensure_sock_syms(void)
+{
+    if (!s_ftp_fn_sso || !s_ftp_fn_gso || !s_ftp_fn_fc) {
+        pthread_mutex_lock(&s_curl_load_lock);
+        if (!s_ftp_fn_sso) {
+            s_ftp_fn_sso = (fn_setsockopt_t)dlsym(RTLD_DEFAULT, "setsockopt");
+        }
+        if (!s_ftp_fn_gso) {
+            s_ftp_fn_gso = (fn_getsockopt_t)dlsym(RTLD_DEFAULT, "getsockopt");
+        }
+        if (!s_ftp_fn_fc) {
+            s_ftp_fn_fc = (fn_fcntl_t)dlsym(RTLD_DEFAULT, "fcntl");
+        }
+        pthread_mutex_unlock(&s_curl_load_lock);
+    }
+}
+
 static bool ensure_curl_loaded(void)
 {
     pthread_mutex_lock(&s_curl_load_lock);
@@ -1015,15 +1032,22 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     uint16_t port = 0u, data_port = 0u;
     char dir[160];
     if (zc_parse_ftp_url(cfg, &ip, &port, dir, sizeof(dir)) != 0) return -2;
-    if (zc_ensure_ctrl(ws, cfg, ip, port, dir) != 0) return -1;
 
     char rbuf[512];
-    int code = zc_send_cmd(ws->zc_ctrl_fd, "PASV\r\n", rbuf, sizeof(rbuf), 4000);
-    if (code != 227 || !zc_parse_pasv(rbuf, ip, &data_ip, &data_port)) {
-        zvp_logf("[share] zc: PASV fail code=%d port=%u", code, (unsigned)data_port);
+    int code = -1;
+    /* 若复用持久控制连接遇到闲置断开，自动重连并重试一次 PASV，保持 zc=1 零拷贝 */
+    for (int attempt = 0; attempt < 2 && !s_ftp_stop; ++attempt) {
+        bool reused = (ws->zc_ctrl_fd >= 0);
+        if (zc_ensure_ctrl(ws, cfg, ip, port, dir) != 0) return -1;
+        code = zc_send_cmd(ws->zc_ctrl_fd, "PASV\r\n", rbuf, sizeof(rbuf), 4000);
+        if (code == 227 && zc_parse_pasv(rbuf, ip, &data_ip, &data_port)) {
+            break;
+        }
+        zvp_logf("[share] zc: PASV fail code=%d port=%u reused=%d", code, (unsigned)data_port, reused ? 1 : 0);
         zc_close_ctrl(ws);
-        return -1;
+        if (!reused || attempt == 1) return -1;
     }
+    if (code != 227) return -1;
 
     /* 与 libcurl 默认 FTP_SKIP_PASV_IP=1 一致：始终直连控制连接 IP，避免服务端多网卡返回不可达 IP (ENETUNREACH) */
     (void)data_ip;
@@ -1128,7 +1152,7 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
 {
     if (out_sent_bytes) *out_sent_bytes = 0u;
     if (!ws || !ctx || !item || !ctx->ops.open_ro || !ctx->ops.close_ro) return -EINVAL;
-    if (!ensure_curl_loaded()) return -ENOSYS;
+    ensure_sock_syms();
 
     zvp_share_config_t cfg;
     pthread_mutex_lock(&s_ftp_lock);
@@ -1231,6 +1255,11 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
 
     const char *cerr = "";
     if (!used_zc) {
+        if (!ensure_curl_loaded()) {
+            if (rs.pp_active) ftp_pp_end(ws, &rs);
+            (void)ctx->ops.close_ro(fh);
+            return -ENOSYS;
+        }
         CURL *curl = acquire_reusable_curl(ws, &cfg, use_epsv);
         if (!curl) {
             if (rs.pp_active) ftp_pp_end(ws, &rs);
@@ -1424,6 +1453,24 @@ static void *ftp_worker_loop(void *arg)
     ftp_worker_state_t *ws = (ftp_worker_state_t *)arg;
     zvp_share_ctx_t *ctx = s_ftp_ctx;
     zvp_logf("[share] ftp worker #%u ready", (unsigned)ws->wid);
+
+    /* 预热 socket 符号、4x512KB 环缓冲与零拷贝持久控制连接，消除首张冷启动 ~2.5s 抖动 */
+    ensure_sock_syms();
+    ensure_ftp_ring_bufs(ws);
+    if (ctx) {
+        zvp_share_config_t pcfg;
+        pthread_mutex_lock(&s_ftp_lock);
+        pcfg = ctx->cfg;
+        pthread_mutex_unlock(&s_ftp_lock);
+        if (pcfg.ftp_enabled && strncmp(pcfg.ftp_url, "ftp://", 6) == 0) {
+            uint32_t pip = 0u;
+            uint16_t pport = 0u;
+            char pdir[160];
+            if (zc_parse_ftp_url(&pcfg, &pip, &pport, pdir, sizeof(pdir)) == 0) {
+                (void)zc_ensure_ctrl(ws, &pcfg, pip, pport, pdir);
+            }
+        }
+    }
 
     while (!s_ftp_stop) {
         zvp_share_media_item_t item;
