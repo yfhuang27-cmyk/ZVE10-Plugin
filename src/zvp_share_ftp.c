@@ -1475,15 +1475,16 @@ void zvp_share_ftp_note_photo_write(const char *path, int mode)
 /* ============================================================================
  * Zero-SD-read RAM -> Wi-Fi live streaming engine
  * Captures sequential DCIM .JPG writes from Fsys_Write into on-demand chunks
- * (hard-capped at 16 MB total across both workers, safe on 128 MB camera with
- * ~29 MB reclaimable page cache) and streams straight out over TCP while Sony
+ * (hard-capped at 24 MB total across both workers, safe on 128 MB camera with
+ * ~36 MB free+reclaimable page cache) and streams straight out over TCP while Sony
  * writes to SD. Each chunk is freed the instant send() completes.
  * Holds only the trailing 64 KB until Fsys_Close, then fetches the exact file
  * size via one stat_path call to strip FAT32 32 KB sector alignment padding.
  * Any miss/abort/OOM/non-JPEG falls back seamlessly to the SD path.
  * ========================================================================== */
 #define ZVP_RAM_SLOTS       2u
-#define ZVP_RAM_BUDGET_B    (16u * 1024u * 1024u)
+#define ZVP_RAM_BUDGET_B     (24u * 1024u * 1024u)
+#define ZVP_RAM_ENTRY_FREE_B (14u * 1024u * 1024u)
 #define ZVP_RAM_CHUNK_MAX_B (8u * 1024u * 1024u)
 #define ZVP_RAM_FILE_MAX_B  (24u * 1024u * 1024u)
 #define ZVP_RAM_TAIL_HOLD_B (65536u)
@@ -1617,8 +1618,8 @@ void zvp_share_ftp_note_photo_open_fh(const char *path, int mode, int fh)
     if (!path || (mode & 2) == 0 || fh < 0) return;
     size_t plen = 0u;
     if (!hook_is_dcim_jpg_path(path, &plen)) return;
-    /* Only claim a RAM slot when >=13MB of the 16MB budget is free (avoids doomed 0-byte STORs on 13MB JPGs) */
-    if (__atomic_load_n(&s_ram_used_bytes, __ATOMIC_RELAXED) > (3u * 1024u * 1024u)) return;
+    /* Only claim a RAM slot when >=14MB of the 24MB budget is free (lets back-to-back ~13MB shots overlap in RAM) */
+    if (__atomic_load_n(&s_ram_used_bytes, __ATOMIC_RELAXED) > (ZVP_RAM_BUDGET_B - ZVP_RAM_ENTRY_FREE_B)) return;
 
     char norm[ZVP_FTP_HOOK_MAX];
     ram_normalize_path(path, norm, sizeof(norm));
@@ -1928,9 +1929,10 @@ static int ram_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
 
     uint64_t start_ms = zvp_monotonic_ms();
     uint64_t open_ms = slot->open_ms;
-    zvp_logf("[share] ftp[w%u] RAM start %s (e2e_open=%llums) -> %s",
+    zvp_logf("[share] ftp[w%u] RAM start %s (e2e_open=%llums used=%uKB) -> %s",
              (unsigned)ws->wid, slot->name,
-             (unsigned long long)((start_ms >= open_ms) ? (start_ms - open_ms) : 0u), url);
+             (unsigned long long)((start_ms >= open_ms) ? (start_ms - open_ms) : 0u),
+             (unsigned)(__atomic_load_n(&s_ram_used_bytes, __ATOMIC_RELAXED) / 1024u), url);
 
     if (ws->wid == 0u) {
         pthread_mutex_lock(&s_ftp_lock);
