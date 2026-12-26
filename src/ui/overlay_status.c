@@ -3,7 +3,7 @@
 /* ============================================================================
  * 右上角合并状态浮窗（极简无边框，按需重绘）
  *
- * 右上角单行温度浮窗，右侧对齐到原厂电量位，取消方框背景与边框，
+ * 右上角单行状态浮窗（WF/UP + AWB-L + 两路温度），紧贴原厂电量图标左侧空位，取消方框背景与边框，
  * 取消“机身/电池”等文字标签，用颜色区分两路温度：
  *   [31.6°] [36.7°]
  *   - 机身温度：白（≥50.0°C 琥珀，≥60.0°C 红）
@@ -11,10 +11,10 @@
  * 无底色时用 4 向 1px 黑色文字副本描边保证在画面上的可读性。
  * 仅文本/颜色/位置/显隐变化时置 redraw_pending，由主循环按需渲染。
  * ========================================================================== */
-#define ZVP_OV_WIN_W      320
+#define ZVP_OV_WIN_W      260
 #define ZVP_OV_WIN_H      30
-#define ZVP_OV_WIN_Y      42
-#define ZVP_OV_WIN_RIGHT  628   /* 原厂右上角电池图标右缘（458 + 170） */
+#define ZVP_OV_WIN_Y      8
+#define ZVP_OV_WIN_RIGHT  450   /* 位于原厂右上角电池图标（x=458..628）左侧空位，留 8px 间距 */
 #define ZVP_OV_WIN_X      (ZVP_OV_WIN_RIGHT - ZVP_OV_WIN_W)
 #define ZVP_OV_TEXT_Y     5
 #define ZVP_OV_PAD_R      2
@@ -202,7 +202,7 @@ static int32_t ov_gap(int left, int right)
     return 5;
 }
 
-/* 从右向左对齐到原厂电池位右缘；只做增量摆放，位置不变不触碰对象 */
+/* 从右向左对齐到原厂电池图标左侧；只做增量摆放，位置不变不触碰对象 */
 static void ov_relayout(void)
 {
     static const int k_order[OV_ITEM_CNT] = { OV_SHARE, OV_AWBL, OV_BOX, OV_BATT };
