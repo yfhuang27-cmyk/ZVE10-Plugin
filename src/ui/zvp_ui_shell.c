@@ -524,18 +524,19 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #endif
     bool show_drawer = (!show_menu && drawer_open);
 
-#if ZVP_FEAT_PB_FOCUS
-    int pb_x = 0, pb_y = 0, pb_w = 0, pb_h = 0;
-    bool show_pb_focus = (!show_menu && !show_drawer) &&
-                         zvp_pb_focus_screen_rect(&pb_x, &pb_y, &pb_w, &pb_h);
-#else
-    bool show_pb_focus = false;
-#endif
     bool asp_pb = false;
 #if ZVP_FEAT_ASPECT
     asp_pb = rt->aspect.hw.camera_in_playback;
 #endif
-    bool pb_open = show_pb_focus || asp_pb || rt->input.playback_active;
+    bool pb_open = asp_pb || rt->input.playback_active;
+#if ZVP_FEAT_PB_FOCUS
+    /* 回放对焦框严格限定仅在回放照片页面显示，绝不泄漏到拍摄取景画面 */
+    int pb_x = 0, pb_y = 0, pb_w = 0, pb_h = 0;
+    bool show_pb_focus = (!show_menu && !show_drawer && pb_open) &&
+                         zvp_pb_focus_screen_rect(&pb_x, &pb_y, &pb_w, &pb_h);
+#else
+    bool show_pb_focus = false;
+#endif
 
 #if ZVP_FEAT_SOUND
     bool show_mini = (!show_menu && !show_drawer && !pb_open && rt->mini_widget_enabled);

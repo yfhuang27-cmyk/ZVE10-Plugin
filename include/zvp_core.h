@@ -473,6 +473,8 @@ typedef struct zvp_input_state {
     volatile int32_t  pose_step_delta;
     volatile uint32_t pose_param_adjust_seq;
     volatile uint32_t pose_shutter_s1_seq;
+    /* 最近一次拨盘/波轮事件来源：0=顶部拨盘(DIAL_TOP), 1=背部控制波轮(DIAL_WHEEL) */
+    volatile uint8_t  last_dial_is_wheel;
 } zvp_input_state_t;
 
 void zvp_input_init(zvp_input_state_t *st, uint32_t c1_keycode);

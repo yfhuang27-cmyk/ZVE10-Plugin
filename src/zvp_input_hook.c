@@ -1514,6 +1514,9 @@ uint32_t zvp_input_process_dial(zvp_input_state_t *st,
 #endif
         return ZVP_ACT_NONE;
     }
+    __atomic_store_n(&st->last_dial_is_wheel,
+                     (keycode == ZVP_KEY_DIAL_WHEEL || keycode == ZVP_KEY_DIAL_WHEEL_R180) ? 1u : 0u,
+                     __ATOMIC_RELEASE);
     if (delta > 0) {
         return ZVP_ACT_DIAL_NEXT | ZVP_ACT_CONSUME_SYS;
     }

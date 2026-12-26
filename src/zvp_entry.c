@@ -2932,7 +2932,7 @@ static void runtime_on_animate_at(uint64_t now)
     bool safety_toast_active = false;
 #endif
 #if ZVP_FEAT_PB_FOCUS
-    bool pbf_active = zvp_pb_focus_is_active();
+    bool pbf_active = g_rt.input.playback_active && zvp_pb_focus_is_active();
 #else
     bool pbf_active = false;
 #endif
@@ -2966,8 +2966,15 @@ static void runtime_on_animate_at(uint64_t now)
 #else
     bool lut_badge_overlay_active = false;
 #endif
+#if ZVP_FEAT_FILE_SHARE
+    bool share_overlay_active = !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
+                                !g_rt.input.playback_active &&
+                                (g_rt.share.busy || g_rt.share.state != ZVP_SHARE_OFF);
+#else
+    bool share_overlay_active = false;
+#endif
     bool status_overlay_active = temp_overlay_active || awbl_overlay_active ||
-                                 lut_badge_overlay_active;
+                                 lut_badge_overlay_active || share_overlay_active;
     bool any_display_active = overlay_active || status_overlay_active || pose_overlay_active;
 #if ZVP_FEAT_ASPECT
     bool aspect_active = zvp_aspect_should_display(&g_rt.aspect, g_rt.input.menu_visible);
@@ -3892,6 +3899,17 @@ static int dispatch_key_entry_impl(const char *cb_tag, bool is_snd, void *fn_ptr
             replay_deferred_pkts(ZVP_DEFER_CHAN_C1);
         }
         if (kact & ZVP_ACT_REPLAY_FN) {
+#if ZVP_FEAT_FILE_SHARE
+            /* 文件共享模式下：在插件菜单/共享页内再次短按 Fn，直接收起回拍摄（不漏给原厂 Fn，后台 Wi-Fi 保持运行） */
+            if (g_rt.input.menu_visible && g_rt.input.fn_long_mode == ZVP_FN_LONG_FILE_SHARE) {
+                s_defer_cnt[ZVP_DEFER_CHAN_FN] = 0u;
+                g_rt.input.menu_visible = false;
+                enqueue_action_mask(ZVP_ACT_CLOSE_MENU);
+                mark_thread_suppress(tid, true, 0u);
+                __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                return 0;
+            }
+#endif
             replay_deferred_pkts(ZVP_DEFER_CHAN_FN);
         }
         if (kact & ZVP_ACT_REPLAY_DEL) {
