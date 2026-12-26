@@ -295,10 +295,12 @@ void zvp_ui_overlay_status_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
             scol = ZVP_COLOR_DANGER_RED;
         } else if (sh->ftp_sent_ok > 0u) {
             snprintf(sbuf, sizeof(sbuf), "WF%u", (unsigned)sh->ftp_sent_ok);
-            scol = ZVP_COLOR_EDIT_GREEN;
+            scol = (sh->cfg.ftp_enabled && sh->cfg.ftp_auto_push)
+                       ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_WHITE;
         } else {
             snprintf(sbuf, sizeof(sbuf), "WF");
-            scol = ZVP_COLOR_EDIT_GREEN;
+            scol = (sh->cfg.ftp_enabled && sh->cfg.ftp_auto_push)
+                       ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_WHITE;
         }
         ov_set_text(&s_ov.it[OV_SHARE], sbuf);
         ov_set_color(&s_ov.it[OV_SHARE], scol);

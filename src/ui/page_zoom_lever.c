@@ -297,7 +297,7 @@ static void trigger_row_kind(zvp_ui_t *ui, zvp_runtime_t *rt, zvp_ctrl_row_kind_
     case ZVP_CTRL_ROW_SKIP_SQ:
         trigger_skip_sq_toggle(rt, src);
         break;
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
+#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
     case ZVP_CTRL_ROW_FN_LONG:
         trigger_fn_long_cycle(rt, 1, src);
         break;
@@ -902,11 +902,18 @@ static bool control_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
                 else if (s_ctrl.bot_cnt > 0) zvp_ui_set_focus_obj(ui, s_ctrl.bot_cards[0]);
             } else if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_RIGHT)) {
                 trigger_row_kind(ui, rt, s_ctrl.row_kinds[i], "key");
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
-            } else if ((act_mask & ZVP_ACT_NAV_LEFT) &&
-                       s_ctrl.row_kinds[i] == ZVP_CTRL_ROW_FN_LONG) {
-                trigger_fn_long_cycle(rt, -1, "key_left");
+            } else if (act_mask & ZVP_ACT_NAV_LEFT) {
+#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
+                if (s_ctrl.row_kinds[i] == ZVP_CTRL_ROW_FN_LONG) {
+                    trigger_fn_long_cycle(rt, -1, "key_left");
+                } else
 #endif
+                if (s_ctrl.row_kinds[i] == ZVP_CTRL_ROW_C1 ||
+                    s_ctrl.row_kinds[i] == ZVP_CTRL_ROW_SKIP_SQ ||
+                    s_ctrl.row_kinds[i] == ZVP_CTRL_ROW_DIAL_DIR ||
+                    s_ctrl.row_kinds[i] == ZVP_CTRL_ROW_DIAL_CENTER) {
+                    trigger_row_kind(ui, rt, s_ctrl.row_kinds[i], "key_left");
+                }
             }
             return true;
         }
