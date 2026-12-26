@@ -233,18 +233,22 @@ typedef enum {
     ZVP_FN_LONG_LUT     = 1, /* 长按打开/关闭滤镜抽屉 */
     ZVP_FN_LONG_PALETTE    = 2, /* 长按打开/关闭调色盘（默认，兼容旧配置） */
     ZVP_FN_LONG_FILE_SHARE = 3, /* 长按自动启动无线文件共享并跳转至共享页 */
-    ZVP_FN_LONG_COUNT      = 4
+    ZVP_FN_LONG_POSE_GUIDE = 4, /* 长按开关/切换姿势引导 */
+    ZVP_FN_LONG_SAFETY     = 5, /* 长按循环最低安全快门 */
+    ZVP_FN_LONG_AWB_LOCK   = 6, /* 长按锁定/解锁手动 AWB */
+    ZVP_FN_LONG_COUNT      = 7
 } zvp_fn_long_mode_t;
 
 typedef enum {
     ZVP_SQ_ACTION_OFF        = 0, /* 原厂三档 (拍照↔录像↔S&Q) */
     ZVP_SQ_ACTION_SKIP       = 1, /* 跳过 S&Q (拍照↔录像) */
-    ZVP_SQ_ACTION_FILE_SHARE = 2, /* 拦截 S&Q -> 回拍照并启停无线文件共享 */
-    ZVP_SQ_ACTION_LUT_DRAWER = 3, /* 拦截 S&Q -> 回拍照并开关滤镜抽屉 */
-    ZVP_SQ_ACTION_PALETTE    = 4, /* 拦截 S&Q -> 回拍照并开关调色盘 */
-    ZVP_SQ_ACTION_POSE_GUIDE = 5, /* 拦截 S&Q -> 回拍照并开关/切换姿势引导 */
-    ZVP_SQ_ACTION_SAFETY     = 6, /* 拦截 S&Q -> 回拍照并循环安全快门 */
-    ZVP_SQ_ACTION_COUNT      = 7
+    ZVP_SQ_ACTION_FILE_SHARE = 2, /* 长按模式键 0.5s -> 无线文件共享（短按拍照↔录像跳过 S&Q） */
+    ZVP_SQ_ACTION_LUT_DRAWER = 3, /* 长按模式键 0.5s -> 滤镜抽屉 */
+    ZVP_SQ_ACTION_PALETTE    = 4, /* 长按模式键 0.5s -> 调色盘 */
+    ZVP_SQ_ACTION_POSE_GUIDE = 5, /* 长按模式键 0.5s -> 姿势引导 */
+    ZVP_SQ_ACTION_SAFETY     = 6, /* 长按模式键 0.5s -> 安全快门 */
+    ZVP_SQ_ACTION_AWB_LOCK   = 7, /* 长按模式键 0.5s -> AWB 锁定 */
+    ZVP_SQ_ACTION_COUNT      = 8
 } zvp_sq_action_t;
 
 typedef enum {

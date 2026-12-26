@@ -752,7 +752,10 @@ void zvp_runtime_save_prefs(void)
     cfg.pb_reserved[0] = g_rt.input.edge_swipe_enabled ? 0u : 1u;
 #endif
 #if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
-    cfg.pb_reserved[1] = (g_rt.input.fn_long_mode == ZVP_FN_LONG_FILE_SHARE) ? 3u :
+    cfg.pb_reserved[1] = (g_rt.input.fn_long_mode == ZVP_FN_LONG_AWB_LOCK)   ? 6u :
+                         (g_rt.input.fn_long_mode == ZVP_FN_LONG_SAFETY)     ? 5u :
+                         (g_rt.input.fn_long_mode == ZVP_FN_LONG_POSE_GUIDE) ? 4u :
+                         (g_rt.input.fn_long_mode == ZVP_FN_LONG_FILE_SHARE) ? 3u :
                          (g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT)        ? 2u :
                          (g_rt.input.fn_long_mode == ZVP_FN_LONG_PALETTE)    ? 0u : 1u;
 #endif
@@ -1463,7 +1466,10 @@ static void load_prefs_and_apply(void)
     if (cfg.version >= ZVP_PREFS_VERSION_V12) {
         zvp_input_set_edge_swipe_enabled(&g_rt.input, cfg.pb_reserved[0] == 0u);
 #if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
-        zvp_fn_long_mode_t fnm = (cfg.pb_reserved[1] == 3u) ? ZVP_FN_LONG_FILE_SHARE :
+        zvp_fn_long_mode_t fnm = (cfg.pb_reserved[1] == 6u) ? ZVP_FN_LONG_AWB_LOCK :
+                                 (cfg.pb_reserved[1] == 5u) ? ZVP_FN_LONG_SAFETY :
+                                 (cfg.pb_reserved[1] == 4u) ? ZVP_FN_LONG_POSE_GUIDE :
+                                 (cfg.pb_reserved[1] == 3u) ? ZVP_FN_LONG_FILE_SHARE :
                                  (cfg.pb_reserved[1] == 2u) ? ZVP_FN_LONG_LUT :
                                  (cfg.pb_reserved[1] == 0u) ? ZVP_FN_LONG_PALETTE :
                                                               ZVP_FN_LONG_OFF;
@@ -2843,6 +2849,11 @@ static void runtime_on_animate_at(uint64_t now)
         zvp_ui_sync_overlay(&g_rt.ui);
     }
 #endif
+    /* 机顶模式键 0x150104B0 长按 0.5s 触发自定义动作（短按仍回放原厂 拍照↔录像 并跳过 S&Q） */
+    {
+        extern void zvp_mode_btn_tick(uint64_t now_ms);
+        zvp_mode_btn_tick(now);
+    }
 
 #if ZVP_FEAT_ASPECT
     if (aspect_need_sync) {
@@ -3797,22 +3808,27 @@ typedef struct zvp_deferred_key_pkt {
     zvp_infra_input_event_t ev;
 } zvp_deferred_key_pkt_t;
 
-#define ZVP_DEFER_CHAN_C1  0
-#define ZVP_DEFER_CHAN_FN  1
-#define ZVP_DEFER_CHAN_DEL 2
-#define ZVP_DEFER_CHAN_CNT 3
-#define ZVP_KEY_DEFER_MAX  4u
+#define ZVP_DEFER_CHAN_C1   0
+#define ZVP_DEFER_CHAN_FN   1
+#define ZVP_DEFER_CHAN_DEL  2
+#define ZVP_DEFER_CHAN_MODE 3
+#define ZVP_DEFER_CHAN_CNT  4
+#define ZVP_KEY_DEFER_MAX   4u
 static zvp_deferred_key_pkt_t s_defer_pkts[ZVP_DEFER_CHAN_CNT][ZVP_KEY_DEFER_MAX];
-static uint32_t s_defer_cnt[ZVP_DEFER_CHAN_CNT] = {0u, 0u, 0u};
+static uint32_t s_defer_cnt[ZVP_DEFER_CHAN_CNT] = {0u, 0u, 0u, 0u};
+static volatile bool     s_mode_btn_down = false;
+static volatile bool     s_mode_btn_long_fired = false;
+static volatile uint64_t s_mode_btn_press_ms = 0u;
 static volatile long s_key_dispatch_tid = 0;
 static void record_deferred_pkt(int chan, bool is_snd, void *fn, int dev, const zvp_infra_input_event_t *ev)
 {
     if (!ev || !fn || chan < 0 || chan >= ZVP_DEFER_CHAN_CNT) {
         return;
     }
-    if ((chan == ZVP_DEFER_CHAN_C1  && ev->w0 == g_rt.input.c1_keycode) ||
-        (chan == ZVP_DEFER_CHAN_FN  && ev->w0 == ZVP_KEY_FN) ||
-        (chan == ZVP_DEFER_CHAN_DEL && ev->w0 == ZVP_KEY_DELETE)) {
+    if ((chan == ZVP_DEFER_CHAN_C1   && ev->w0 == g_rt.input.c1_keycode) ||
+        (chan == ZVP_DEFER_CHAN_FN   && ev->w0 == ZVP_KEY_FN) ||
+        (chan == ZVP_DEFER_CHAN_DEL  && ev->w0 == ZVP_KEY_DELETE) ||
+        (chan == ZVP_DEFER_CHAN_MODE && ev->w0 == ZVP_KEY_EXP_MODE)) {
         s_defer_cnt[chan] = 0u;
     }
     uint32_t cnt = s_defer_cnt[chan];
@@ -3851,11 +3867,119 @@ static void replay_deferred_pkts(int chan)
     }
 }
 
+static void fire_sq_custom_action(zvp_sq_action_t act)
+{
+    switch (act) {
+#if ZVP_FEAT_FILE_SHARE
+    case ZVP_SQ_ACTION_FILE_SHARE:
+        zvp_logf("[mode_btn] fire -> FILE_SHARE");
+        __atomic_add_fetch(&g_rt.input.share_toggle_seq, 1u, __ATOMIC_RELEASE);
+        break;
+#endif
+#if ZVP_FEAT_LUT
+    case ZVP_SQ_ACTION_LUT_DRAWER:
+        zvp_logf("[mode_btn] fire -> LUT_DRAWER");
+        if (g_rt.input.lut_drawer_open) {
+            g_rt.input.lut_drawer_open = false;
+            g_rt.input.lut_ruler_active = false;
+            enqueue_action_mask(ZVP_ACT_CLOSE_LUT_DRAWER);
+        } else {
+            g_rt.input.lut_drawer_open = true;
+            enqueue_action_mask(ZVP_ACT_OPEN_LUT_DRAWER);
+        }
+        break;
+#endif
+#if ZVP_FEAT_PALETTE
+    case ZVP_SQ_ACTION_PALETTE:
+        zvp_logf("[mode_btn] fire -> PALETTE");
+        enqueue_action_mask(ZVP_ACT_TOGGLE_PALETTE);
+        break;
+#endif
+#if ZVP_FEAT_POSE_GUIDE
+    case ZVP_SQ_ACTION_POSE_GUIDE:
+        zvp_logf("[mode_btn] fire -> POSE_GUIDE");
+        enqueue_action_mask(ZVP_ACT_CYCLE_POSE_GUIDE);
+        break;
+#endif
+#if ZVP_FEAT_SAFETY_SHUTTER
+    case ZVP_SQ_ACTION_SAFETY:
+        zvp_logf("[mode_btn] fire -> SAFETY");
+        enqueue_action_mask(ZVP_ACT_CYCLE_SAFETY_SHUTTER);
+        break;
+#endif
+#if ZVP_FEAT_REC_LOCK
+    case ZVP_SQ_ACTION_AWB_LOCK:
+        zvp_logf("[mode_btn] fire -> AWB_LOCK");
+        __atomic_add_fetch(&g_rt.input.awb_lock_toggle_seq, 1u, __ATOMIC_RELEASE);
+        break;
+#endif
+    default:
+        break;
+    }
+}
+
+void zvp_mode_btn_tick(uint64_t now_ms)
+{
+    if (!__atomic_load_n(&s_mode_btn_down, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&s_mode_btn_long_fired, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+    uint64_t t0 = s_mode_btn_press_ms;
+    if (now_ms >= t0 && (now_ms - t0) >= ZVP_C1_LONG_PRESS_MS) {
+        __atomic_store_n(&s_mode_btn_long_fired, true, __ATOMIC_RELEASE);
+        s_defer_cnt[ZVP_DEFER_CHAN_MODE] = 0u;
+        zvp_logf("[mode_btn] long-press %ums -> action=%d",
+                 (unsigned)(now_ms - t0), (int)g_rt.input.sq_action);
+        fire_sq_custom_action(g_rt.input.sq_action);
+    }
+}
+
 static int dispatch_key_entry_impl(const char *cb_tag, bool is_snd, void *fn_ptr, int dev,
                                    zvp_infra_input_event_t *ev, bool native_slide)
 {
     long tid = zvp_gettid();
     if (__sync_bool_compare_and_swap(&s_key_dispatch_tid, 0L, tid)) {
+        /* 机顶模式键 0x150104B0 自定义长按（0.5s）：短按原样回放切 拍照↔录像（跳过 S&Q），长按 1 次直达自定义功能 */
+        if (g_rt.plugin_active && ev && ev->w0 == ZVP_KEY_EXP_MODE &&
+            !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
+            !g_rt.input.playback_active &&
+            g_rt.input.sq_action >= ZVP_SQ_ACTION_FILE_SHARE) {
+            bool is_press = (ev->w2 != 0u);
+            uint64_t now = zvp_monotonic_ms();
+            if (is_press) {
+                if (!s_mode_btn_down) {
+                    s_mode_btn_press_ms = now;
+                    __atomic_store_n(&s_mode_btn_long_fired, false, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_mode_btn_down, true, __ATOMIC_RELEASE);
+                    record_deferred_pkt(ZVP_DEFER_CHAN_MODE, is_snd, fn_ptr, dev, ev);
+                }
+                mark_thread_suppress(tid, true, 0u);
+                __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                return 0;
+            } else if (s_mode_btn_down) {
+                bool was_fired = __atomic_load_n(&s_mode_btn_long_fired, __ATOMIC_ACQUIRE);
+                uint64_t dt = (now >= s_mode_btn_press_ms) ? (now - s_mode_btn_press_ms) : 0u;
+                __atomic_store_n(&s_mode_btn_down, false, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_mode_btn_long_fired, false, __ATOMIC_RELEASE);
+                if (was_fired) {
+                    s_defer_cnt[ZVP_DEFER_CHAN_MODE] = 0u;
+                    mark_thread_suppress(tid, true, 0u);
+                    __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                    return 0;
+                }
+                if (dt >= ZVP_C1_LONG_PRESS_MS) {
+                    s_defer_cnt[ZVP_DEFER_CHAN_MODE] = 0u;
+                    zvp_logf("[mode_btn] release-long %ums -> action=%d",
+                             (unsigned)dt, (int)g_rt.input.sq_action);
+                    fire_sq_custom_action(g_rt.input.sq_action);
+                    mark_thread_suppress(tid, true, 0u);
+                    __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                    return 0;
+                }
+                zvp_logf("[mode_btn] short-tap %ums -> replay stock mode switch", (unsigned)dt);
+                replay_deferred_pkts(ZVP_DEFER_CHAN_MODE);
+            }
+        }
         uint32_t kact = dispatch_event_fast(ev, native_slide, is_snd);
         bool consumed = (kact & ZVP_ACT_CONSUME_SYS) != 0u;
         if (kact & ZVP_ACT_DEFER_C1) {
@@ -4686,47 +4810,6 @@ void _ZN14CmnViewExpMode20openNextShootingViewEv(void *self)
         zvp_logf("[skip_sq] still branch prepared, opening still view");
         open_fn(self);
         zvp_logf("[skip_sq] openNextShootingView returned");
-        switch (g_rt.input.sq_action) {
-#if ZVP_FEAT_FILE_SHARE
-        case ZVP_SQ_ACTION_FILE_SHARE:
-            zvp_logf("[skip_sq] action -> FILE_SHARE");
-            __atomic_add_fetch(&g_rt.input.share_toggle_seq, 1u, __ATOMIC_RELEASE);
-            break;
-#endif
-#if ZVP_FEAT_LUT
-        case ZVP_SQ_ACTION_LUT_DRAWER:
-            zvp_logf("[skip_sq] action -> LUT_DRAWER");
-            if (g_rt.input.lut_drawer_open) {
-                g_rt.input.lut_drawer_open = false;
-                g_rt.input.lut_ruler_active = false;
-                enqueue_action_mask(ZVP_ACT_CLOSE_LUT_DRAWER);
-            } else {
-                g_rt.input.lut_drawer_open = true;
-                enqueue_action_mask(ZVP_ACT_OPEN_LUT_DRAWER);
-            }
-            break;
-#endif
-#if ZVP_FEAT_PALETTE
-        case ZVP_SQ_ACTION_PALETTE:
-            zvp_logf("[skip_sq] action -> PALETTE");
-            enqueue_action_mask(ZVP_ACT_TOGGLE_PALETTE);
-            break;
-#endif
-#if ZVP_FEAT_POSE_GUIDE
-        case ZVP_SQ_ACTION_POSE_GUIDE:
-            zvp_logf("[skip_sq] action -> POSE_GUIDE");
-            enqueue_action_mask(ZVP_ACT_CYCLE_POSE_GUIDE);
-            break;
-#endif
-#if ZVP_FEAT_SAFETY_SHUTTER
-        case ZVP_SQ_ACTION_SAFETY:
-            zvp_logf("[skip_sq] action -> SAFETY");
-            enqueue_action_mask(ZVP_ACT_CYCLE_SAFETY_SHUTTER);
-            break;
-#endif
-        default:
-            break;
-        }
         return;
     }
     zvp_logf("[skip_sq] redirect failed rc=%d, fallback stock SQ view", rc);

@@ -605,6 +605,21 @@ void zvp_input_set_fn_long_mode(zvp_input_state_t *st, zvp_fn_long_mode_t mode)
         mode = ZVP_FN_LONG_OFF;
     }
 #endif
+#if !ZVP_FEAT_POSE_GUIDE
+    if (mode == ZVP_FN_LONG_POSE_GUIDE) {
+        mode = ZVP_FN_LONG_OFF;
+    }
+#endif
+#if !ZVP_FEAT_SAFETY_SHUTTER
+    if (mode == ZVP_FN_LONG_SAFETY) {
+        mode = ZVP_FN_LONG_OFF;
+    }
+#endif
+#if !ZVP_FEAT_REC_LOCK
+    if (mode == ZVP_FN_LONG_AWB_LOCK) {
+        mode = ZVP_FN_LONG_OFF;
+    }
+#endif
     st->fn_long_mode = mode;
     st->fn_long_enabled = (mode != ZVP_FN_LONG_OFF);
 }
@@ -636,6 +651,9 @@ void zvp_input_set_sq_action(zvp_input_state_t *st, zvp_sq_action_t action)
 #endif
 #if !ZVP_FEAT_SAFETY_SHUTTER
     if (action == ZVP_SQ_ACTION_SAFETY) action = ZVP_SQ_ACTION_OFF;
+#endif
+#if !ZVP_FEAT_REC_LOCK
+    if (action == ZVP_SQ_ACTION_AWB_LOCK) action = ZVP_SQ_ACTION_OFF;
 #endif
     st->sq_action = action;
     st->skip_sq_enabled = (action != ZVP_SQ_ACTION_OFF);
@@ -1213,6 +1231,18 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
 #if ZVP_FEAT_FILE_SHARE
             want_fn_long = !st->playback_active && !st->native_ui_open;
 #endif
+        } else if (fn_mode == ZVP_FN_LONG_POSE_GUIDE) {
+#if ZVP_FEAT_POSE_GUIDE
+            want_fn_long = !st->playback_active && !st->native_ui_open;
+#endif
+        } else if (fn_mode == ZVP_FN_LONG_SAFETY) {
+#if ZVP_FEAT_SAFETY_SHUTTER
+            want_fn_long = !st->playback_active && !st->native_ui_open;
+#endif
+        } else if (fn_mode == ZVP_FN_LONG_AWB_LOCK) {
+#if ZVP_FEAT_REC_LOCK
+            want_fn_long = !st->playback_active && !st->native_ui_open;
+#endif
         }
 #endif
 #if ZVP_FEAT_SAFETY_SHUTTER
@@ -1232,9 +1262,14 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
             bool prev_fired = st->fn_long_fired;
             uint32_t long_act = (fn_mode == ZVP_FN_LONG_LUT)
                                     ? ZVP_ACT_TOGGLE_LUT_DRAWER
-                                    : (fn_mode == ZVP_FN_LONG_FILE_SHARE)
-                                          ? ZVP_ACT_CONSUME_SYS
-                                          : ZVP_ACT_TOGGLE_PALETTE;
+                                    : (fn_mode == ZVP_FN_LONG_POSE_GUIDE)
+                                          ? ZVP_ACT_CYCLE_POSE_GUIDE
+                                          : (fn_mode == ZVP_FN_LONG_SAFETY)
+                                                ? ZVP_ACT_CYCLE_SAFETY_SHUTTER
+                                                : (fn_mode == ZVP_FN_LONG_FILE_SHARE ||
+                                                   fn_mode == ZVP_FN_LONG_AWB_LOCK)
+                                                      ? ZVP_ACT_CONSUME_SYS
+                                                      : ZVP_ACT_TOGGLE_PALETTE;
             act = process_long_press_key(&st->fn_is_down, &st->fn_long_fired,
                                          &st->fn_press_ms, NULL,
                                          ui_active, is_press, now_ms,
@@ -1244,6 +1279,12 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
             if (fn_mode == ZVP_FN_LONG_FILE_SHARE && !prev_fired && st->fn_long_fired &&
                 !st->playback_active && !st->native_ui_open) {
                 __atomic_add_fetch(&st->share_toggle_seq, 1u, __ATOMIC_RELEASE);
+            }
+#endif
+#if ZVP_FEAT_REC_LOCK
+            if (fn_mode == ZVP_FN_LONG_AWB_LOCK && !prev_fired && st->fn_long_fired &&
+                !st->playback_active && !st->native_ui_open) {
+                __atomic_add_fetch(&st->awb_lock_toggle_seq, 1u, __ATOMIC_RELEASE);
             }
 #endif
         } else {
