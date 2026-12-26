@@ -231,8 +231,9 @@ typedef enum {
 typedef enum {
     ZVP_FN_LONG_OFF     = 0, /* 关闭长按（原厂 Fn 零延迟透传） */
     ZVP_FN_LONG_LUT     = 1, /* 长按打开/关闭滤镜抽屉 */
-    ZVP_FN_LONG_PALETTE = 2, /* 长按打开/关闭调色盘（默认，兼容旧配置） */
-    ZVP_FN_LONG_COUNT   = 3
+    ZVP_FN_LONG_PALETTE    = 2, /* 长按打开/关闭调色盘（默认，兼容旧配置） */
+    ZVP_FN_LONG_FILE_SHARE = 3, /* 长按自动启动无线文件共享并跳转至共享页 */
+    ZVP_FN_LONG_COUNT      = 4
 } zvp_fn_long_mode_t;
 
 typedef enum {

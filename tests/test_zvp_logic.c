@@ -3353,6 +3353,22 @@ static void test_fn_long_press_palette_and_short_replay(void)
     /* 5. 长按打开滤镜 (ZVP_FN_LONG_LUT)：不依赖左滑开关；短按仍回放原厂 Fn，长按开关滤镜抽屉 */
     zvp_input_set_fn_long_mode(&in, ZVP_FN_LONG_LUT);
     assert(in.fn_long_mode == ZVP_FN_LONG_LUT && in.fn_long_enabled);
+
+    /* 5b. 长按启动文件共享 (ZVP_FN_LONG_FILE_SHARE)：短按回放原厂 Fn，长按仅递增一次 share_toggle_seq */
+    zvp_input_set_fn_long_mode(&in, ZVP_FN_LONG_FILE_SHARE);
+    assert(in.fn_long_mode == ZVP_FN_LONG_FILE_SHARE && in.fn_long_enabled);
+    uint32_t seq_before = in.share_toggle_seq;
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, true, 5000u) == (ZVP_ACT_DEFER_FN | ZVP_ACT_CONSUME_SYS));
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, false, 5120u) == ZVP_ACT_REPLAY_FN);
+    assert(in.share_toggle_seq == seq_before);
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, true, 6000u) == (ZVP_ACT_DEFER_FN | ZVP_ACT_CONSUME_SYS));
+    (void)zvp_input_tick(&in, 6600u);
+    assert(in.share_toggle_seq == seq_before + 1u);
+    (void)zvp_input_tick(&in, 6800u);
+    assert(in.share_toggle_seq == seq_before + 1u);
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, false, 6900u) == ZVP_ACT_CONSUME_SYS);
+    assert(in.share_toggle_seq == seq_before + 1u);
+    zvp_input_set_fn_long_mode(&in, ZVP_FN_LONG_LUT);
     zvp_input_set_edge_swipe_enabled(&in, false);
 
     /* 5a. 短按仍回放原厂 Fn */

@@ -600,6 +600,11 @@ void zvp_input_set_fn_long_mode(zvp_input_state_t *st, zvp_fn_long_mode_t mode)
         mode = ZVP_FN_LONG_OFF;
     }
 #endif
+#if !ZVP_FEAT_FILE_SHARE
+    if (mode == ZVP_FN_LONG_FILE_SHARE) {
+        mode = ZVP_FN_LONG_OFF;
+    }
+#endif
     st->fn_long_mode = mode;
     st->fn_long_enabled = (mode != ZVP_FN_LONG_OFF);
 }
@@ -1152,13 +1157,13 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
         }
     }
 
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_SAFETY_SHUTTER
-    /* FN 键：长按按模式开关滤镜抽屉或调色盘、短按回放原厂；安全快门设为 FN 双击时亦识别双击；均关则零延迟透传 */
+#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_SAFETY_SHUTTER || ZVP_FEAT_FILE_SHARE
+    /* FN 键：长按按模式开关滤镜抽屉、调色盘或文件共享页、短按回放原厂；安全快门设为 FN 双击时亦识别双击；均关则零延迟透传 */
     if (keycode == ZVP_KEY_FN) {
         zvp_fn_long_mode_t fn_mode = ZVP_FN_LONG_OFF;
         bool want_fn_long = false;
         bool want_safety_fn = false;
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
+#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
         fn_mode = st->fn_long_mode;
 #if ZVP_FEAT_PALETTE
         if (fn_mode == ZVP_FN_LONG_PALETTE) {
@@ -1169,6 +1174,10 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
 #if ZVP_FEAT_LUT
             /* 滤镜抽屉开启态始终允许长按关闭；未开启态避让回放与原厂菜单（不依赖左滑开关） */
             want_fn_long = st->lut_drawer_open || (!st->playback_active && !st->native_ui_open);
+#endif
+        } else if (fn_mode == ZVP_FN_LONG_FILE_SHARE) {
+#if ZVP_FEAT_FILE_SHARE
+            want_fn_long = !st->playback_active && !st->native_ui_open;
 #endif
         }
 #endif
@@ -1186,14 +1195,23 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
         }
         uint32_t act = ZVP_ACT_NONE;
         if (want_fn_long) {
+            bool prev_fired = st->fn_long_fired;
             uint32_t long_act = (fn_mode == ZVP_FN_LONG_LUT)
                                     ? ZVP_ACT_TOGGLE_LUT_DRAWER
-                                    : ZVP_ACT_TOGGLE_PALETTE;
+                                    : (fn_mode == ZVP_FN_LONG_FILE_SHARE)
+                                          ? ZVP_ACT_CONSUME_SYS
+                                          : ZVP_ACT_TOGGLE_PALETTE;
             act = process_long_press_key(&st->fn_is_down, &st->fn_long_fired,
                                          &st->fn_press_ms, NULL,
                                          ui_active, is_press, now_ms,
                                          long_act, ZVP_ACT_DEFER_FN,
                                          ZVP_ACT_REPLAY_FN);
+#if ZVP_FEAT_FILE_SHARE
+            if (fn_mode == ZVP_FN_LONG_FILE_SHARE && !prev_fired && st->fn_long_fired &&
+                !st->playback_active && !st->native_ui_open && !st->menu_visible) {
+                __atomic_add_fetch(&st->share_toggle_seq, 1u, __ATOMIC_RELEASE);
+            }
+#endif
         } else {
             /* 仅安全快门 FN 双击模式：不触发长按功能，按下暂扣、松手必回放原厂 Fn */
             if (is_press) {
@@ -1419,7 +1437,7 @@ uint32_t zvp_input_tick(zvp_input_state_t *st, uint64_t now_ms)
             act |= ZVP_ACT_CLOSE_LUT_DRAWER;
         }
     }
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
+#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
     if (st->fn_long_mode != ZVP_FN_LONG_OFF && st->fn_is_down && !st->fn_long_fired &&
         now_ms >= st->fn_press_ms &&
         (now_ms - st->fn_press_ms) >= ZVP_C1_LONG_PRESS_MS) {
@@ -1449,6 +1467,13 @@ uint32_t zvp_input_tick(zvp_input_state_t *st, uint64_t now_ms)
                 }
                 st->lut_drawer_open = true;
                 act |= ZVP_ACT_TOGGLE_LUT_DRAWER;
+            }
+#endif
+        } else if (st->fn_long_mode == ZVP_FN_LONG_FILE_SHARE) {
+#if ZVP_FEAT_FILE_SHARE
+            act |= ZVP_ACT_CONSUME_SYS;
+            if (!st->playback_active && !st->native_ui_open && !st->menu_visible) {
+                __atomic_add_fetch(&st->share_toggle_seq, 1u, __ATOMIC_RELEASE);
             }
 #endif
         }

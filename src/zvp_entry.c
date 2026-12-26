@@ -751,9 +751,10 @@ void zvp_runtime_save_prefs(void)
 #if ZVP_FEAT_LUT
     cfg.pb_reserved[0] = g_rt.input.edge_swipe_enabled ? 0u : 1u;
 #endif
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
-    cfg.pb_reserved[1] = (g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT)     ? 2u :
-                         (g_rt.input.fn_long_mode == ZVP_FN_LONG_PALETTE) ? 0u : 1u;
+#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
+    cfg.pb_reserved[1] = (g_rt.input.fn_long_mode == ZVP_FN_LONG_FILE_SHARE) ? 3u :
+                         (g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT)        ? 2u :
+                         (g_rt.input.fn_long_mode == ZVP_FN_LONG_PALETTE)    ? 0u : 1u;
 #endif
     cfg.pb_reserved[2] = g_rt.input.skip_sq_enabled ? 1u : 0u;
 #if ZVP_FEAT_ASPECT
@@ -1461,8 +1462,9 @@ static void load_prefs_and_apply(void)
 #endif
     if (cfg.version >= ZVP_PREFS_VERSION_V12) {
         zvp_input_set_edge_swipe_enabled(&g_rt.input, cfg.pb_reserved[0] == 0u);
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
-        zvp_fn_long_mode_t fnm = (cfg.pb_reserved[1] == 2u) ? ZVP_FN_LONG_LUT :
+#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
+        zvp_fn_long_mode_t fnm = (cfg.pb_reserved[1] == 3u) ? ZVP_FN_LONG_FILE_SHARE :
+                                 (cfg.pb_reserved[1] == 2u) ? ZVP_FN_LONG_LUT :
                                  (cfg.pb_reserved[1] == 0u) ? ZVP_FN_LONG_PALETTE :
                                                               ZVP_FN_LONG_OFF;
         zvp_input_set_fn_long_mode(&g_rt.input, fnm);
@@ -3727,9 +3729,12 @@ static uint32_t dispatch_event_fast(const zvp_infra_input_event_t *ev, bool nati
         } else if ((keycode == ZVP_KEY_DELETE && g_rt.input.safety_hotkey != 0u) ||
                    (keycode == ZVP_KEY_FN &&
                     (g_rt.input.safety_hotkey == 3u ||
-                     g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT))) {
+                     g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT ||
+                     g_rt.input.fn_long_mode == ZVP_FN_LONG_FILE_SHARE))) {
             g_rt.input.playback_active = is_playback_open_fast();
-            if (keycode == ZVP_KEY_FN && g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT) {
+            if (keycode == ZVP_KEY_FN &&
+                (g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT ||
+                 g_rt.input.fn_long_mode == ZVP_FN_LONG_FILE_SHARE)) {
                 g_rt.input.native_ui_open = is_native_ui_open_fast();
 #if ZVP_FEAT_PALETTE
                 g_rt.input.palette_active = g_rt.palette.enabled;

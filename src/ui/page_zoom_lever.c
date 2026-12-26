@@ -176,7 +176,7 @@ static void trigger_skip_sq_toggle(zvp_runtime_t *rt, const char *src)
     zvp_ui_refresh(&rt->ui);
 }
 
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
+#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
 static void trigger_fn_long_cycle(zvp_runtime_t *rt, int delta, const char *src)
 {
     if (!rt) return;
@@ -187,6 +187,9 @@ static void trigger_fn_long_cycle(zvp_runtime_t *rt, int delta, const char *src)
 #endif
 #if ZVP_FEAT_PALETTE
         ZVP_FN_LONG_PALETTE,
+#endif
+#if ZVP_FEAT_FILE_SHARE
+        ZVP_FN_LONG_FILE_SHARE,
 #endif
     };
     const int cnt = (int)(sizeof(k_modes) / sizeof(k_modes[0]));
@@ -415,7 +418,7 @@ static void control_build(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_style_pad_all(s_ctrl.home_box, 0, 0);
     lv_obj_clear_flag(s_ctrl.home_box, LV_OBJ_FLAG_SCROLLABLE);
 
-    const int expected_rows = (ZVP_FEAT_ZOOM_LEVER ? 4 : 0) + 2 + ((ZVP_FEAT_PALETTE || ZVP_FEAT_LUT) ? 1 : 0);
+    const int expected_rows = (ZVP_FEAT_ZOOM_LEVER ? 4 : 0) + 2 + ((ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE) ? 1 : 0);
     const int expected_bots = (ZVP_FEAT_LUT ? 1 : 0) +
                               (ZVP_FEAT_POSE_GUIDE ? 1 : 0) +
                               (ZVP_FEAT_NATIVE_TOUCH ? 1 : 0);
@@ -435,7 +438,7 @@ static void control_build(zvp_ui_t *ui, lv_obj_t *page)
 #endif
     add_ctrl_row(ZVP_CTRL_ROW_C1, ZVP_TR("C1 按键唤醒", "C1 Hotkey", "Phím C1", "C1 キー起動", "ปุ่มลัด C1", "Tombol C1", "C1 按鍵喚醒"),
                  row_y0 + s_ctrl.row_cnt * row_step, row_h, row_ty);
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
+#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
     add_ctrl_row(ZVP_CTRL_ROW_FN_LONG, ZVP_TR("Fn 键长按", "Fn Long Press", "Giữ Fn", "Fn キー長押し", "กด Fn ค้าง", "Tahan Tombol Fn", "Fn 鍵長按"),
                  row_y0 + s_ctrl.row_cnt * row_step, row_h, row_ty);
 #endif
@@ -697,7 +700,7 @@ static void control_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
             lv_obj_set_style_text_color(lv,
                                         rt->input.skip_sq_enabled ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_TEXT_SUB, 0);
             break;
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
+#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
         case ZVP_CTRL_ROW_FN_LONG: {
             const char *fn_txt = ZVP_TR("关闭长按 (原厂 Fn)", "OFF (Stock Fn)", "Tắt giữ (Fn gốc)", "長押し切 (純正 Fn)", "ปิดกดค้าง (Fn เดิม)", "OFF (Fn Asli)", "關閉長按 (原廠 Fn)");
             lv_color_t fn_col = ZVP_COLOR_TEXT_SUB;
@@ -706,6 +709,9 @@ static void control_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
                 fn_col = ZVP_COLOR_EDIT_GREEN;
             } else if (rt->input.fn_long_mode == ZVP_FN_LONG_PALETTE) {
                 fn_txt = ZVP_TR("长按打开调色盘", "Hold -> Color Pad", "Giữ -> Bảng màu", "長押しでパレット", "กดค้างเปิดพาเลตต์", "Tahan -> Palet", "長按開啟調色盤");
+                fn_col = ZVP_COLOR_EDIT_GREEN;
+            } else if (rt->input.fn_long_mode == ZVP_FN_LONG_FILE_SHARE) {
+                fn_txt = ZVP_TR("长按启动文件共享", "Hold -> File Share", "Giữ -> Chia sẻ Wi-Fi", "長押しでファイル共有", "กดค้างเปิดแชร์ไฟล์", "Tahan -> Berbagi File", "長按啟動檔案共享");
                 fn_col = ZVP_COLOR_EDIT_GREEN;
             }
             zvp_ui_set_label_if_changed(lv, fn_txt);
