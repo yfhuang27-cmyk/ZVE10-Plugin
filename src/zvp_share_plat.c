@@ -810,11 +810,12 @@ static int load_custom_kmods(fn_get_bcmdhd_args_t fn_args, bool ap_mode)
                  "firmware_path=/usr/wlan/bcm/bcm4339.bin "
                  "nvram_path=/usr/share/network/nvram/2_4GHz_high_5GHz_high/bcm4339_H_H_09.txt");
     }
-    char mod_args[224];
+    char mod_args[256];
     if (ap_mode) {
         snprintf(mod_args, sizeof(mod_args), "%s op_mode=2", orig_args);
     } else {
-        snprintf(mod_args, sizeof(mod_args), "%s", orig_args);
+        /* Bypass PropTX/WLFC host credit queuing on SDIO to reduce RTT jitter and push bursts straight out */
+        snprintf(mod_args, sizeof(mod_args), "%s disable_proptx=1", orig_args);
     }
 
     /* bcmdhd 仅依赖 mmc_core/cfg80211，不加载 wlanIrq.ko 以免向 0xf8001280 写入卸载时不清除的中断位 */
