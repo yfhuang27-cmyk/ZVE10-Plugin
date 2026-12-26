@@ -131,6 +131,8 @@ typedef struct ftp_worker_state {
 
 static pthread_mutex_t    s_ftp_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t    s_tx_lock = PTHREAD_MUTEX_INITIALIZER;
+static volatile int       s_tx_active_wid = -1;
+static volatile int       s_tx_active_eof = 0;
 static pthread_cond_t     s_q_cond = PTHREAD_COND_INITIALIZER;
 static pthread_mutex_t    s_curl_load_lock = PTHREAD_MUTEX_INITIALIZER;
 static ftp_worker_state_t s_workers[ZVP_FTP_WORKERS];
@@ -418,6 +420,19 @@ static void *ftp_pp_producer(void *arg)
             uint8_t *dst = ws->buf[slot];
             pthread_mutex_unlock(&ws->pp_lock);
 
+            /* Give the active TX worker exclusive SD-read bandwidth until EOF (cuts stalls=26/wait=640ms -> ~0) */
+            while (!s_ftp_stop && !ws->pp_job_stop && !ws->pp_exit) {
+                int act = __atomic_load_n(&s_tx_active_wid, __ATOMIC_ACQUIRE);
+                if (act < 0 || act == (int)ws->wid || __atomic_load_n(&s_tx_active_eof, __ATOMIC_ACQUIRE)) {
+                    break;
+                }
+                usleep(8000);
+            }
+            if (s_ftp_stop || ws->pp_job_stop || ws->pp_exit) {
+                pthread_mutex_lock(&ws->pp_lock);
+                break;
+            }
+
             uint64_t tr0 = zvp_monotonic_ms();
             int rn = ctx->ops.read_ro(fh, dst, (uint32_t)cap);
             uint64_t tr1 = zvp_monotonic_ms();
@@ -434,6 +449,9 @@ static void *ftp_pp_producer(void *arg)
                 ws->head = (slot + 1u) % ws->slots;
                 ws->filled++;
             }
+            if (ws->pp_job_eof && __atomic_load_n(&s_tx_active_wid, __ATOMIC_RELAXED) == (int)ws->wid) {
+                __atomic_store_n(&s_tx_active_eof, 1, __ATOMIC_RELEASE);
+            }
             if (ws->pp_cons_waiting) {
                 pthread_cond_signal(&ws->pp_cond);
             }
@@ -441,6 +459,9 @@ static void *ftp_pp_producer(void *arg)
         ws->pp_job_active = false;
         ws->pp_job_busy = false;
         ws->pp_job_eof = true;
+        if (__atomic_load_n(&s_tx_active_wid, __ATOMIC_RELAXED) == (int)ws->wid) {
+            __atomic_store_n(&s_tx_active_eof, 1, __ATOMIC_RELEASE);
+        }
         if (ws->pp_cons_waiting) {
             pthread_cond_signal(&ws->pp_cond);
         }
@@ -1110,6 +1131,11 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
      * while keeping open_ro/read_ro prefetch + PASV/STOR ctrl + r226 wait 100% overlapped! */
     pthread_mutex_lock(&s_tx_lock);
     uint64_t t_tx0 = zvp_monotonic_ms();
+    pthread_mutex_lock(&ws->pp_lock);
+    int eof_now = ws->pp_job_eof ? 1 : 0;
+    __atomic_store_n(&s_tx_active_eof, eof_now, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_tx_active_wid, (int)ws->wid, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&ws->pp_lock);
 
     bool ok = true;
     while (!s_ftp_stop) {
@@ -1171,6 +1197,8 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     }
     (void)close(dfd);
     uint64_t t_send1 = zvp_monotonic_ms();
+    __atomic_store_n(&s_tx_active_wid, -1, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_tx_active_eof, 0, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&s_tx_lock);
     rs->t_send_ms = t_send1 - t_tx0;
 
