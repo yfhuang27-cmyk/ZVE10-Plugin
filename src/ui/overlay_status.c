@@ -140,7 +140,6 @@ void zvp_ui_overlay_status_build(zvp_ui_t *ui, lv_obj_t *scr)
 #endif
 #if ZVP_FEAT_LUT && ZVP_FEAT_FILE_SHARE
     ov_item_build(&s_ov.bl_sep_it, s_ov.lut_win, ZVP_COLOR_TEXT_DIS);
-    ov_set_text(&s_ov.bl_sep_it, "·");
 #endif
 #if ZVP_FEAT_FILE_SHARE
     ov_item_build(&s_ov.share_it, s_ov.lut_win, ZVP_COLOR_EDIT_GREEN);
@@ -429,6 +428,7 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     bool sep_vis = lut_vis && sh_vis;
     ov_set_vis(&s_ov.bl_sep_it, sep_vis);
     if (sep_vis) {
+        ov_set_text(&s_ov.bl_sep_it, "·");
         ov_set_color(&s_ov.bl_sep_it, ZVP_COLOR_TEXT_DIS);
     }
 #else
