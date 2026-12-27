@@ -771,18 +771,22 @@ static void on_ftp_dest_clicked(lv_event_t *e)
     zvp_ui_refresh(&rt->ui);
 }
 
-static void on_ftp_wm_clicked(lv_event_t *e)
+static void step_ftp_wm(zvp_runtime_t *rt, int delta)
 {
-    (void)e;
-    zvp_runtime_t *rt = zvp_runtime_get();
     if (!rt) return;
     zvp_ui_set_focus_obj(&rt->ui, s_sh.btn_ftp_wm);
-    if (zvp_share_cycle_ftp_wm_style(&rt->share, 1) == 0) {
+    if (zvp_share_cycle_ftp_wm_style(&rt->share, delta) == 0) {
         zvp_logf("[share] wm style -> %s (dest=%s)",
                  zvp_share_ftp_wm_style_slug(rt->share.cfg.ftp_wm_style),
                  zvp_share_ftp_dest_slug(rt->share.cfg.ftp_dest));
     }
     zvp_ui_refresh(&rt->ui);
+}
+
+static void on_ftp_wm_clicked(lv_event_t *e)
+{
+    (void)e;
+    step_ftp_wm(zvp_runtime_get(), 1);
 }
 
 static void on_ftp_push_clicked(lv_event_t *e)
@@ -917,7 +921,7 @@ void zvp_ui_share_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
 
     /* 行 3 (y=246, h=56): 通栏标记样式选择（原图 / 无框居中 / 无框右下 / 白框 / 徕卡参数 / 黑框胶片 / 柔光虚化） */
     s_sh.btn_ftp_wm    = make_tile(win, 16, 246, 608, 56,
-                                   ZVP_TR("标记样式 (WM · 点击切换)", "Watermark Style (WM · Tap)", "Kiểu đóng dấu (WM)", "透かしスタイル (WM)", "สไตล์ลายน้ำ (WM)", "Gaya Watermark (WM)", "標記樣式 (WM · 點擊切換)"),
+                                   ZVP_TR("标记样式 (WM · 左右/确认切换)", "Watermark Style (WM · Left/Right/OK)", "Kiểu đóng dấu (WM)", "透かしスタイル (WM)", "สไตล์ลายน้ำ (WM)", "Gaya Watermark (WM)", "標記樣式 (WM · 左右/確認切換)"),
                                    on_ftp_wm_clicked, &s_sh.lbl_ftp_wm_val);
 
     /* 行 4 (y=309, h=56): 通栏立即推图 */
@@ -1286,8 +1290,8 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_dest);
         else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_dest);
         else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
-        else if (act_mask & ZVP_ACT_NAV_LEFT) { if (s_sh.on_back) s_sh.on_back(ui); }
-        else if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_RIGHT)) on_ftp_wm_clicked(NULL);
+        else if (act_mask & ZVP_ACT_NAV_LEFT) step_ftp_wm(rt, -1);
+        else if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_RIGHT)) step_ftp_wm(rt, 1);
         return true;
     }
     if (cur == s_sh.btn_ftp_push) {

@@ -1741,12 +1741,11 @@ static void *ftp_worker_loop(void *arg)
                         ctx->ftp_queued = 0u;
                         s_consec_conn_fails = 0u;
                         snprintf(ctx->ftp_status_text, sizeof(ctx->ftp_status_text), "%s",
-                                 ZVP_TR("FTP断开已暂停", "FTP offline, paused", "FTP ngắt, tạm dừng", "FTP切断・一時停止", "FTP ขาดการเชื่อมต่อ", "FTP terputus", "FTP斷開已暫停"));
+                                 ZVP_TR("连接被拒 · 请先开手机 ZVE10-Sync", "FTP refused: start ZVE10-Sync", "FTP từ chối: mở ZVE10-Sync", "FTP接続拒否・ZVE10-Sync起動", "FTP ปฏิเสธ: เปิด ZVE10-Sync", "FTP ditolak: buka ZVE10-Sync", "連線被拒 · 請先開手機 ZVE10-Sync"));
                         zvp_logf("[share] ftp circuit-breaker: cleared %u queued files after 3x connect fail", (unsigned)dropped);
                     } else {
-                        const char *err_s = (s_curl_easy_strerror && crc > 0) ? s_curl_easy_strerror(crc) : "err";
-                        snprintf(ctx->ftp_status_text, sizeof(ctx->ftp_status_text),
-                                 ZVP_TR("失败(%d): %s", "Fail(%d): %s", "Lỗi(%d): %s", "失敗(%d): %s", "ล้มเหลว(%d): %s", "Gagal(%d): %s", "失敗(%d): %s"), crc, err_s);
+                        snprintf(ctx->ftp_status_text, sizeof(ctx->ftp_status_text), "%s",
+                                 ZVP_TR("连接被拒 · 手机服务未启动", "Conn refused: start phone svc", "Từ chối: chưa bật dịch vụ", "接続拒否・スマホ未起動", "ปฏิเสธ: บริการยังไม่เปิด", "Ditolak: layanan HP mati", "連線被拒 · 手機服務未啟動"));
                     }
                 } else {
                     s_consec_conn_fails = 0u;
