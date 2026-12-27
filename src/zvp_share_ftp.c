@@ -1403,6 +1403,7 @@ static struct {
 } g_ftp_hook_q;
 
 static volatile int s_ftp_auto_active = 0;
+static volatile int s_ftp_live_active = 0;
 
 static bool hook_ascii_ieq4(const char *a, const char *b)
 {
@@ -1437,13 +1438,34 @@ static bool hook_is_dcim_photo_path(const char *path, size_t *out_len)
     return false;
 }
 
+static bool hook_is_m4root_mp4_path(const char *path, size_t *out_len)
+{
+    if (!path || !path[0]) return false;
+    size_t n = strlen(path);
+    if (n < 14u || n >= ZVP_FTP_HOOK_MAX) return false;
+    if (!hook_ascii_ieq4(path + n - 4u, ".mp4")) return false;
+    for (size_t i = 0u; i + 6u < n; ++i) {
+        if ((i == 0u || path[i - 1u] == '/' || path[i - 1u] == '\\') &&
+            hook_ascii_ieq4(path + i, "clip") &&
+            (path[i + 4u] == '/' || path[i + 4u] == '\\')) {
+            if (out_len) *out_len = n;
+            return true;
+        }
+    }
+    return false;
+}
+
 void zvp_share_ftp_note_photo_write(const char *path, int mode)
 {
     /* Fsys_Open mode: bit1 (0x02) = 写；典型 6 = write|create；未开启 FTP 自动推时 1 条指令返回 */
     if (!__atomic_load_n(&s_ftp_auto_active, __ATOMIC_RELAXED)) return;
     if (!path || (mode & 2) == 0) return;
     size_t plen = 0u;
-    if (!hook_is_dcim_photo_path(path, &plen)) return;
+    bool ok = hook_is_dcim_photo_path(path, &plen);
+    if (!ok && __atomic_load_n(&s_ftp_live_active, __ATOMIC_RELAXED)) {
+        ok = hook_is_m4root_mp4_path(path, &plen);
+    }
+    if (!ok) return;
 
     uint32_t spins = 0u;
     while (__sync_lock_test_and_set(&g_ftp_hook_q.lock, 1)) {
@@ -1510,7 +1532,9 @@ static void *ftp_scan_loop(void *arg)
         }
         pthread_mutex_unlock(&s_ftp_lock);
         bool active = (ctx && cfg.ftp_enabled && cfg.ftp_auto_push && cfg.ftp_url[0] != '\0');
+        bool live_on = (active && cfg.ftp_live_video != 0u && cfg.ftp_dest != ZVP_FTP_DEST_NETDISK);
         __atomic_store_n(&s_ftp_auto_active, active ? 1 : 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&s_ftp_live_active, live_on ? 1 : 0, __ATOMIC_RELAXED);
         if (!active) {
             pend_cnt = 0u;
             hook_reset_queue();
@@ -1575,6 +1599,15 @@ static void *ftp_scan_loop(void *arg)
                     uint64_t sz2 = 0u;
                     int src = ctx->ops.stat_path(pend[i].item.path, &sz2, NULL);
                     if (src == 0 && sz2 > 0u && pend[i].last_sz > 0u && sz2 == pend[i].last_sz) {
+                        if (pend[i].item.kind == (uint8_t)ZVP_MEDIA_MP4 &&
+                            sz2 > (uint64_t)ZVP_FTP_LIVE_VIDEO_MAX_BYTES) {
+                            zvp_logf("[share] ftp live skip large mp4 %s (%lluB > 64MB)",
+                                     pend[i].item.name, (unsigned long long)sz2);
+                            pthread_mutex_lock(&s_ftp_lock);
+                            list_add_path(&s_seen_paths, &s_seen_count, &s_seen_cap, pend[i].item.path);
+                            pthread_mutex_unlock(&s_ftp_lock);
+                            continue;
+                        }
                         pend[i].item.size_bytes = sz2;
                         pend[i].ready = true;
                         pend[i].tries++;
@@ -1935,6 +1968,10 @@ int zvp_share_ftp_push_pending(zvp_share_ctx_t *ctx)
     for (uint32_t i = 0u; i < snap.count && added < cap_batch; ++i) {
         const zvp_share_media_item_t *it = &snap.items[i];
         if (!zvp_share_ftp_should_push_kind(&cfg, (zvp_share_media_kind_t)it->kind)) continue;
+        if (it->kind == (uint8_t)ZVP_MEDIA_MP4 &&
+            (cfg.ftp_dest == ZVP_FTP_DEST_NETDISK || it->size_bytes > (uint64_t)ZVP_FTP_LIVE_VIDEO_MAX_BYTES)) {
+            continue;
+        }
         if (!list_contains_path(s_seen_paths, s_seen_count, it->path) &&
             !list_contains_path(s_sent_paths, s_sent_count, it->path)) {
             if (queue_push_locked(it) > 0) added++;

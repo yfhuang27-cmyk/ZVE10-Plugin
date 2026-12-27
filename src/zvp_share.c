@@ -234,6 +234,7 @@ void zvp_share_config_set_defaults(zvp_share_config_t *cfg)
     cfg->ftp_include_raw = 0u;
     cfg->ftp_dest = ZVP_FTP_DEST_NETDISK;
     cfg->ftp_wm_style = ZVP_FTP_WM_OFF;
+    cfg->ftp_live_video = 0u;
     cfg->http_port = ZVP_SHARE_DEFAULT_HTTP_PORT;
     snprintf(cfg->ap_ssid, sizeof(cfg->ap_ssid), "ZVE10-Share");
     snprintf(cfg->ap_pass, sizeof(cfg->ap_pass), "12345678");
@@ -315,6 +316,8 @@ int zvp_share_config_parse_ini(zvp_share_config_t *cfg, const char *ini_text, si
                 tmp.ftp_wm_style = (uint8_t)ws;
                 has_wm_key = true;
             }
+        } else if (strcmp(key, "ftp_live_video") == 0) {
+            tmp.ftp_live_video = (atoi(val) != 0) ? 1u : 0u;
         } else if (strcmp(key, "ftp_url") == 0) {
             copy_sanitized_line(tmp.ftp_url, sizeof(tmp.ftp_url), val);
         } else if (strcmp(key, "ftp_user") == 0) {
@@ -358,6 +361,7 @@ int zvp_share_config_format_ini(const zvp_share_config_t *cfg, char *out_buf, si
         "ftp_include_raw=%u\n"
         "ftp_dest=%u\n"
         "ftp_wm_style=%u\n"
+        "ftp_live_video=%u\n"
         "ftp_url=%s\n"
         "ftp_user=%s\n"
         "ftp_pass=%s\n"
@@ -374,6 +378,7 @@ int zvp_share_config_format_ini(const zvp_share_config_t *cfg, char *out_buf, si
         (unsigned)cfg->ftp_include_raw,
         (unsigned)cfg->ftp_dest,
         (unsigned)cfg->ftp_wm_style,
+        (unsigned)cfg->ftp_live_video,
         cfg->ftp_url,
         cfg->ftp_user,
         cfg->ftp_pass,
@@ -1112,10 +1117,10 @@ size_t zvp_share_build_config_json(const zvp_share_ctx_t *ctx, char *out_buf, si
         out_buf, cap,
         "{\"wifi_mode\":%u,\"ap_channel\":%u,\"http_port\":%u,"
         "\"ftp_enabled\":%u,\"ftp_auto_push\":%u,\"ftp_include_raw\":%u,"
-        "\"ftp_dest\":%u,\"ftp_wm_style\":%u,\"ap_ssid\":",
+        "\"ftp_dest\":%u,\"ftp_wm_style\":%u,\"ftp_live_video\":%u,\"ap_ssid\":",
         (unsigned)c->wifi_mode, (unsigned)c->ap_channel, (unsigned)c->http_port,
         (unsigned)c->ftp_enabled, (unsigned)c->ftp_auto_push, (unsigned)c->ftp_include_raw,
-        (unsigned)c->ftp_dest, (unsigned)c->ftp_wm_style);
+        (unsigned)c->ftp_dest, (unsigned)c->ftp_wm_style, (unsigned)c->ftp_live_video);
     pos = append_json_str(out_buf, cap, pos, c->ap_ssid);
     pos += (size_t)snprintf(out_buf + pos, cap - pos, ",\"ap_pass\":");
     pos = append_json_str(out_buf, cap, pos, c->ap_pass);
@@ -1203,6 +1208,9 @@ int zvp_share_apply_config_json(zvp_share_ctx_t *ctx, const char *json, size_t l
     if (extract_json_int_field(json, len, "ftp_wm_style", &iv) && iv >= 0 && iv < (int)ZVP_FTP_WM_COUNT) {
         tmp.ftp_wm_style = (uint8_t)iv;
     }
+    if (extract_json_int_field(json, len, "ftp_live_video", &iv)) {
+        tmp.ftp_live_video = iv ? 1u : 0u;
+    }
 
     if (extract_json_str_field(json, len, "ap_ssid", sval, sizeof(sval)) && sval[0]) {
         copy_sanitized_line(tmp.ap_ssid, sizeof(tmp.ap_ssid), sval);
@@ -1240,6 +1248,7 @@ bool zvp_share_ftp_should_push_kind(const zvp_share_config_t *cfg, zvp_share_med
     if (!cfg) return false;
     if (kind == ZVP_MEDIA_JPG) return true;
     if (kind == ZVP_MEDIA_ARW && cfg->ftp_include_raw != 0u) return true;
+    if (kind == ZVP_MEDIA_MP4 && cfg->ftp_live_video != 0u) return true;
     return false;
 }
 
@@ -1440,6 +1449,15 @@ int zvp_share_toggle_ftp_auto(zvp_share_ctx_t *ctx)
     } else {
         ctx->cfg.ftp_auto_push = 0u;
     }
+    ctx->config_dirty = true;
+    (void)zvp_share_save_config(ctx);
+    return 0;
+}
+
+int zvp_share_toggle_ftp_live_video(zvp_share_ctx_t *ctx)
+{
+    if (!ctx) return -1;
+    ctx->cfg.ftp_live_video = ctx->cfg.ftp_live_video ? 0u : 1u;
     ctx->config_dirty = true;
     (void)zvp_share_save_config(ctx);
     return 0;

@@ -15,6 +15,7 @@ extern "C" {
 #define ZVP_SHARE_STATUS_LEN        96u
 #define ZVP_SHARE_CHANNEL_COUNT     12u
 #define ZVP_SHARE_MAX_SCAN_APS      16u
+#define ZVP_FTP_LIVE_VIDEO_MAX_BYTES (64u * 1024u * 1024u)
 
 typedef enum {
     ZVP_SHARE_WIFI_AP = 0,
@@ -71,6 +72,7 @@ typedef struct zvp_share_config {
     char     ftp_pass[48];
     char     ftp_remote_dir[96];
     uint8_t  ftp_wm_style;    /* zvp_ftp_wm_style_t: 0=off .. 6=glass */
+    uint8_t  ftp_live_video;  /* 0=off, 1=auto-push <=64MB MP4 to relay for Live Photo conversion */
 } zvp_share_config_t;
 
 typedef struct zvp_share_media_item {
@@ -253,6 +255,7 @@ int    zvp_share_build_ftp_url(const zvp_share_config_t *cfg, const char *filena
                                char *out_url, size_t cap);
 size_t zvp_share_build_ftp_status_json(const zvp_share_ctx_t *ctx, char *out_buf, size_t cap);
 int    zvp_share_toggle_ftp_auto(zvp_share_ctx_t *ctx);
+int    zvp_share_toggle_ftp_live_video(zvp_share_ctx_t *ctx);
 int    zvp_share_resolve_ftp_target(const zvp_share_config_t *cfg,
                                     char *out_base_url, size_t base_cap,
                                     char *out_remote_dir, size_t dir_cap);
