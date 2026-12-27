@@ -451,12 +451,14 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
                 ov_set_color(&s_ov.lut_it, ZVP_COLOR_WHITE);
             }
         } else {
+            s_ov.last_pb_path[0] = '\0';
             ov_set_vis(&s_ov.lut_it, false);
         }
 #else
         ov_set_vis(&s_ov.lut_it, false);
 #endif
     } else {
+        s_ov.last_pb_path[0] = '\0';
         uint32_t sel = rt->lut.active_sel;
         lut_vis = !(rt->badge_hide_mask & ZVP_BADGE_HIDE_LUT) &&
                   (sel > 0u && sel < rt->lut.num_slots);

@@ -2940,6 +2940,23 @@ static void runtime_on_animate_at(uint64_t now)
     }
 
     /* 4. 仅在 UI 主线程执行 LVGL 刷新与 Sprite 提交（菜单 / 悬浮窗 / 纵横比遮罩 / 零浮窗姿势线稿） */
+#if ZVP_FEAT_PB_FOCUS
+    {
+        static uint64_t s_last_pb_sync_ms = 0u;
+        if (s_last_pb_sync_ms == 0u || (now - s_last_pb_sync_ms) >= 120u) {
+            s_last_pb_sync_ms = now;
+            bool pbf_pb = zvp_pb_focus_is_playback_open();
+            bool fast_pb = is_playback_open_fast();
+            bool live_pb = pbf_pb || fast_pb;
+            if (live_pb != g_rt.input.playback_active) {
+                g_rt.input.playback_active = live_pb;
+                zvp_logf("[pb] playback_active -> %d (pbf=%d fast=%d)",
+                         live_pb ? 1 : 0, pbf_pb ? 1 : 0, fast_pb ? 1 : 0);
+                zvp_ui_sync_overlay(&g_rt.ui);
+            }
+        }
+    }
+#endif
 #if ZVP_FEAT_SAFETY_SHUTTER
     bool safety_toast_active = (!g_rt.input.menu_visible && g_rt.safety_toast_until_ms != 0u);
 #else

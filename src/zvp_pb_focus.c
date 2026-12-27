@@ -1655,6 +1655,11 @@ const char *zvp_pb_focus_current_path(void)
     return s_preview_visible ? s_cur_path : "";
 }
 
+bool zvp_pb_focus_is_playback_open(void)
+{
+    return __atomic_load_n(&s_pb_open_atomic, __ATOMIC_ACQUIRE) != 0;
+}
+
 void zvp_pb_focus_reset(void)
 {
     pbf_clear_state();
@@ -1736,6 +1741,11 @@ bool zvp_pb_focus_is_active(void)
 const char *zvp_pb_focus_current_path(void)
 {
     return "";
+}
+
+bool zvp_pb_focus_is_playback_open(void)
+{
+    return false;
 }
 
 void zvp_pb_focus_reset(void)
