@@ -31,6 +31,7 @@ if(NOT ZVP_PROFILE_UPPER STREQUAL "FULL" AND
 endif()
 
 option(ZVP_FEAT_LUT "启用色彩滤镜引擎与左滑滤镜抽屉 (含 V2 56 款内置滤镜)" ON)
+option(ZVP_FEAT_LUT_V3 "内置 V3 新版 67 款重标定滤镜包 (依赖 ZVP_FEAT_LUT，约占 178 KB)" ON)
 option(ZVP_FEAT_LUT_LEGACY_V1 "内置 V1 旧版 56 款滤镜包 (依赖 ZVP_FEAT_LUT，约占 146 KB)" ON)
 option(ZVP_FEAT_COLOR_CAL "启用屏幕校色工作台与监看还原" ON)
 option(ZVP_FEAT_NATIVE_TOUCH "启用原厂菜单与 Fn 面板全触控" ON)
@@ -68,6 +69,7 @@ endif()
 
 set(ZVP_ALL_FEATURES
     LUT
+    LUT_V3
     LUT_LEGACY_V1
     COLOR_CAL
     NATIVE_TOUCH
@@ -116,6 +118,10 @@ endif()
 
 # 自动模块依赖收敛（防止无效组合导致编译/链接失败）
 if(NOT ZVP_EFF_FEAT_LUT)
+    if(ZVP_EFF_FEAT_LUT_V3)
+        message(STATUS "[ZVP] ZVP_FEAT_LUT=OFF -> 自动关闭 ZVP_FEAT_LUT_V3")
+        set(ZVP_EFF_FEAT_LUT_V3 OFF)
+    endif()
     if(ZVP_EFF_FEAT_LUT_LEGACY_V1)
         message(STATUS "[ZVP] ZVP_FEAT_LUT=OFF -> 自动关闭 ZVP_FEAT_LUT_LEGACY_V1")
         set(ZVP_EFF_FEAT_LUT_LEGACY_V1 OFF)

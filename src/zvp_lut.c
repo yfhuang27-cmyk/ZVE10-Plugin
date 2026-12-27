@@ -216,6 +216,10 @@ static uint8_t detect_embed_kind(const zvp_lut_ctx_t *ctx, const uint8_t *bytes,
         memcmp(ctx->ops.arri10_bundle_data, bytes, size) == 0) {
         return 3u;
     }
+    if (ctx->ops.v3_bundle_data && ctx->ops.v3_bundle_len == size &&
+        memcmp(ctx->ops.v3_bundle_data, bytes, size) == 0) {
+        return 5u;
+    }
     if (ctx->ops.legacy_v1_bundle_data && ctx->ops.legacy_v1_bundle_len == size &&
         memcmp(ctx->ops.legacy_v1_bundle_data, bytes, size) == 0) {
         return 4u;
@@ -858,7 +862,8 @@ static int save_cfg_to_disk(zvp_lut_ctx_t *ctx)
     for (uint8_t f = 0u; f < fcnt; f++) {
         memcpy(cfg->favorite_ids[f], ctx->favorite_ids[f], ZVP_LUT_ID_BYTES);
     }
-    cfg->fav_reserved[0] = (ctx->active_embed_kind == 4u) ? (uint8_t)ZVP_LUT_CFG_FLAG_LEGACY_V1 : 0u;
+    cfg->fav_reserved[0] = (ctx->active_embed_kind == 4u) ? (uint8_t)ZVP_LUT_CFG_FLAG_LEGACY_V1 :
+                           (ctx->active_embed_kind == 5u) ? (uint8_t)ZVP_LUT_CFG_FLAG_V3 : 0u;
     cfg->crc32 = zvp_lut_crc32(cfg, sizeof(*cfg) - sizeof(cfg->crc32));
 
     int rc = ctx->ops.atomic_write_file(ZVP_LUT_DIR_PATH, ZVP_LUT_CFG_PATH, cfg, sizeof(*cfg));
@@ -2939,10 +2944,11 @@ int zvp_lut_scan_sd_bundles(zvp_lut_ctx_t *ctx,
     }
     memset(out_items, 0, sizeof(zvp_lut_sd_item_t) * max_items);
 
+    bool has_v3 = (ctx->ops.v3_bundle_data && ctx->ops.v3_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
     bool has_legacy_v1 = (ctx->ops.legacy_v1_bundle_data && ctx->ops.legacy_v1_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
     bool has_fuji12 = (ctx->ops.fuji12_bundle_data && ctx->ops.fuji12_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
     bool has_arri10 = (ctx->ops.arri10_bundle_data && ctx->ops.arri10_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
-    uint32_t reserve = 1u + (has_legacy_v1 ? 1u : 0u) + (has_fuji12 ? 1u : 0u) + (has_arri10 ? 1u : 0u);
+    uint32_t reserve = 1u + (has_v3 ? 1u : 0u) + (has_legacy_v1 ? 1u : 0u) + (has_fuji12 ? 1u : 0u) + (has_arri10 ? 1u : 0u);
     uint32_t sd_cnt = 0u;
     uint32_t cap_for_sd = (max_items > reserve) ? (max_items - reserve) : 0u;
     int scan_rc = 0;
@@ -2961,6 +2967,11 @@ int zvp_lut_scan_sd_bundles(zvp_lut_ctx_t *ctx,
     }
 
     uint32_t total = sd_cnt;
+    if (has_v3) {
+        append_embedded_item(ctx, out_items, max_items, &total,
+                             ctx->ops.v3_bundle_data, ctx->ops.v3_bundle_len,
+                             ZVP_TR("内置 V3", "Built V3", "Gói V3", "内蔵 V3", "ในตัว V3", "Bawaan V3", "內建 V3"), ZVP_LUT_EMBED_V3_PATH, 5u);
+    }
     append_embedded_item(ctx, out_items, max_items, &total,
                          ctx->ops.default_bundle_data, ctx->ops.default_bundle_len,
                          ZVP_TR("内置 V2", "Built V2", "Gói V2", "内蔵 V2", "ในตัว V2", "Bawaan V2", "內建 V2"), ZVP_LUT_EMBED_DEFAULT_PATH, 1u);
@@ -3078,7 +3089,8 @@ int zvp_lut_hot_import_bytes(zvp_lut_ctx_t *ctx,
         return src;
     }
 
-    const char *src_tag = (ctx->active_embed_kind == 4u) ? ZVP_TR("内置 V1", "Built V1", "Gói V1", "内蔵 V1", "ในตัว V1", "Bawaan V1", "內建 V1") :
+    const char *src_tag = (ctx->active_embed_kind == 5u) ? ZVP_TR("内置 V3", "Built V3", "Gói V3", "内蔵 V3", "ในตัว V3", "Bawaan V3", "內建 V3") :
+                          (ctx->active_embed_kind == 4u) ? ZVP_TR("内置 V1", "Built V1", "Gói V1", "内蔵 V1", "ในตัว V1", "Bawaan V1", "內建 V1") :
                           (ctx->active_embed_kind == 3u) ? ZVP_TR("内置阿莱10", "Built-in A10", "Gói ARRI 10", "内蔵 ARRI10", "ในตัว A10", "Bawaan A10", "內建阿萊10") :
                           (ctx->active_embed_kind == 2u) ? ZVP_TR("内置富士12", "Built-in F12", "Gói Fuji 12", "内蔵 Fuji12", "ในตัว F12", "Bawaan F12", "內建富士12") :
                           (is_embedded ? ZVP_TR("内置 V2", "Built V2", "Gói V2", "内蔵 V2", "ในตัว V2", "Bawaan V2", "內建 V2") : ZVP_TR("SD卡", "SD", "SD", "SD", "SD", "SD", "SD卡"));
@@ -3095,7 +3107,10 @@ int zvp_lut_hot_import_item(zvp_lut_ctx_t *ctx, const zvp_lut_sd_item_t *item)
     if (item->is_embedded) {
         const void *bdata = ctx->ops.default_bundle_data;
         size_t blen = ctx->ops.default_bundle_len;
-        if (strcmp(item->path, ZVP_LUT_EMBED_LEGACY_V1_PATH) == 0) {
+        if (strcmp(item->path, ZVP_LUT_EMBED_V3_PATH) == 0) {
+            bdata = ctx->ops.v3_bundle_data;
+            blen = ctx->ops.v3_bundle_len;
+        } else if (strcmp(item->path, ZVP_LUT_EMBED_LEGACY_V1_PATH) == 0) {
             bdata = ctx->ops.legacy_v1_bundle_data;
             blen = ctx->ops.legacy_v1_bundle_len;
         } else if (strcmp(item->path, ZVP_LUT_EMBED_FUJI12_PATH) == 0) {

@@ -8,6 +8,9 @@
 #ifndef ZVP_FEAT_LUT
 #define ZVP_FEAT_LUT 1
 #endif
+#ifndef ZVP_FEAT_LUT_V3
+#define ZVP_FEAT_LUT_V3 1
+#endif
 #ifndef ZVP_FEAT_LUT_LEGACY_V1
 #define ZVP_FEAT_LUT_LEGACY_V1 1
 #endif

@@ -534,6 +534,7 @@ static void enter_sd_mode(zvp_runtime_t *rt, const char *src)
     zvp_ui_sync_overlay(&rt->ui);
     if (sd_visible_rows() > 0u && s_drw.row_btns[0]) {
         zvp_ui_set_focus_obj(&rt->ui, s_drw.row_btns[0]);
+        zvp_ui_overlay_lut_drawer_refresh(&rt->ui, rt);
     }
 }
 
@@ -1566,30 +1567,34 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
                 } else if (e == 1) {
                     s_drw.sd_mode = false;
                     s_drw.cat = ZVP_LUT_CAT_FAV;
+                    rebuild_visible_rows(&rt->lut);
                     zvp_ui_set_focus_obj(ui, exp_btns[0]);
-                    zvp_ui_sync_overlay(ui);
+                    zvp_ui_overlay_lut_drawer_refresh(ui, rt);
                 } else {
                     int prev = e - 1;
                     s_drw.sd_mode = false;
                     s_drw.cat = (uint8_t)prev;
                     s_drw.last_brand_cat = (uint8_t)prev;
+                    rebuild_visible_rows(&rt->lut);
                     zvp_ui_set_focus_obj(ui, exp_btns[prev]);
-                    zvp_ui_sync_overlay(ui);
+                    zvp_ui_overlay_lut_drawer_refresh(ui, rt);
                 }
             } else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) {
                 int next = (act_mask & ZVP_ACT_DIAL_NEXT) ? ((e + 1) % k_exp_cnt) : ((e + 1 < k_exp_cnt) ? (e + 1) : e);
                 if (next == 0) { s_drw.sd_mode = false; s_drw.cat = ZVP_LUT_CAT_FAV; }
                 else if (next <= ZVP_DRW_BRAND_COUNT) { s_drw.sd_mode = false; s_drw.cat = (uint8_t)next; s_drw.last_brand_cat = (uint8_t)next; }
                 else { enter_sd_mode(rt, "key_exp_sd"); return true; }
+                rebuild_visible_rows(&rt->lut);
                 zvp_ui_set_focus_obj(ui, exp_btns[next]);
-                zvp_ui_sync_overlay(ui);
+                zvp_ui_overlay_lut_drawer_refresh(ui, rt);
             } else if (act_mask & ZVP_ACT_DIAL_PREV) {
                 int prev = (e + k_exp_cnt - 1) % k_exp_cnt;
                 if (prev == 0) { s_drw.sd_mode = false; s_drw.cat = ZVP_LUT_CAT_FAV; }
                 else if (prev <= ZVP_DRW_BRAND_COUNT) { s_drw.sd_mode = false; s_drw.cat = (uint8_t)prev; s_drw.last_brand_cat = (uint8_t)prev; }
                 else { enter_sd_mode(rt, "key_exp_sd_dial"); return true; }
+                rebuild_visible_rows(&rt->lut);
                 zvp_ui_set_focus_obj(ui, exp_btns[prev]);
-                zvp_ui_sync_overlay(ui);
+                zvp_ui_overlay_lut_drawer_refresh(ui, rt);
             } else if (act_mask & ZVP_ACT_NAV_ENTER) {
                 if (e == 0) {
                     on_top_fav_clicked(NULL);
@@ -1646,10 +1651,17 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
             return true;
         }
         if (s_drw.row_slots[r] == 0xFFu) {
-            if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_drw.top_expanded ? s_drw.btn_top_fav : s_drw.btn_top_cat);
+            lv_obj_t *top_f = s_drw.btn_top_cat;
+            if (s_drw.top_expanded) {
+                top_f = (s_drw.cat == ZVP_LUT_CAT_FAV) ? s_drw.btn_top_fav
+                        : (s_drw.cat >= 1u && s_drw.cat <= ZVP_DRW_BRAND_COUNT)
+                            ? s_drw.btn_top_brands[s_drw.cat - 1u]
+                            : s_drw.btn_top_fav;
+            }
+            if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, top_f);
             else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_drw.btn_off);
-            else if (act_mask & ZVP_ACT_DIAL_PREV) drawer_step_brand(ui, rt, -1);
-            else if (act_mask & ZVP_ACT_DIAL_NEXT) drawer_step_brand(ui, rt, 1);
+            else if (act_mask & ZVP_ACT_DIAL_PREV && !dial_is_wheel) drawer_step_brand(ui, rt, -1);
+            else if (act_mask & ZVP_ACT_DIAL_NEXT && !dial_is_wheel) drawer_step_brand(ui, rt, 1);
             return true;
         }
         if (act_mask & ZVP_ACT_NAV_UP) {
@@ -1746,7 +1758,7 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
         if (cur == s_drw.btn_group_rst) {
             if (act_mask & ZVP_ACT_NAV_ENTER) {
                 on_group_reset_clicked(NULL);
-            } else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_NAV_DOWN)) {
+            } else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_NAV_RIGHT | ZVP_ACT_NAV_UP | ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_PREV | ZVP_ACT_DIAL_NEXT)) {
                 zvp_ui_set_focus_obj(ui, s_drw.fine_btns[s_drw.fine_param]);
             }
             return true;
