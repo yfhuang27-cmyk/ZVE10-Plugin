@@ -15,7 +15,7 @@ extern "C" {
 #define ZVP_SHARE_STATUS_LEN        96u
 #define ZVP_SHARE_CHANNEL_COUNT     12u
 #define ZVP_SHARE_MAX_SCAN_APS      16u
-#define ZVP_FTP_LIVE_VIDEO_MAX_BYTES (64u * 1024u * 1024u)
+#define ZVP_FTP_LIVE_VIDEO_MAX_BYTES (200u * 1024u * 1024u)
 
 typedef enum {
     ZVP_SHARE_WIFI_AP = 0,

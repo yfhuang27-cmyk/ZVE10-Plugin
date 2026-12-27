@@ -1153,7 +1153,7 @@ void zvp_ui_share_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
             s_sh.lbl_ftp_live_val,
             !live_on ? ZVP_TR("关闭 · 仅传照片", "OFF (Photos only)", "Tắt (Chỉ ảnh)", "無効 (写真のみ)", "ปิด (เฉพาะรูป)", "OFF (Foto saja)", "關閉 · 僅傳照片")
                      : (need_phone ? ZVP_TR("需选相册/双存", "Need Phone/Both", "Cần Album/Cả2", "写真保存必須", "เลือกมือถือ/คู่", "Pilih HP/Keduanya", "需選相冊/雙存")
-                                   : ZVP_TR("<=64MB 自动", "<=64MB Auto", "<=64MB Tựđộng", "<=64MB 自動", "<=64MB อัตโนมัติ", "<=64MB Oto", "<=64MB 自動")));
+                                   : ZVP_TR("<=200MB 自动", "<=200MB Auto", "<=200MB Tựđộng", "<=200MB 自動", "<=200MB อัตโนมัติ", "<=200MB Oto", "<=200MB 自動")));
     }
 
     if (s_sh.lbl_ftp_push_title) {

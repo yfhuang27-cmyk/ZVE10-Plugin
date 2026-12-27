@@ -1602,7 +1602,7 @@ static void *ftp_scan_loop(void *arg)
                     uint64_t sz2 = 0u;
                     int src = ctx->ops.stat_path(pend[i].item.path, &sz2, NULL);
                     if (is_mp4 && src == 0 && sz2 > (uint64_t)ZVP_FTP_LIVE_VIDEO_MAX_BYTES) {
-                        zvp_logf("[share] ftp live skip large mp4 %s (%lluB > 64MB)",
+                        zvp_logf("[share] ftp live skip large mp4 %s (%lluB > 200MB)",
                                  pend[i].item.name, (unsigned long long)sz2);
                         pthread_mutex_lock(&s_ftp_lock);
                         list_add_path(&s_seen_paths, &s_seen_count, &s_seen_cap, pend[i].item.path);
