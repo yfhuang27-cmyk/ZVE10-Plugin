@@ -1307,6 +1307,48 @@ int zvp_share_toggle_ftp_auto(zvp_share_ctx_t *ctx)
     return 0;
 }
 
+bool zvp_share_is_ftp_watermark_on(const zvp_share_ctx_t *ctx)
+{
+    if (!ctx || strncmp(ctx->cfg.ftp_url, "ftp://", 6) != 0) return false;
+    const char *host = ctx->cfg.ftp_url + 6;
+    const char *slash = strchr(host, '/');
+    const char *colon = strchr(host, ':');
+    if (!colon || (slash && colon > slash)) return false;
+    int port = atoi(colon + 1);
+    return port == 5225;
+}
+
+int zvp_share_toggle_ftp_watermark(zvp_share_ctx_t *ctx)
+{
+    if (!ctx || strncmp(ctx->cfg.ftp_url, "ftp://", 6) != 0) return -1;
+    const char *host = ctx->cfg.ftp_url + 6;
+    if (!host[0]) return -1;
+    const char *slash = strchr(host, '/');
+    const char *colon = strchr(host, ':');
+    const char *tail = slash ? slash : "";
+
+    size_t host_len = 0u;
+    int cur_port = 5221;
+    if (colon && (!slash || colon < slash)) {
+        host_len = (size_t)(colon - host);
+        cur_port = atoi(colon + 1);
+    } else {
+        host_len = slash ? (size_t)(slash - host) : strlen(host);
+    }
+    if (host_len == 0u || host_len >= 96u) return -1;
+
+    int next_port = (cur_port == 5225) ? 5221 : 5225;
+    char new_url[sizeof(ctx->cfg.ftp_url)];
+    int n = snprintf(new_url, sizeof(new_url), "ftp://%.*s:%d%s",
+                     (int)host_len, host, next_port, tail);
+    if (n <= 0 || (size_t)n >= sizeof(new_url)) return -1;
+
+    snprintf(ctx->cfg.ftp_url, sizeof(ctx->cfg.ftp_url), "%s", new_url);
+    ctx->config_dirty = true;
+    (void)zvp_share_save_config(ctx);
+    return 0;
+}
+
 int zvp_share_trigger_ftp_push(zvp_share_ctx_t *ctx)
 {
     if (!ctx) return -1;

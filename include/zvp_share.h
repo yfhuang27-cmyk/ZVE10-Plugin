@@ -234,6 +234,8 @@ int    zvp_share_build_ftp_url(const zvp_share_config_t *cfg, const char *filena
                                char *out_url, size_t cap);
 size_t zvp_share_build_ftp_status_json(const zvp_share_ctx_t *ctx, char *out_buf, size_t cap);
 int    zvp_share_toggle_ftp_auto(zvp_share_ctx_t *ctx);
+bool   zvp_share_is_ftp_watermark_on(const zvp_share_ctx_t *ctx);
+int    zvp_share_toggle_ftp_watermark(zvp_share_ctx_t *ctx);
 int    zvp_share_trigger_ftp_push(zvp_share_ctx_t *ctx);
 
 /* 传输优化辅助：ETag 指纹与综合状态 JSON */
