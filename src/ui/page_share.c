@@ -940,7 +940,7 @@ void zvp_ui_share_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
                                    ZVP_TR("标记样式 (WM · 左右/确认切换)", "Watermark Style (WM · L/R/OK)", "Kiểu đóng dấu (WM)", "透かしスタイル (WM)", "สไตล์ลายน้ำ (WM)", "Gaya Watermark (WM)", "標記樣式 (WM · 左右/確認切換)"),
                                    on_ftp_wm_clicked, &s_sh.lbl_ftp_wm_val);
     s_sh.btn_ftp_live  = make_tile(win, 428, 246, 196, 56,
-                                   ZVP_TR("视频转实况", "Video -> Live", "Video -> Live", "動画→ライブ", "วิดีโอ→Live", "Video -> Live", "影片轉實況"),
+                                   ZVP_TR("短视频转实况", "Clip -> Live", "Video -> Live", "動画→ライブ", "วิดีโอ→Live", "Video -> Live", "短片轉實況"),
                                    on_ftp_live_clicked, &s_sh.lbl_ftp_live_val);
 
     /* 行 4 (y=309, h=56): 通栏立即推图 */
@@ -1151,7 +1151,7 @@ void zvp_ui_share_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         zvp_ui_set_m1_card_active(s_sh.btn_ftp_live, live_on && !need_phone);
         zvp_ui_set_label_if_changed(
             s_sh.lbl_ftp_live_val,
-            !live_on ? ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉")
+            !live_on ? ZVP_TR("关闭 · 仅传照片", "OFF (Photos only)", "Tắt (Chỉ ảnh)", "無効 (写真のみ)", "ปิด (เฉพาะรูป)", "OFF (Foto saja)", "關閉 · 僅傳照片")
                      : (need_phone ? ZVP_TR("需选相册/双存", "Need Phone/Both", "Cần Album/Cả2", "写真保存必須", "เลือกมือถือ/คู่", "Pilih HP/Keduanya", "需選相冊/雙存")
                                    : ZVP_TR("<=64MB 自动", "<=64MB Auto", "<=64MB Tựđộng", "<=64MB 自動", "<=64MB อัตโนมัติ", "<=64MB Oto", "<=64MB 自動")));
     }

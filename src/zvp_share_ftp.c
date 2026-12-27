@@ -682,6 +682,7 @@ typedef struct ftp_pending_item {
     uint64_t               last_sz;
     uint32_t               tries;
     uint64_t               first_ms;
+    uint64_t               stable_since_ms;
     bool                   ready;
     bool                   deferred;
 } ftp_pending_item_t;
@@ -1574,6 +1575,7 @@ static void *ftp_scan_loop(void *arg)
                 pend[pend_cnt].last_sz = 0u;
                 pend[pend_cnt].tries = 0u;
                 pend[pend_cnt].first_ms = t_now;
+                pend[pend_cnt].stable_since_ms = 0u;
                 pend[pend_cnt].ready = false;
                 pend[pend_cnt].deferred = false;
                 if (t_now > last_hook_ms) last_hook_ms = t_now;
@@ -1596,24 +1598,41 @@ static void *ftp_scan_loop(void *arg)
 
             for (uint32_t i = 0u; i < orig_cnt; ++i) {
                 if (!pend[i].ready) {
+                    bool is_mp4 = (pend[i].item.kind == (uint8_t)ZVP_MEDIA_MP4);
                     uint64_t sz2 = 0u;
                     int src = ctx->ops.stat_path(pend[i].item.path, &sz2, NULL);
-                    if (src == 0 && sz2 > 0u && pend[i].last_sz > 0u && sz2 == pend[i].last_sz) {
-                        if (pend[i].item.kind == (uint8_t)ZVP_MEDIA_MP4 &&
-                            sz2 > (uint64_t)ZVP_FTP_LIVE_VIDEO_MAX_BYTES) {
-                            zvp_logf("[share] ftp live skip large mp4 %s (%lluB > 64MB)",
-                                     pend[i].item.name, (unsigned long long)sz2);
-                            pthread_mutex_lock(&s_ftp_lock);
-                            list_add_path(&s_seen_paths, &s_seen_count, &s_seen_cap, pend[i].item.path);
-                            pthread_mutex_unlock(&s_ftp_lock);
-                            continue;
+                    if (is_mp4 && src == 0 && sz2 > (uint64_t)ZVP_FTP_LIVE_VIDEO_MAX_BYTES) {
+                        zvp_logf("[share] ftp live skip large mp4 %s (%lluB > 64MB)",
+                                 pend[i].item.name, (unsigned long long)sz2);
+                        pthread_mutex_lock(&s_ftp_lock);
+                        list_add_path(&s_seen_paths, &s_seen_count, &s_seen_cap, pend[i].item.path);
+                        pthread_mutex_unlock(&s_ftp_lock);
+                        continue;
+                    }
+                    bool same_sz = (src == 0 && sz2 > 0u && pend[i].last_sz > 0u && sz2 == pend[i].last_sz);
+                    bool mp4_settled = false;
+                    if (is_mp4) {
+                        if (same_sz) {
+                            if (pend[i].stable_since_ms == 0u) {
+                                pend[i].stable_since_ms = now_chk;
+                            }
+                            /* Wait >= 2.5s of zero byte growth so Sony closes MP4 & writes final moov atom! */
+                            if (now_chk >= pend[i].stable_since_ms &&
+                                (now_chk - pend[i].stable_since_ms) >= 2500u) {
+                                mp4_settled = true;
+                            }
+                        } else {
+                            pend[i].stable_since_ms = 0u;
                         }
+                    }
+                    if ((!is_mp4 && same_sz) || (is_mp4 && mp4_settled)) {
                         pend[i].item.size_bytes = sz2;
                         pend[i].ready = true;
                         pend[i].tries++;
                     } else {
                         pend[i].tries++;
-                        if (pend[i].tries >= 50u) {
+                        uint32_t max_tries = is_mp4 ? 450u : 50u;
+                        if (pend[i].tries >= max_tries) {
                             zvp_logf("[share] ftp hook timeout drop %s (last_sz=%llu rc=%d)",
                                      pend[i].item.name, (unsigned long long)pend[i].last_sz, src);
                             continue;
