@@ -393,10 +393,26 @@ static void ov_lut_update_pos_ex(bool in_pb)
 
 void zvp_ui_overlay_lut_badge_poll_pos(void)
 {
-    if (s_ov.lut_shown) {
-        const zvp_runtime_t *rt = zvp_runtime_get();
-        ov_lut_update_pos_ex(rt ? rt->input.playback_active : false);
+    if (!s_ov.lut_shown) {
+        return;
     }
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (!rt) {
+        return;
+    }
+    bool in_pb = rt->input.playback_active;
+#if ZVP_FEAT_ASPECT
+    if (rt->aspect.hw.camera_in_playback) in_pb = true;
+#endif
+    ov_lut_update_pos_ex(in_pb);
+#if ZVP_FEAT_LUT && ZVP_FEAT_FILTER_LOG && ZVP_FEAT_PB_FOCUS
+    if (in_pb && !(rt->badge_hide_mask & ZVP_BADGE_HIDE_PB_LUT)) {
+        const char *cur_pb = zvp_pb_focus_current_path();
+        if (cur_pb && strcmp(cur_pb, s_ov.last_pb_path) != 0) {
+            zvp_ui_overlay_lut_badge_refresh(&rt->ui, rt);
+        }
+    }
+#endif
 }
 
 void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
@@ -406,6 +422,9 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         return;
     }
     bool in_pb = rt->input.playback_active;
+#if ZVP_FEAT_ASPECT
+    if (rt->aspect.hw.camera_in_playback) in_pb = true;
+#endif
     ov_lut_update_pos_ex(in_pb);
 
     bool lut_vis = false;
@@ -417,9 +436,12 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
             if (cur_pb && strcmp(cur_pb, s_ov.last_pb_path) != 0) {
                 snprintf(s_ov.last_pb_path, sizeof(s_ov.last_pb_path), "%s", cur_pb);
                 s_ov.pb_lut_name[0] = '\0';
+                bool hit = false;
                 if (cur_pb[0]) {
-                    (void)zvp_filter_log_lookup_name(cur_pb, s_ov.pb_lut_name,
+                    hit = zvp_filter_log_lookup_name(cur_pb, s_ov.pb_lut_name,
                                                      sizeof(s_ov.pb_lut_name));
+                    zvp_logf("[pb_lut] %s -> hit=%d name=%s",
+                             cur_pb, hit ? 1 : 0, s_ov.pb_lut_name);
                 }
             }
             lut_vis = (s_ov.pb_lut_name[0] != '\0');

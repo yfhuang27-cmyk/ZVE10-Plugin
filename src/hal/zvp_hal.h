@@ -42,6 +42,8 @@ int      zvp_hal_atomic_write_file(const char *dir, const char *path, const void
 int      zvp_hal_read_sd_file(const char *path, void *buf, size_t cap, size_t *out_len);
 /* 只读文件头部 cap 字节（不因文件更大而报 -EFBIG），用于解析 JPEG EXIF */
 int      zvp_hal_read_sd_head(const char *path, void *buf, size_t cap, size_t *out_len);
+/* 只读文件尾部最多 cap 字节（用于 filter_log.csv 等持续追加文件） */
+int      zvp_hal_read_sd_tail(const char *path, void *buf, size_t cap, size_t *out_len);
 /* 双重曝光独立目录 I/O（受 zvp_hal_fsys_io_lock 保护，不触碰 DCIM/AVF_INFO） */
 int      zvp_hal_fsys_mkdir(const char *path);
 int      zvp_hal_write_sd_file(const char *dir, const char *path, const void *buf, size_t len);

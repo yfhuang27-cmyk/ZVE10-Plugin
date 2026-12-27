@@ -861,6 +861,67 @@ int zvp_hal_read_sd_range(const char *path, size_t offset, void *buf, size_t len
     return 0;
 }
 
+int zvp_hal_read_sd_tail(const char *path, void *buf, size_t cap, size_t *out_len)
+{
+    if (out_len) *out_len = 0u;
+    if (!path || !path[0] || !buf || cap == 0u) {
+        return -EINVAL;
+    }
+    if (is_fsys_drive_path(path)) {
+        resolve_fsys_syms();
+        if (!s_fsys_open || !s_fsys_read || !s_fsys_close) {
+            return -ENOSYS;
+        }
+        zvp_hal_fsys_io_lock();
+        int fh = -1;
+        int rc = s_fsys_open(path, &fh, 0);
+        if (rc != 0 || fh < 0) {
+            zvp_hal_fsys_io_unlock();
+            return rc ? rc : -ENOENT;
+        }
+        int64_t fsz = -1;
+        if (s_fsys_seek) {
+            int64_t pos = 0;
+            if (s_fsys_seek(fh, 0, 2, &pos) == 0 && pos >= 0) {
+                fsz = pos;
+                int64_t start = (fsz > (int64_t)cap) ? (fsz - (int64_t)cap) : 0;
+                int64_t dummy = 0;
+                (void)s_fsys_seek(fh, start, 0, &dummy);
+            }
+        }
+        size_t total = 0u;
+        int err = 0;
+        while (total < cap) {
+            size_t want = cap - total;
+            if (want > 16384u) want = 16384u;
+            int rd = s_fsys_read(fh, (uint8_t *)buf + total, (uint32_t)want);
+            if (rd < 0) {
+                err = rd;
+                break;
+            }
+            if (rd == 0) {
+                break;
+            }
+            total += (size_t)rd;
+        }
+        (void)s_fsys_close(fh);
+        zvp_hal_fsys_io_unlock();
+        if (err != 0) return err;
+        /* 若从文件中间截断读取，丢弃首行残缺片段 */
+        if (fsz > (int64_t)cap && total > 0u) {
+            uint8_t *nl = (uint8_t *)memchr(buf, '\n', total);
+            if (nl && (size_t)(nl - (uint8_t *)buf + 1) < total) {
+                size_t skip = (size_t)(nl - (uint8_t *)buf + 1);
+                memmove(buf, (uint8_t *)buf + skip, total - skip);
+                total -= skip;
+            }
+        }
+        if (out_len) *out_len = total;
+        return 0;
+    }
+    return zvp_hal_read_sd_head(path, buf, cap, out_len);
+}
+
 #if ZVP_FEAT_LUT
 static bool ends_with_zplook_ci(const char *name)
 {

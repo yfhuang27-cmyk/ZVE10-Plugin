@@ -3000,8 +3000,8 @@ static void runtime_on_animate_at(uint64_t now)
     bool status_overlay_active = temp_overlay_active || awbl_overlay_active ||
                                  lut_badge_overlay_active || share_overlay_active ||
                                  pb_lut_overlay_active;
-#if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
-    if (lut_badge_overlay_active || share_overlay_active) {
+#if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE || (ZVP_FEAT_FILTER_LOG && ZVP_FEAT_PB_FOCUS)
+    if (lut_badge_overlay_active || share_overlay_active || pb_lut_overlay_active) {
         static uint64_t s_last_lut_pos_poll_ms = 0u;
         if (s_last_lut_pos_poll_ms == 0u || (now - s_last_lut_pos_poll_ms) >= 200u) {
             s_last_lut_pos_poll_ms = now;

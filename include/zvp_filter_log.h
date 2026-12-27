@@ -47,6 +47,7 @@ typedef struct zvp_filter_log_ops {
                                const void *hdr, size_t hdr_len,
                                const void *data, size_t data_len);
     int  (*read_sd_head)(const char *path, void *buf, size_t cap, size_t *out_len);
+    int  (*read_sd_tail)(const char *path, void *buf, size_t cap, size_t *out_len);
     bool (*read_lut_snapshot)(zvp_filter_log_snap_t *out_snap);
     void (*log_line)(const char *msg);
 } zvp_filter_log_ops_t;
