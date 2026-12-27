@@ -1065,6 +1065,9 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
         lv_obj_t *cur = ui->focused_obj;
         if (cur == s_sh.ap_btn_back) {
             if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.ap_btn_sd);
+            else if (act_mask & ZVP_ACT_DIAL_PREV) {
+                zvp_ui_set_focus_obj(ui, (s_sh.ap_row_cnt > 0u) ? s_sh.ap_rows[s_sh.ap_row_cnt - 1u] : s_sh.ap_btn_scan);
+            }
             else if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_LEFT)) share_close_ap_modal(ui);
             else if (act_mask & ZVP_ACT_NAV_DOWN && s_sh.ap_row_cnt > 0u) zvp_ui_set_focus_obj(ui, s_sh.ap_rows[0]);
             return true;
@@ -1078,7 +1081,9 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
         }
         if (cur == s_sh.ap_btn_scan) {
             if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.ap_btn_sd);
-            else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT) && s_sh.ap_row_cnt > 0u) zvp_ui_set_focus_obj(ui, s_sh.ap_rows[0]);
+            else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) {
+                zvp_ui_set_focus_obj(ui, (s_sh.ap_row_cnt > 0u) ? s_sh.ap_rows[0] : s_sh.ap_btn_back);
+            }
             else if (act_mask & ZVP_ACT_NAV_ENTER) on_ap_scan_clicked(NULL);
             return true;
         }
@@ -1088,6 +1093,7 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
                     zvp_ui_set_focus_obj(ui, (i > 0u) ? s_sh.ap_rows[i - 1u] : s_sh.ap_btn_scan);
                 } else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) {
                     if (i + 1u < s_sh.ap_row_cnt) zvp_ui_set_focus_obj(ui, s_sh.ap_rows[i + 1u]);
+                    else if (act_mask & ZVP_ACT_DIAL_NEXT) zvp_ui_set_focus_obj(ui, s_sh.ap_btn_back);
                 } else if (act_mask & ZVP_ACT_NAV_LEFT) {
                     share_close_ap_modal(ui);
                 } else if (act_mask & ZVP_ACT_NAV_ENTER) {
@@ -1123,6 +1129,7 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
     lv_obj_t *cur = ui->focused_obj;
     if (cur == s_sh.btn_back) {
         if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_toggle);
+        else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
         else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_wifi_mode);
         else if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_LEFT)) { if (s_sh.on_back) s_sh.on_back(ui); }
         return true;
@@ -1178,6 +1185,7 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
     if (cur == s_sh.btn_ftp_push) {
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
         else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_auto);
+        else if (act_mask & ZVP_ACT_DIAL_NEXT) zvp_ui_set_focus_obj(ui, s_sh.btn_back);
         else if (act_mask & ZVP_ACT_NAV_LEFT) { if (s_sh.on_back) s_sh.on_back(ui); }
         else if (act_mask & ZVP_ACT_NAV_ENTER) on_ftp_push_clicked(NULL);
         return true;

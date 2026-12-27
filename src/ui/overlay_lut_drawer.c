@@ -1561,8 +1561,8 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
             if (cur != exp_btns[e]) continue;
             if (act_mask & ZVP_ACT_NAV_LEFT) {
                 if (e == 0) {
-                    set_top_expanded(rt, false, s_drw.btn_top_cat);
-                    zvp_ui_sync_overlay(ui);
+                    close_drawer(rt, "key_exp_fav_left");
+                    return true;
                 } else if (e == 1) {
                     s_drw.sd_mode = false;
                     s_drw.cat = ZVP_LUT_CAT_FAV;
@@ -1591,13 +1591,17 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
                 zvp_ui_set_focus_obj(ui, exp_btns[prev]);
                 zvp_ui_sync_overlay(ui);
             } else if (act_mask & ZVP_ACT_NAV_ENTER) {
-                if (e == 0) on_top_fav_clicked(NULL);
-                else if (e <= ZVP_DRW_BRAND_COUNT) {
+                if (e == 0) {
+                    on_top_fav_clicked(NULL);
+                } else if (e <= ZVP_DRW_BRAND_COUNT) {
+                    /* 选定品牌后保留顶栏展开，焦点直接落入该品牌首条滤镜，方便双拨轮连贯切品牌/切滤镜 */
                     s_drw.sd_mode = false;
                     s_drw.cat = (uint8_t)e;
                     s_drw.last_brand_cat = (uint8_t)e;
-                    set_top_expanded(rt, false, s_drw.btn_top_cat);
-                    zvp_ui_sync_overlay(ui);
+                    s_drw.top_expanded = true;
+                    rebuild_visible_rows(&rt->lut);
+                    zvp_ui_overlay_lut_drawer_refresh(ui, rt);
+                    focus_list_row_from_edge(ui, rt, 0u, s_drw.visible_count, exp_btns[e], "drawer_brand_enter");
                 } else {
                     enter_sd_mode(rt, "key_sd_enter");
                 }
@@ -1707,16 +1711,23 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
 
     /* 3. 左底独占键 [⊘ 原厂] */
     if (cur == s_drw.btn_off) {
+        lv_obj_t *top_fallback = s_drw.btn_top_cat;
+        if (s_drw.top_expanded) {
+            if (s_drw.sd_mode) top_fallback = s_drw.btn_top_sd;
+            else if (s_drw.cat == ZVP_LUT_CAT_FAV) top_fallback = s_drw.btn_top_fav;
+            else if (s_drw.cat >= 1u && s_drw.cat <= ZVP_DRW_BRAND_COUNT) top_fallback = s_drw.btn_top_brands[s_drw.cat - 1u];
+            else top_fallback = s_drw.btn_top_fav;
+        }
         if (act_mask & ZVP_ACT_NAV_LEFT) {
             close_drawer(rt, "key_off_left");
         } else if (act_mask & ZVP_ACT_NAV_UP) {
-            focus_list_row_from_edge(ui, rt, (vis > 0u) ? (vis - 1u) : 0u, vis, s_drw.btn_top_cat, "drawer_off_up");
+            focus_list_row_from_edge(ui, rt, (vis > 0u) ? (vis - 1u) : 0u, vis, top_fallback, "drawer_off_up");
         } else if (act_mask & ZVP_ACT_DIAL_PREV) {
             if (!dial_is_wheel) drawer_step_brand(ui, rt, -1);
-            else focus_list_row_from_edge(ui, rt, (vis > 0u) ? (vis - 1u) : 0u, vis, s_drw.btn_top_cat, "drawer_off_wheel_prev");
+            else focus_list_row_from_edge(ui, rt, (vis > 0u) ? (vis - 1u) : 0u, vis, top_fallback, "drawer_off_wheel_prev");
         } else if (act_mask & ZVP_ACT_DIAL_NEXT) {
             if (!dial_is_wheel) drawer_step_brand(ui, rt, 1);
-            else focus_list_row_from_edge(ui, rt, 0u, vis, s_drw.btn_top_cat, "drawer_off_wheel_next");
+            else focus_list_row_from_edge(ui, rt, 0u, vis, top_fallback, "drawer_off_wheel_next");
         } else if (act_mask & ZVP_ACT_NAV_RIGHT) {
             if (show_fine) {
                 s_drw.ruler_open = true;
