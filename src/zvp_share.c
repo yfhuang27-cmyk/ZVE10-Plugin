@@ -232,6 +232,8 @@ void zvp_share_config_set_defaults(zvp_share_config_t *cfg)
     cfg->ftp_enabled = 0u;
     cfg->ftp_auto_push = 0u;
     cfg->ftp_include_raw = 0u;
+    cfg->ftp_dest = ZVP_FTP_DEST_NETDISK;
+    cfg->ftp_wm_style = ZVP_FTP_WM_OFF;
     cfg->http_port = ZVP_SHARE_DEFAULT_HTTP_PORT;
     snprintf(cfg->ap_ssid, sizeof(cfg->ap_ssid), "ZVE10-Share");
     snprintf(cfg->ap_pass, sizeof(cfg->ap_pass), "12345678");
@@ -253,6 +255,7 @@ int zvp_share_config_parse_ini(zvp_share_config_t *cfg, const char *ini_text, si
 {
     if (!cfg || !ini_text) return -1;
     zvp_share_config_t tmp = *cfg;
+    bool has_wm_key = false;
 
     char line[256];
     size_t pos = 0u;
@@ -303,6 +306,15 @@ int zvp_share_config_parse_ini(zvp_share_config_t *cfg, const char *ini_text, si
             tmp.ftp_auto_push = (atoi(val) != 0) ? 1u : 0u;
         } else if (strcmp(key, "ftp_include_raw") == 0) {
             tmp.ftp_include_raw = (atoi(val) != 0) ? 1u : 0u;
+        } else if (strcmp(key, "ftp_dest") == 0) {
+            int d = atoi(val);
+            if (d >= 0 && d < (int)ZVP_FTP_DEST_COUNT) tmp.ftp_dest = (uint8_t)d;
+        } else if (strcmp(key, "ftp_wm_style") == 0) {
+            int ws = atoi(val);
+            if (ws >= 0 && ws < (int)ZVP_FTP_WM_COUNT) {
+                tmp.ftp_wm_style = (uint8_t)ws;
+                has_wm_key = true;
+            }
         } else if (strcmp(key, "ftp_url") == 0) {
             copy_sanitized_line(tmp.ftp_url, sizeof(tmp.ftp_url), val);
         } else if (strcmp(key, "ftp_user") == 0) {
@@ -311,6 +323,16 @@ int zvp_share_config_parse_ini(zvp_share_config_t *cfg, const char *ini_text, si
             copy_sanitized_line(tmp.ftp_pass, sizeof(tmp.ftp_pass), val);
         } else if (strcmp(key, "ftp_remote_dir") == 0) {
             copy_sanitized_line(tmp.ftp_remote_dir, sizeof(tmp.ftp_remote_dir), val);
+        }
+    }
+
+    /* Migrate legacy 0ffcc05 share.ini where watermark ON was stored solely as :5225 */
+    if (!has_wm_key && strncmp(tmp.ftp_url, "ftp://", 6) == 0) {
+        const char *h = tmp.ftp_url + 6;
+        const char *sl = strchr(h, '/');
+        const char *co = strchr(h, ':');
+        if (co && (!sl || co < sl) && atoi(co + 1) == 5225) {
+            tmp.ftp_wm_style = ZVP_FTP_WM_CORNER;
         }
     }
 
@@ -334,6 +356,8 @@ int zvp_share_config_format_ini(const zvp_share_config_t *cfg, char *out_buf, si
         "ftp_enabled=%u\n"
         "ftp_auto_push=%u\n"
         "ftp_include_raw=%u\n"
+        "ftp_dest=%u\n"
+        "ftp_wm_style=%u\n"
         "ftp_url=%s\n"
         "ftp_user=%s\n"
         "ftp_pass=%s\n"
@@ -348,6 +372,8 @@ int zvp_share_config_format_ini(const zvp_share_config_t *cfg, char *out_buf, si
         (unsigned)cfg->ftp_enabled,
         (unsigned)cfg->ftp_auto_push,
         (unsigned)cfg->ftp_include_raw,
+        (unsigned)cfg->ftp_dest,
+        (unsigned)cfg->ftp_wm_style,
         cfg->ftp_url,
         cfg->ftp_user,
         cfg->ftp_pass,
@@ -1085,9 +1111,11 @@ size_t zvp_share_build_config_json(const zvp_share_ctx_t *ctx, char *out_buf, si
     size_t pos = (size_t)snprintf(
         out_buf, cap,
         "{\"wifi_mode\":%u,\"ap_channel\":%u,\"http_port\":%u,"
-        "\"ftp_enabled\":%u,\"ftp_auto_push\":%u,\"ftp_include_raw\":%u,\"ap_ssid\":",
+        "\"ftp_enabled\":%u,\"ftp_auto_push\":%u,\"ftp_include_raw\":%u,"
+        "\"ftp_dest\":%u,\"ftp_wm_style\":%u,\"ap_ssid\":",
         (unsigned)c->wifi_mode, (unsigned)c->ap_channel, (unsigned)c->http_port,
-        (unsigned)c->ftp_enabled, (unsigned)c->ftp_auto_push, (unsigned)c->ftp_include_raw);
+        (unsigned)c->ftp_enabled, (unsigned)c->ftp_auto_push, (unsigned)c->ftp_include_raw,
+        (unsigned)c->ftp_dest, (unsigned)c->ftp_wm_style);
     pos = append_json_str(out_buf, cap, pos, c->ap_ssid);
     pos += (size_t)snprintf(out_buf + pos, cap - pos, ",\"ap_pass\":");
     pos = append_json_str(out_buf, cap, pos, c->ap_pass);
@@ -1169,6 +1197,12 @@ int zvp_share_apply_config_json(zvp_share_ctx_t *ctx, const char *json, size_t l
     if (extract_json_int_field(json, len, "ftp_enabled", &iv)) tmp.ftp_enabled = iv ? 1u : 0u;
     if (extract_json_int_field(json, len, "ftp_auto_push", &iv)) tmp.ftp_auto_push = iv ? 1u : 0u;
     if (extract_json_int_field(json, len, "ftp_include_raw", &iv)) tmp.ftp_include_raw = iv ? 1u : 0u;
+    if (extract_json_int_field(json, len, "ftp_dest", &iv) && iv >= 0 && iv < (int)ZVP_FTP_DEST_COUNT) {
+        tmp.ftp_dest = (uint8_t)iv;
+    }
+    if (extract_json_int_field(json, len, "ftp_wm_style", &iv) && iv >= 0 && iv < (int)ZVP_FTP_WM_COUNT) {
+        tmp.ftp_wm_style = (uint8_t)iv;
+    }
 
     if (extract_json_str_field(json, len, "ap_ssid", sval, sizeof(sval)) && sval[0]) {
         copy_sanitized_line(tmp.ap_ssid, sizeof(tmp.ap_ssid), sval);
@@ -1209,10 +1243,33 @@ bool zvp_share_ftp_should_push_kind(const zvp_share_config_t *cfg, zvp_share_med
     return false;
 }
 
-int zvp_share_build_ftp_url(const zvp_share_config_t *cfg, const char *filename,
-                            char *out_url, size_t cap)
+const char *zvp_share_ftp_dest_slug(uint8_t dest)
 {
-    if (!cfg || !filename || !filename[0] || !out_url || cap < 24u) return -1;
+    switch (dest) {
+    case ZVP_FTP_DEST_PHONE: return "phone";
+    case ZVP_FTP_DEST_BOTH:  return "both";
+    default:                 return "netdisk";
+    }
+}
+
+const char *zvp_share_ftp_wm_style_slug(uint8_t style)
+{
+    switch (style) {
+    case ZVP_FTP_WM_CORNER:     return "corner";
+    case ZVP_FTP_WM_CORNER_BR:  return "corner_br";
+    case ZVP_FTP_WM_FRAME:      return "frame";
+    case ZVP_FTP_WM_FRAME_EXIF: return "frame_exif";
+    case ZVP_FTP_WM_FRAME_DARK: return "frame_dark";
+    case ZVP_FTP_WM_GLASS:      return "glass";
+    default:                    return "off";
+    }
+}
+
+int zvp_share_resolve_ftp_target(const zvp_share_config_t *cfg,
+                                 char *out_base_url, size_t base_cap,
+                                 char *out_remote_dir, size_t dir_cap)
+{
+    if (!cfg || !out_base_url || base_cap < 16u || !out_remote_dir || dir_cap < 16u) return -1;
     const char *base = cfg->ftp_url;
     while (*base == ' ' || *base == '\t') base++;
     if (!base[0]) return -1;
@@ -1230,7 +1287,88 @@ int zvp_share_build_ftp_url(const zvp_share_config_t *cfg, const char *filename,
 
     const char *rdir = cfg->ftp_remote_dir;
     while (*rdir == ' ' || *rdir == '\t' || *rdir == '/') rdir++;
-    char clean_dir[96];
+    char clean_rdir[96];
+    snprintf(clean_rdir, sizeof(clean_rdir), "%s", rdir);
+    size_t dlen = strlen(clean_rdir);
+    while (dlen > 0u && (clean_rdir[dlen - 1u] == '/' || clean_rdir[dlen - 1u] == ' ')) {
+        clean_rdir[--dlen] = '\0';
+    }
+
+    if (strncmp(norm_base, "ftp://", 6) == 0) {
+        const char *hp = norm_base + 6;
+        const char *slash = strchr(hp, '/');
+        const char *colon = strchr(hp, ':');
+        size_t host_len = 0u;
+        int port = 21;
+        bool has_port = (colon && (!slash || colon < slash));
+        if (has_port) {
+            host_len = (size_t)(colon - hp);
+            port = atoi(colon + 1);
+        } else {
+            host_len = slash ? (size_t)(slash - hp) : strlen(hp);
+        }
+        bool is_relay_pair = (port == 5221 || port == 5225);
+        if (is_relay_pair && host_len > 0u && host_len < 96u) {
+            uint8_t dest = (cfg->ftp_dest < ZVP_FTP_DEST_COUNT) ? cfg->ftp_dest : ZVP_FTP_DEST_NETDISK;
+            uint8_t st = (cfg->ftp_wm_style < ZVP_FTP_WM_COUNT) ? cfg->ftp_wm_style : ZVP_FTP_WM_OFF;
+            bool need_relay = (dest != ZVP_FTP_DEST_NETDISK) || (st != ZVP_FTP_WM_OFF);
+            int eff_port = need_relay ? 5225 : 5221;
+
+            char combined[160];
+            const char *url_path = slash ? slash : "";
+            while (*url_path == '/') url_path++;
+            if (url_path[0] && clean_rdir[0]) {
+                snprintf(combined, sizeof(combined), "%s/%s", url_path, clean_rdir);
+            } else if (url_path[0]) {
+                snprintf(combined, sizeof(combined), "%s", url_path);
+            } else {
+                snprintf(combined, sizeof(combined), "%s", clean_rdir);
+            }
+
+            int nb = snprintf(out_base_url, base_cap, "ftp://%.*s:%d", (int)host_len, hp, eff_port);
+            if (nb <= 0 || (size_t)nb >= base_cap) return -1;
+
+            int nd;
+            if (need_relay) {
+                if (combined[0]) {
+                    nd = snprintf(out_remote_dir, dir_cap, "/__zve10/%s/%s/%s",
+                                  zvp_share_ftp_dest_slug(dest),
+                                  zvp_share_ftp_wm_style_slug(st),
+                                  combined);
+                } else {
+                    nd = snprintf(out_remote_dir, dir_cap, "/__zve10/%s/%s",
+                                  zvp_share_ftp_dest_slug(dest),
+                                  zvp_share_ftp_wm_style_slug(st));
+                }
+            } else {
+                nd = combined[0]
+                    ? snprintf(out_remote_dir, dir_cap, "/%s", combined)
+                    : snprintf(out_remote_dir, dir_cap, "/");
+            }
+            return (nd > 0 && (size_t)nd < dir_cap) ? 0 : -1;
+        }
+    }
+
+    int nb = snprintf(out_base_url, base_cap, "%s", norm_base);
+    int nd = clean_rdir[0]
+        ? snprintf(out_remote_dir, dir_cap, "/%s", clean_rdir)
+        : snprintf(out_remote_dir, dir_cap, "/");
+    return (nb > 0 && (size_t)nb < base_cap && nd > 0 && (size_t)nd < dir_cap) ? 0 : -1;
+}
+
+int zvp_share_build_ftp_url(const zvp_share_config_t *cfg, const char *filename,
+                            char *out_url, size_t cap)
+{
+    if (!cfg || !filename || !filename[0] || !out_url || cap < 24u) return -1;
+    char eff_base[160];
+    char eff_dir[192];
+    if (zvp_share_resolve_ftp_target(cfg, eff_base, sizeof(eff_base), eff_dir, sizeof(eff_dir)) != 0) {
+        return -1;
+    }
+
+    const char *rdir = eff_dir;
+    while (*rdir == '/') rdir++;
+    char clean_dir[192];
     snprintf(clean_dir, sizeof(clean_dir), "%s", rdir);
     size_t dlen = strlen(clean_dir);
     while (dlen > 0u && (clean_dir[dlen - 1u] == '/' || clean_dir[dlen - 1u] == ' ')) {
@@ -1251,9 +1389,9 @@ int zvp_share_build_ftp_url(const zvp_share_config_t *cfg, const char *filename,
 
     int n;
     if (clean_dir[0]) {
-        n = snprintf(out_url, cap, "%s/%s/%s", norm_base, clean_dir, esc_name);
+        n = snprintf(out_url, cap, "%s/%s/%s", eff_base, clean_dir, esc_name);
     } else {
-        n = snprintf(out_url, cap, "%s/%s", norm_base, esc_name);
+        n = snprintf(out_url, cap, "%s/%s", eff_base, esc_name);
     }
     return (n > 0 && (size_t)n < cap) ? 0 : -1;
 }
@@ -1309,41 +1447,38 @@ int zvp_share_toggle_ftp_auto(zvp_share_ctx_t *ctx)
 
 bool zvp_share_is_ftp_watermark_on(const zvp_share_ctx_t *ctx)
 {
-    if (!ctx || strncmp(ctx->cfg.ftp_url, "ftp://", 6) != 0) return false;
-    const char *host = ctx->cfg.ftp_url + 6;
-    const char *slash = strchr(host, '/');
-    const char *colon = strchr(host, ':');
-    if (!colon || (slash && colon > slash)) return false;
-    int port = atoi(colon + 1);
-    return port == 5225;
+    if (!ctx) return false;
+    return ctx->cfg.ftp_wm_style != ZVP_FTP_WM_OFF;
 }
 
 int zvp_share_toggle_ftp_watermark(zvp_share_ctx_t *ctx)
 {
-    if (!ctx || strncmp(ctx->cfg.ftp_url, "ftp://", 6) != 0) return -1;
-    const char *host = ctx->cfg.ftp_url + 6;
-    if (!host[0]) return -1;
-    const char *slash = strchr(host, '/');
-    const char *colon = strchr(host, ':');
-    const char *tail = slash ? slash : "";
+    if (!ctx) return -1;
+    ctx->cfg.ftp_wm_style = (ctx->cfg.ftp_wm_style == ZVP_FTP_WM_OFF)
+        ? ZVP_FTP_WM_CORNER
+        : ZVP_FTP_WM_OFF;
+    ctx->config_dirty = true;
+    (void)zvp_share_save_config(ctx);
+    return 0;
+}
 
-    size_t host_len = 0u;
-    int cur_port = 5221;
-    if (colon && (!slash || colon < slash)) {
-        host_len = (size_t)(colon - host);
-        cur_port = atoi(colon + 1);
-    } else {
-        host_len = slash ? (size_t)(slash - host) : strlen(host);
-    }
-    if (host_len == 0u || host_len >= 96u) return -1;
+int zvp_share_cycle_ftp_dest(zvp_share_ctx_t *ctx, int delta)
+{
+    if (!ctx) return -1;
+    int cur = (int)(ctx->cfg.ftp_dest % ZVP_FTP_DEST_COUNT);
+    int step = (delta < 0) ? -1 : 1;
+    ctx->cfg.ftp_dest = (uint8_t)((cur + step + (int)ZVP_FTP_DEST_COUNT) % (int)ZVP_FTP_DEST_COUNT);
+    ctx->config_dirty = true;
+    (void)zvp_share_save_config(ctx);
+    return 0;
+}
 
-    int next_port = (cur_port == 5225) ? 5221 : 5225;
-    char new_url[sizeof(ctx->cfg.ftp_url)];
-    int n = snprintf(new_url, sizeof(new_url), "ftp://%.*s:%d%s",
-                     (int)host_len, host, next_port, tail);
-    if (n <= 0 || (size_t)n >= sizeof(new_url)) return -1;
-
-    snprintf(ctx->cfg.ftp_url, sizeof(ctx->cfg.ftp_url), "%s", new_url);
+int zvp_share_cycle_ftp_wm_style(zvp_share_ctx_t *ctx, int delta)
+{
+    if (!ctx) return -1;
+    int cur = (int)(ctx->cfg.ftp_wm_style % ZVP_FTP_WM_COUNT);
+    int step = (delta < 0) ? -1 : 1;
+    ctx->cfg.ftp_wm_style = (uint8_t)((cur + step + (int)ZVP_FTP_WM_COUNT) % (int)ZVP_FTP_WM_COUNT);
     ctx->config_dirty = true;
     (void)zvp_share_save_config(ctx);
     return 0;

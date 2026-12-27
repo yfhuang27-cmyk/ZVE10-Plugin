@@ -720,8 +720,16 @@ static void reset_curl_handle(ftp_worker_state_t *ws)
 
 static CURL *acquire_reusable_curl(ftp_worker_state_t *ws, const zvp_share_config_t *cfg, bool use_epsv)
 {
+    char eff_base[160];
+    char eff_dir[192];
+    char eff_key[256];
+    if (zvp_share_resolve_ftp_target(cfg, eff_base, sizeof(eff_base), eff_dir, sizeof(eff_dir)) == 0) {
+        snprintf(eff_key, sizeof(eff_key), "%s%s", eff_base, eff_dir);
+    } else {
+        snprintf(eff_key, sizeof(eff_key), "%s", cfg->ftp_url);
+    }
     bool need_reset = (!ws->curl) ||
-                      (strcmp(ws->last_url, cfg->ftp_url) != 0) ||
+                      (strcmp(ws->last_url, eff_key) != 0) ||
                       (strcmp(ws->last_user, cfg->ftp_user) != 0) ||
                       (strcmp(ws->last_pass, cfg->ftp_pass) != 0) ||
                       (ws->last_epsv != use_epsv);
@@ -729,7 +737,7 @@ static CURL *acquire_reusable_curl(ftp_worker_state_t *ws, const zvp_share_confi
         reset_curl_handle(ws);
         ws->curl = s_curl_easy_init();
         if (!ws->curl) return NULL;
-        snprintf(ws->last_url, sizeof(ws->last_url), "%s", cfg->ftp_url);
+        snprintf(ws->last_url, sizeof(ws->last_url), "%s", eff_key);
         snprintf(ws->last_user, sizeof(ws->last_user), "%s", cfg->ftp_user);
         snprintf(ws->last_pass, sizeof(ws->last_pass), "%s", cfg->ftp_pass);
         ws->last_epsv = use_epsv;
@@ -778,8 +786,14 @@ static void zc_close_ctrl(ftp_worker_state_t *ws)
 static int zc_parse_ftp_url(const zvp_share_config_t *cfg, uint32_t *out_ip, uint16_t *out_port,
                             char *out_dir, size_t dir_cap)
 {
-    if (!cfg || strncmp(cfg->ftp_url, "ftp://", 6) != 0) return -1;
-    const char *p = cfg->ftp_url + 6;
+    if (!cfg) return -1;
+    char eff_base[160];
+    char eff_dir[192];
+    if (zvp_share_resolve_ftp_target(cfg, eff_base, sizeof(eff_base), eff_dir, sizeof(eff_dir)) != 0) {
+        return -1;
+    }
+    if (strncmp(eff_base, "ftp://", 6) != 0) return -1;
+    const char *p = eff_base + 6;
     const char *slash = strchr(p, '/');
     const char *host_end = slash ? slash : (p + strlen(p));
     char hostport[128];
@@ -806,30 +820,7 @@ static int zc_parse_ftp_url(const zvp_share_config_t *cfg, uint32_t *out_ip, uin
     in_addr_t addr = inet_addr(host);
     if (addr == (in_addr_t)INADDR_NONE) return -1;
 
-    char url_path[128];
-    if (slash) {
-        snprintf(url_path, sizeof(url_path), "%s", slash);
-    } else {
-        url_path[0] = '\0';
-    }
-    while (url_path[0]) {
-        size_t l = strlen(url_path);
-        if (l > 1u && url_path[l - 1u] == '/') url_path[l - 1u] = '\0';
-        else break;
-    }
-    const char *rdir = cfg->ftp_remote_dir;
-    while (rdir && *rdir == '/') rdir++;
-    if (rdir && rdir[0]) {
-        if (url_path[0] && strcmp(url_path, "/") != 0) {
-            snprintf(out_dir, dir_cap, "%s/%s", url_path, rdir);
-        } else {
-            snprintf(out_dir, dir_cap, "/%s", rdir);
-        }
-    } else if (url_path[0]) {
-        snprintf(out_dir, dir_cap, "%s", url_path);
-    } else {
-        snprintf(out_dir, dir_cap, "/");
-    }
+    snprintf(out_dir, dir_cap, "%s", eff_dir[0] ? eff_dir : "/");
     size_t dl = strlen(out_dir);
     while (dl > 1u && out_dir[dl - 1u] == '/') {
         out_dir[--dl] = '\0';

@@ -36,13 +36,31 @@ typedef enum {
     ZVP_MEDIA_MP4 = 3
 } zvp_share_media_kind_t;
 
+typedef enum {
+    ZVP_FTP_DEST_NETDISK = 0,
+    ZVP_FTP_DEST_PHONE   = 1,
+    ZVP_FTP_DEST_BOTH    = 2,
+    ZVP_FTP_DEST_COUNT   = 3
+} zvp_ftp_dest_t;
+
+typedef enum {
+    ZVP_FTP_WM_OFF        = 0,
+    ZVP_FTP_WM_CORNER     = 1,
+    ZVP_FTP_WM_CORNER_BR  = 2,
+    ZVP_FTP_WM_FRAME      = 3,
+    ZVP_FTP_WM_FRAME_EXIF = 4,
+    ZVP_FTP_WM_FRAME_DARK = 5,
+    ZVP_FTP_WM_GLASS      = 6,
+    ZVP_FTP_WM_COUNT      = 7
+} zvp_ftp_wm_style_t;
+
 typedef struct zvp_share_config {
     uint8_t  wifi_mode;       /* zvp_share_wifi_mode_t: AP / STA */
     uint8_t  ap_channel;      /* 默认 36 (5180 MHz) */
     uint8_t  ftp_enabled;
     uint8_t  ftp_auto_push;
     uint8_t  ftp_include_raw;
-    uint8_t  reserved;
+    uint8_t  ftp_dest;        /* zvp_ftp_dest_t: 0=netdisk 1=phone 2=both */
     uint16_t http_port;       /* 默认 8080 */
     char     ap_ssid[33];
     char     ap_pass[65];
@@ -52,6 +70,7 @@ typedef struct zvp_share_config {
     char     ftp_user[48];
     char     ftp_pass[48];
     char     ftp_remote_dir[96];
+    uint8_t  ftp_wm_style;    /* zvp_ftp_wm_style_t: 0=off .. 6=glass */
 } zvp_share_config_t;
 
 typedef struct zvp_share_media_item {
@@ -234,8 +253,15 @@ int    zvp_share_build_ftp_url(const zvp_share_config_t *cfg, const char *filena
                                char *out_url, size_t cap);
 size_t zvp_share_build_ftp_status_json(const zvp_share_ctx_t *ctx, char *out_buf, size_t cap);
 int    zvp_share_toggle_ftp_auto(zvp_share_ctx_t *ctx);
+int    zvp_share_resolve_ftp_target(const zvp_share_config_t *cfg,
+                                    char *out_base_url, size_t base_cap,
+                                    char *out_remote_dir, size_t dir_cap);
 bool   zvp_share_is_ftp_watermark_on(const zvp_share_ctx_t *ctx);
 int    zvp_share_toggle_ftp_watermark(zvp_share_ctx_t *ctx);
+int    zvp_share_cycle_ftp_dest(zvp_share_ctx_t *ctx, int delta);
+int    zvp_share_cycle_ftp_wm_style(zvp_share_ctx_t *ctx, int delta);
+const char *zvp_share_ftp_dest_slug(uint8_t dest);
+const char *zvp_share_ftp_wm_style_slug(uint8_t style);
 int    zvp_share_trigger_ftp_push(zvp_share_ctx_t *ctx);
 
 /* 传输优化辅助：ETag 指纹与综合状态 JSON */

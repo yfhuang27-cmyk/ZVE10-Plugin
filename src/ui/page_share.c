@@ -44,6 +44,8 @@ typedef struct zvp_share_ui_ctx {
 
     lv_obj_t *btn_ftp_auto;
     lv_obj_t *lbl_ftp_auto_val;
+    lv_obj_t *btn_ftp_dest;
+    lv_obj_t *lbl_ftp_dest_val;
     lv_obj_t *btn_ftp_wm;
     lv_obj_t *lbl_ftp_wm_val;
 
@@ -755,14 +757,30 @@ static void on_ftp_auto_clicked(lv_event_t *e)
     zvp_ui_refresh(&rt->ui);
 }
 
+static void on_ftp_dest_clicked(lv_event_t *e)
+{
+    (void)e;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (!rt) return;
+    zvp_ui_set_focus_obj(&rt->ui, s_sh.btn_ftp_dest);
+    if (zvp_share_cycle_ftp_dest(&rt->share, 1) == 0) {
+        zvp_logf("[share] ftp dest -> %s (wm=%s)",
+                 zvp_share_ftp_dest_slug(rt->share.cfg.ftp_dest),
+                 zvp_share_ftp_wm_style_slug(rt->share.cfg.ftp_wm_style));
+    }
+    zvp_ui_refresh(&rt->ui);
+}
+
 static void on_ftp_wm_clicked(lv_event_t *e)
 {
     (void)e;
     zvp_runtime_t *rt = zvp_runtime_get();
     if (!rt) return;
     zvp_ui_set_focus_obj(&rt->ui, s_sh.btn_ftp_wm);
-    if (zvp_share_toggle_ftp_watermark(&rt->share) == 0) {
-        zvp_logf("[share] wm port toggle -> %s", rt->share.cfg.ftp_url);
+    if (zvp_share_cycle_ftp_wm_style(&rt->share, 1) == 0) {
+        zvp_logf("[share] wm style -> %s (dest=%s)",
+                 zvp_share_ftp_wm_style_slug(rt->share.cfg.ftp_wm_style),
+                 zvp_share_ftp_dest_slug(rt->share.cfg.ftp_dest));
     }
     zvp_ui_refresh(&rt->ui);
 }
@@ -796,12 +814,12 @@ static lv_obj_t *make_tile(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, in
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *lt = zvp_ui_make_label(b, title, &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(lt, 12, 10);
+    lv_obj_set_pos(lt, 12, 6);
     lv_obj_set_width(lt, w - 24);
     lv_label_set_long_mode(lt, LV_LABEL_LONG_CLIP);
 
     lv_obj_t *lv = zvp_ui_make_label(b, "", &zvp_font_zh20, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lv, 12, 34);
+    lv_obj_set_pos(lv, 12, 28);
     lv_obj_set_width(lv, w - 24);
     lv_label_set_long_mode(lv, LV_LABEL_LONG_CLIP);
     *out_val = lv;
@@ -860,47 +878,52 @@ void zvp_ui_share_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
 
     (void)zvp_ui_make_divider(win, 16, 49, 608, 1, ZVP_UI_OPA_B1_DIVIDER);
 
-    /* 状态概览卡片 (16, 58, 608x66) */
-    lv_obj_t *st_card = zvp_ui_make_panel(win, 16, 58, 608, 66, LV_OPA_COVER);
+    /* 状态概览卡片 (16, 55, 608x58) */
+    lv_obj_t *st_card = zvp_ui_make_panel(win, 16, 55, 608, 58, LV_OPA_COVER);
     lv_obj_set_style_bg_color(st_card, ZVP_COLOR_M1_CARD, 0);
     lv_obj_clear_flag(st_card, LV_OBJ_FLAG_CLICKABLE);
 
     s_sh.lbl_status = zvp_ui_make_label(st_card, "", &zvp_font_zh20, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(s_sh.lbl_status, 14, 9);
+    lv_obj_set_pos(s_sh.lbl_status, 14, 6);
     lv_obj_set_width(s_sh.lbl_status, 580);
     lv_label_set_long_mode(s_sh.lbl_status, LV_LABEL_LONG_CLIP);
 
     s_sh.lbl_metrics = zvp_ui_make_label(st_card, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(s_sh.lbl_metrics, 14, 38);
+    lv_obj_set_pos(s_sh.lbl_metrics, 14, 32);
     lv_obj_set_width(s_sh.lbl_metrics, 580);
     lv_label_set_long_mode(s_sh.lbl_metrics, LV_LABEL_LONG_CLIP);
 
-    /* 行 1 (y=134, h=70): Wi-Fi 模式 / 选路由器 / 热点信道 */
-    s_sh.btn_wifi_mode = make_tile(win, 16, 134, 196, 70,
+    /* 行 1 (y=120, h=56): Wi-Fi 模式 / 选路由器 / 热点信道 */
+    s_sh.btn_wifi_mode = make_tile(win, 16, 120, 196, 56,
                                    ZVP_TR("Wi-Fi 模式", "Wi-Fi Mode", "Chế độ Wi-Fi", "Wi-Fiモード", "โหมด Wi-Fi", "Mode Wi-Fi", "Wi-Fi 模式"),
                                    on_wifi_mode_clicked, &s_sh.lbl_wifi_mode_val);
-    s_sh.btn_router    = make_tile(win, 222, 134, 196, 70,
+    s_sh.btn_router    = make_tile(win, 222, 120, 196, 56,
                                    ZVP_TR("连接路由器 (STA)", "Router Wi-Fi", "Chọn Router", "ルーター接続", "เชื่อมต่อเราเตอร์", "Wi-Fi Router", "連線路由器 (STA)"),
                                    on_router_clicked, &s_sh.lbl_router_val);
-    s_sh.btn_channel   = make_tile(win, 428, 134, 196, 70,
+    s_sh.btn_channel   = make_tile(win, 428, 120, 196, 56,
                                    ZVP_TR("热点信道", "AP Channel", "Kênh AP", "APチャンネル", "ช่องสัญญาณ AP", "Kanal AP", "熱點通道"),
                                    on_channel_clicked, &s_sh.lbl_channel_val);
 
-    /* 行 2 (y=212, h=70): 网页快传码 / FTP 自动推 / 上传标记(水印端口 5221↔5225)（对称三列） */
-    s_sh.btn_qr        = make_tile(win, 16, 212, 196, 70,
+    /* 行 2 (y=183, h=56): 网页快传码 / FTP 自动推 / 传图路径（对称三列） */
+    s_sh.btn_qr        = make_tile(win, 16, 183, 196, 56,
                                    ZVP_TR("网页快传码", "QR Connect", "Mã QR Web", "QR接続", "คิวอาร์โค้ด", "Koneksi QR", "網頁快傳碼"),
                                    on_qr_clicked, &s_sh.lbl_qr_val);
-    s_sh.btn_ftp_auto  = make_tile(win, 222, 212, 196, 70,
+    s_sh.btn_ftp_auto  = make_tile(win, 222, 183, 196, 56,
                                    ZVP_TR("FTP 边拍边推", "FTP Auto", "FTP tự động", "FTP自動送信", "FTP ส่งอัตโนมัติ", "FTP Oto", "FTP 邊拍邊推"),
                                    on_ftp_auto_clicked, &s_sh.lbl_ftp_auto_val);
-    s_sh.btn_ftp_wm    = make_tile(win, 428, 212, 196, 70,
-                                   ZVP_TR("上传标记 (WM)", "Watermark (WM)", "Đóng dấu (WM)", "透かし (WM)", "ลายน้ำ (WM)", "Watermark (WM)", "上傳標記 (WM)"),
+    s_sh.btn_ftp_dest  = make_tile(win, 428, 183, 196, 56,
+                                   ZVP_TR("传图路径", "FTP Dest", "Đích FTP", "送信先", "ปลายทาง FTP", "Tujuan FTP", "傳圖路徑"),
+                                   on_ftp_dest_clicked, &s_sh.lbl_ftp_dest_val);
+
+    /* 行 3 (y=246, h=56): 通栏标记样式选择（原图 / 无框居中 / 无框右下 / 白框 / 徕卡参数 / 黑框胶片 / 柔光虚化） */
+    s_sh.btn_ftp_wm    = make_tile(win, 16, 246, 608, 56,
+                                   ZVP_TR("标记样式 (WM · 点击切换)", "Watermark Style (WM · Tap)", "Kiểu đóng dấu (WM)", "透かしスタイル (WM)", "สไตล์ลายน้ำ (WM)", "Gaya Watermark (WM)", "標記樣式 (WM · 點擊切換)"),
                                    on_ftp_wm_clicked, &s_sh.lbl_ftp_wm_val);
 
-    /* 行 3 (y=290, h=68): 通栏立即推图 */
+    /* 行 4 (y=309, h=56): 通栏立即推图 */
     s_sh.btn_ftp_push = lv_button_create(win);
-    lv_obj_set_pos(s_sh.btn_ftp_push, 16, 290);
-    lv_obj_set_size(s_sh.btn_ftp_push, 608, 68);
+    lv_obj_set_pos(s_sh.btn_ftp_push, 16, 309);
+    lv_obj_set_size(s_sh.btn_ftp_push, 608, 56);
     zvp_ui_style_m1_card(s_sh.btn_ftp_push, false);
     lv_obj_add_event_cb(s_sh.btn_ftp_push, on_ftp_push_clicked, LV_EVENT_CLICKED, NULL);
 
@@ -911,10 +934,10 @@ void zvp_ui_share_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
                                               "未送信写真を今すぐFTPへ送信",
                                               "ส่งภาพที่รออยู่ไป FTP ทันที", "Kirim Foto Tertunda ke FTP", "立即推送待傳照片到 FTP 伺服器"),
                                        &zvp_font_zh20, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lf_t, 16, 10);
+    lv_obj_set_pos(lf_t, 16, 6);
     s_sh.lbl_ftp_push_title = lf_t;
     s_sh.lbl_ftp_push_val = zvp_ui_make_label(s_sh.btn_ftp_push, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(s_sh.lbl_ftp_push_val, 16, 39);
+    lv_obj_set_pos(s_sh.lbl_ftp_push_val, 16, 30);
     lv_obj_set_width(s_sh.lbl_ftp_push_val, 576);
     lv_label_set_long_mode(s_sh.lbl_ftp_push_val, LV_LABEL_LONG_CLIP);
 }
@@ -1047,15 +1070,56 @@ void zvp_ui_share_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         ftp_auto ? ZVP_TR("自动开启", "Auto ON", "Tự động bật", "自動オン", "อัตโนมัติเปิด", "Oto ON", "自動開啟")
                  : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉"));
 
+    if (s_sh.btn_ftp_dest && s_sh.lbl_ftp_dest_val) {
+        bool has_ftp = (strncmp(sh->cfg.ftp_url, "ftp://", 6) == 0);
+        bool relay_on = has_ftp && (sh->cfg.ftp_dest != ZVP_FTP_DEST_NETDISK || sh->cfg.ftp_wm_style != ZVP_FTP_WM_OFF);
+        zvp_ui_set_m1_card_active(s_sh.btn_ftp_dest, sh->cfg.ftp_dest != ZVP_FTP_DEST_NETDISK);
+        const char *d_lbl = ZVP_TR("网盘 :5221", "Cloud :5221", "Cloud :5221", "クラウド :5221", "คลาวด์ :5221", "Cloud :5221", "網盤 :5221");
+        if (!has_ftp) {
+            d_lbl = ZVP_TR("未配置 FTP", "No FTP URL", "Chưa có FTP", "FTP未設定", "ยังไม่ตั้ง FTP", "Belum ada FTP", "未配置 FTP");
+        } else if (sh->cfg.ftp_dest == ZVP_FTP_DEST_PHONE) {
+            d_lbl = ZVP_TR("手机相册", "Phone Album", "Album ĐT", "スマホ写真", "อัลบั้มมือถือ", "Album HP", "手機相冊");
+        } else if (sh->cfg.ftp_dest == ZVP_FTP_DEST_BOTH) {
+            d_lbl = ZVP_TR("网盘+相册", "Both", "Cả hai", "両方保存", "ทั้งสอง", "Keduanya", "網盤+相冊");
+        } else if (relay_on) {
+            d_lbl = ZVP_TR("网盘 :5225", "Cloud :5225", "Cloud :5225", "クラウド :5225", "คลาวด์ :5225", "Cloud :5225", "網盤 :5225");
+        }
+        zvp_ui_set_label_if_changed(s_sh.lbl_ftp_dest_val, d_lbl);
+    }
+
     if (s_sh.btn_ftp_wm && s_sh.lbl_ftp_wm_val) {
         bool has_ftp = (strncmp(sh->cfg.ftp_url, "ftp://", 6) == 0);
-        bool wm_on = has_ftp && zvp_share_is_ftp_watermark_on(sh);
+        bool wm_on = has_ftp && (sh->cfg.ftp_wm_style != ZVP_FTP_WM_OFF);
         zvp_ui_set_m1_card_active(s_sh.btn_ftp_wm, wm_on);
-        zvp_ui_set_label_if_changed(
-            s_sh.lbl_ftp_wm_val,
-            !has_ftp ? ZVP_TR("未配置 FTP", "No FTP URL", "Chưa có FTP", "FTP未設定", "ยังไม่ตั้ง FTP", "Belum ada FTP", "未配置 FTP")
-                     : (wm_on ? ZVP_TR("已开启 :5225", "ON :5225", "Bật :5225", "ON :5225", "เปิด :5225", "ON :5225", "已開啟 :5225")
-                              : ZVP_TR("原图 :5221", "Raw :5221", "Gốc :5221", "原画 :5221", "ต้นฉบับ :5221", "Asli :5221", "原圖 :5221")));
+        static const char *const k_wm_labels[ZVP_FTP_WM_COUNT] = {
+            "原图 · 关闭标记",
+            "无框 · 底中 (默认)",
+            "无框 · 右下",
+            "白框 · 纯享",
+            "白框 · 参数 (徕卡)",
+            "黑框 · 胶片参数",
+            "柔光虚化 · 参数框"
+        };
+        static const char *const k_wm_labels_en[ZVP_FTP_WM_COUNT] = {
+            "Original · Watermark OFF",
+            "Frameless · Bottom Center (Default)",
+            "Frameless · Bottom Right",
+            "White Frame · Clean",
+            "White Frame · Leica EXIF",
+            "Dark Frame · Film EXIF",
+            "Frosted Blur · EXIF Card"
+        };
+        uint8_t idx = (sh->cfg.ftp_wm_style < ZVP_FTP_WM_COUNT) ? sh->cfg.ftp_wm_style : 0u;
+        char wline[96];
+        if (!has_ftp) {
+            snprintf(wline, sizeof(wline), "%s",
+                     ZVP_TR("未配置 FTP 地址", "No FTP URL configured", "Chưa có FTP", "FTP未設定", "ยังไม่ตั้ง FTP", "Belum ada FTP", "未配置 FTP 地址"));
+        } else {
+            snprintf(wline, sizeof(wline), "%s   (%u/%u)",
+                     ZVP_TR(k_wm_labels[idx], k_wm_labels_en[idx], k_wm_labels_en[idx], k_wm_labels_en[idx], k_wm_labels_en[idx], k_wm_labels_en[idx], k_wm_labels[idx]),
+                     (unsigned)(idx + 1u), (unsigned)ZVP_FTP_WM_COUNT);
+        }
+        zvp_ui_set_label_if_changed(s_sh.lbl_ftp_wm_val, wline);
     }
 
     if (s_sh.lbl_ftp_push_title) {
@@ -1182,7 +1246,7 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_toggle);
         else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_wifi_mode);
         else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_channel);
-        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
+        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_auto);
         else if (act_mask & ZVP_ACT_NAV_ENTER) share_open_ap_modal(ui, rt);
         return true;
     }
@@ -1190,7 +1254,7 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_toggle);
         else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_router);
         else if (act_mask & ZVP_ACT_DIAL_NEXT) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
-        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_wm);
+        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_dest);
         else if (act_mask & ZVP_ACT_NAV_ENTER) on_channel_clicked(NULL);
         return true;
     }
@@ -1198,7 +1262,7 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_wifi_mode);
         else if (act_mask & ZVP_ACT_NAV_LEFT) { if (s_sh.on_back) s_sh.on_back(ui); }
         else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_auto);
-        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
+        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_wm);
         else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_channel);
         else if (act_mask & ZVP_ACT_NAV_ENTER) share_open_qr_modal(ui, rt);
         return true;
@@ -1206,20 +1270,28 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
     if (cur == s_sh.btn_ftp_auto) {
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_router);
         else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
-        else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_wm);
-        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
+        else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_dest);
+        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_wm);
         else if (act_mask & ZVP_ACT_NAV_ENTER) on_ftp_auto_clicked(NULL);
         return true;
     }
-    if (cur == s_sh.btn_ftp_wm) {
+    if (cur == s_sh.btn_ftp_dest) {
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_channel);
         else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_auto);
+        else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_wm);
+        else if (act_mask & ZVP_ACT_NAV_ENTER) on_ftp_dest_clicked(NULL);
+        return true;
+    }
+    if (cur == s_sh.btn_ftp_wm) {
+        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_dest);
+        else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_dest);
         else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
-        else if (act_mask & ZVP_ACT_NAV_ENTER) on_ftp_wm_clicked(NULL);
+        else if (act_mask & ZVP_ACT_NAV_LEFT) { if (s_sh.on_back) s_sh.on_back(ui); }
+        else if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_RIGHT)) on_ftp_wm_clicked(NULL);
         return true;
     }
     if (cur == s_sh.btn_ftp_push) {
-        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
+        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_wm);
         else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_wm);
         else if (act_mask & ZVP_ACT_DIAL_NEXT) zvp_ui_set_focus_obj(ui, s_sh.btn_back);
         else if (act_mask & ZVP_ACT_NAV_LEFT) { if (s_sh.on_back) s_sh.on_back(ui); }
