@@ -791,18 +791,23 @@ static void on_ftp_wm_clicked(lv_event_t *e)
     step_ftp_wm(zvp_runtime_get(), 1);
 }
 
-static void on_ftp_live_clicked(lv_event_t *e)
+static void step_ftp_live(zvp_runtime_t *rt, int delta)
 {
-    (void)e;
-    zvp_runtime_t *rt = zvp_runtime_get();
     if (!rt) return;
     zvp_ui_set_focus_obj(&rt->ui, s_sh.btn_ftp_live);
-    if (zvp_share_toggle_ftp_live_video(&rt->share) == 0) {
-        zvp_logf("[share] ftp live_video -> %u (dest=%s)",
+    if (zvp_share_cycle_ftp_live_video(&rt->share, delta) == 0) {
+        zvp_logf("[share] ftp live_video -> %u (%s, dest=%s)",
                  (unsigned)rt->share.cfg.ftp_live_video,
+                 zvp_share_ftp_live_mode_slug(rt->share.cfg.ftp_live_video),
                  zvp_share_ftp_dest_slug(rt->share.cfg.ftp_dest));
     }
     zvp_ui_refresh(&rt->ui);
+}
+
+static void on_ftp_live_clicked(lv_event_t *e)
+{
+    (void)e;
+    step_ftp_live(zvp_runtime_get(), 1);
 }
 
 static void on_ftp_push_clicked(lv_event_t *e)
@@ -1146,14 +1151,26 @@ void zvp_ui_share_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     }
 
     if (s_sh.btn_ftp_live && s_sh.lbl_ftp_live_val) {
-        bool live_on = (sh->cfg.ftp_live_video != 0u);
+        static const char *k_live_zh[ZVP_FTP_LIVE_COUNT] = {
+            "关闭 · 仅传照片",
+            "仅实况 · <=200MB",
+            "双导出 · 实况+原片",
+            "仅原片 · <=200MB"
+        };
+        static const char *k_live_en[ZVP_FTP_LIVE_COUNT] = {
+            "OFF (Photos only)",
+            "Live Only (<=200MB)",
+            "Both (Live + Raw)",
+            "Raw MP4 Only"
+        };
+        uint8_t lm = (sh->cfg.ftp_live_video < ZVP_FTP_LIVE_COUNT) ? sh->cfg.ftp_live_video : 0u;
+        bool live_on = (lm != ZVP_FTP_LIVE_OFF);
         bool need_phone = live_on && (sh->cfg.ftp_dest == ZVP_FTP_DEST_NETDISK);
         zvp_ui_set_m1_card_active(s_sh.btn_ftp_live, live_on && !need_phone);
         zvp_ui_set_label_if_changed(
             s_sh.lbl_ftp_live_val,
-            !live_on ? ZVP_TR("关闭 · 仅传照片", "OFF (Photos only)", "Tắt (Chỉ ảnh)", "無効 (写真のみ)", "ปิด (เฉพาะรูป)", "OFF (Foto saja)", "關閉 · 僅傳照片")
-                     : (need_phone ? ZVP_TR("需选相册/双存", "Need Phone/Both", "Cần Album/Cả2", "写真保存必須", "เลือกมือถือ/คู่", "Pilih HP/Keduanya", "需選相冊/雙存")
-                                   : ZVP_TR("<=200MB 自动", "<=200MB Auto", "<=200MB Tựđộng", "<=200MB 自動", "<=200MB อัตโนมัติ", "<=200MB Oto", "<=200MB 自動")));
+            need_phone ? ZVP_TR("需选相册/双存", "Need Phone/Both", "Cần Album/Cả2", "写真保存必須", "เลือกมือถือ/คู่", "Pilih HP/Keduanya", "需選相冊/雙存")
+                       : ZVP_TR(k_live_zh[lm], k_live_en[lm], k_live_en[lm], k_live_en[lm], k_live_en[lm], k_live_en[lm], k_live_zh[lm]));
     }
 
     if (s_sh.lbl_ftp_push_title) {
@@ -1327,9 +1344,10 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
     }
     if (cur == s_sh.btn_ftp_live) {
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_dest);
-        else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_wm);
+        else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_wm);
         else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
-        else if (act_mask & ZVP_ACT_NAV_ENTER) on_ftp_live_clicked(NULL);
+        else if (act_mask & ZVP_ACT_NAV_LEFT) step_ftp_live(rt, -1);
+        else if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_RIGHT)) step_ftp_live(rt, 1);
         return true;
     }
     if (cur == s_sh.btn_ftp_push) {

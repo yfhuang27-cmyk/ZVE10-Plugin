@@ -55,6 +55,14 @@ typedef enum {
     ZVP_FTP_WM_COUNT      = 7
 } zvp_ftp_wm_style_t;
 
+typedef enum {
+    ZVP_FTP_LIVE_OFF  = 0,  /* 关闭 · 仅传照片 */
+    ZVP_FTP_LIVE_ONLY = 1,  /* 仅实况 (4K MVIMG) */
+    ZVP_FTP_LIVE_BOTH = 2,  /* 双导出 (4K实况 + rtmd 原片) */
+    ZVP_FTP_LIVE_RAW  = 3,  /* 仅原片 (保留 rtmd 给 Gyroflow) */
+    ZVP_FTP_LIVE_COUNT = 4
+} zvp_ftp_live_mode_t;
+
 typedef struct zvp_share_config {
     uint8_t  wifi_mode;       /* zvp_share_wifi_mode_t: AP / STA */
     uint8_t  ap_channel;      /* 默认 36 (5180 MHz) */
@@ -72,7 +80,7 @@ typedef struct zvp_share_config {
     char     ftp_pass[48];
     char     ftp_remote_dir[96];
     uint8_t  ftp_wm_style;    /* zvp_ftp_wm_style_t: 0=off .. 6=glass */
-    uint8_t  ftp_live_video;  /* 0=off, 1=auto-push <=64MB MP4 to relay for Live Photo conversion */
+    uint8_t  ftp_live_video;  /* zvp_ftp_live_mode_t: 0=off, 1=live only, 2=both (live+raw), 3=raw only */
 } zvp_share_config_t;
 
 typedef struct zvp_share_media_item {
@@ -256,6 +264,8 @@ int    zvp_share_build_ftp_url(const zvp_share_config_t *cfg, const char *filena
 size_t zvp_share_build_ftp_status_json(const zvp_share_ctx_t *ctx, char *out_buf, size_t cap);
 int    zvp_share_toggle_ftp_auto(zvp_share_ctx_t *ctx);
 int    zvp_share_toggle_ftp_live_video(zvp_share_ctx_t *ctx);
+int    zvp_share_cycle_ftp_live_video(zvp_share_ctx_t *ctx, int delta);
+const char *zvp_share_ftp_live_mode_slug(uint8_t mode);
 int    zvp_share_resolve_ftp_target(const zvp_share_config_t *cfg,
                                     char *out_base_url, size_t base_cap,
                                     char *out_remote_dir, size_t dir_cap);

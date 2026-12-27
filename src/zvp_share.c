@@ -317,7 +317,10 @@ int zvp_share_config_parse_ini(zvp_share_config_t *cfg, const char *ini_text, si
                 has_wm_key = true;
             }
         } else if (strcmp(key, "ftp_live_video") == 0) {
-            tmp.ftp_live_video = (atoi(val) != 0) ? 1u : 0u;
+            int lm = atoi(val);
+            if (lm < 0) lm = 0;
+            if (lm >= (int)ZVP_FTP_LIVE_COUNT) lm = (int)ZVP_FTP_LIVE_ONLY;
+            tmp.ftp_live_video = (uint8_t)lm;
         } else if (strcmp(key, "ftp_url") == 0) {
             copy_sanitized_line(tmp.ftp_url, sizeof(tmp.ftp_url), val);
         } else if (strcmp(key, "ftp_user") == 0) {
@@ -1209,7 +1212,9 @@ int zvp_share_apply_config_json(zvp_share_ctx_t *ctx, const char *json, size_t l
         tmp.ftp_wm_style = (uint8_t)iv;
     }
     if (extract_json_int_field(json, len, "ftp_live_video", &iv)) {
-        tmp.ftp_live_video = iv ? 1u : 0u;
+        if (iv < 0) iv = 0;
+        if (iv >= (int)ZVP_FTP_LIVE_COUNT) iv = (int)ZVP_FTP_LIVE_ONLY;
+        tmp.ftp_live_video = (uint8_t)iv;
     }
 
     if (extract_json_str_field(json, len, "ap_ssid", sval, sizeof(sval)) && sval[0]) {
@@ -1258,6 +1263,16 @@ const char *zvp_share_ftp_dest_slug(uint8_t dest)
     case ZVP_FTP_DEST_PHONE: return "phone";
     case ZVP_FTP_DEST_BOTH:  return "both";
     default:                 return "netdisk";
+    }
+}
+
+const char *zvp_share_ftp_live_mode_slug(uint8_t mode)
+{
+    switch (mode) {
+    case ZVP_FTP_LIVE_ONLY: return "live";
+    case ZVP_FTP_LIVE_BOTH: return "both";
+    case ZVP_FTP_LIVE_RAW:  return "raw";
+    default:                return "off";
     }
 }
 
@@ -1339,15 +1354,24 @@ int zvp_share_resolve_ftp_target(const zvp_share_config_t *cfg,
 
             int nd;
             if (need_relay) {
+                char style_tok[32];
+                if (dest != ZVP_FTP_DEST_NETDISK && cfg->ftp_live_video != ZVP_FTP_LIVE_OFF) {
+                    snprintf(style_tok, sizeof(style_tok), "%s-%s",
+                             zvp_share_ftp_wm_style_slug(st),
+                             zvp_share_ftp_live_mode_slug(cfg->ftp_live_video));
+                } else {
+                    snprintf(style_tok, sizeof(style_tok), "%s",
+                             zvp_share_ftp_wm_style_slug(st));
+                }
                 if (combined[0]) {
                     nd = snprintf(out_remote_dir, dir_cap, "/__zve10/%s/%s/%s",
                                   zvp_share_ftp_dest_slug(dest),
-                                  zvp_share_ftp_wm_style_slug(st),
+                                  style_tok,
                                   combined);
                 } else {
                     nd = snprintf(out_remote_dir, dir_cap, "/__zve10/%s/%s",
                                   zvp_share_ftp_dest_slug(dest),
-                                  zvp_share_ftp_wm_style_slug(st));
+                                  style_tok);
                 }
             } else {
                 nd = combined[0]
@@ -1456,8 +1480,15 @@ int zvp_share_toggle_ftp_auto(zvp_share_ctx_t *ctx)
 
 int zvp_share_toggle_ftp_live_video(zvp_share_ctx_t *ctx)
 {
+    return zvp_share_cycle_ftp_live_video(ctx, 1);
+}
+
+int zvp_share_cycle_ftp_live_video(zvp_share_ctx_t *ctx, int delta)
+{
     if (!ctx) return -1;
-    ctx->cfg.ftp_live_video = ctx->cfg.ftp_live_video ? 0u : 1u;
+    int cur = (int)(ctx->cfg.ftp_live_video % ZVP_FTP_LIVE_COUNT);
+    int step = (delta < 0) ? -1 : 1;
+    ctx->cfg.ftp_live_video = (uint8_t)((cur + step + (int)ZVP_FTP_LIVE_COUNT) % (int)ZVP_FTP_LIVE_COUNT);
     ctx->config_dirty = true;
     (void)zvp_share_save_config(ctx);
     return 0;
