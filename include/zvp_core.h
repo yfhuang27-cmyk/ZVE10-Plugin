@@ -395,6 +395,7 @@ typedef struct zvp_input_state {
     bool fn_long_enabled; /* 与 fn_long_mode != ZVP_FN_LONG_OFF 同步保持 */
     zvp_sq_action_t sq_action;
     bool skip_sq_enabled; /* 与 sq_action != ZVP_SQ_ACTION_OFF 同步保持 */
+    zvp_sq_action_t del_action; /* 背部右下角删除键 (DEL) 拍摄态短按自定义（0=原厂, 2..7=自定义动作） */
     bool lut_ruler_active;
     bool auto_flip;
     bool hw_flipped;
@@ -550,6 +551,7 @@ void zvp_input_set_pose_runtime_flags(zvp_input_state_t *st,
 void zvp_input_set_fn_long_mode(zvp_input_state_t *st, zvp_fn_long_mode_t mode);
 void zvp_input_set_fn_long_enabled(zvp_input_state_t *st, bool enable);
 void zvp_input_set_sq_action(zvp_input_state_t *st, zvp_sq_action_t action);
+void zvp_input_set_del_action(zvp_input_state_t *st, zvp_sq_action_t action);
 void zvp_input_set_skip_sq_enabled(zvp_input_state_t *st, bool enable);
 /* 机顶模式键跳过 S&Q（Issue #115 两阶段安全实现）：
  * 阶段 1：录像态 (cur_mode == 1) 按模式键时按原厂流程进入 S&Q 准备态并记录 armed；

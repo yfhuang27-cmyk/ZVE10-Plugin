@@ -659,6 +659,33 @@ void zvp_input_set_sq_action(zvp_input_state_t *st, zvp_sq_action_t action)
     st->skip_sq_enabled = (action != ZVP_SQ_ACTION_OFF);
 }
 
+void zvp_input_set_del_action(zvp_input_state_t *st, zvp_sq_action_t action)
+{
+    if (!st) return;
+    if (action == ZVP_SQ_ACTION_SKIP || (uint32_t)action >= (uint32_t)ZVP_SQ_ACTION_COUNT) {
+        action = ZVP_SQ_ACTION_OFF;
+    }
+#if !ZVP_FEAT_FILE_SHARE
+    if (action == ZVP_SQ_ACTION_FILE_SHARE) action = ZVP_SQ_ACTION_OFF;
+#endif
+#if !ZVP_FEAT_LUT
+    if (action == ZVP_SQ_ACTION_LUT_DRAWER) action = ZVP_SQ_ACTION_OFF;
+#endif
+#if !ZVP_FEAT_PALETTE
+    if (action == ZVP_SQ_ACTION_PALETTE) action = ZVP_SQ_ACTION_OFF;
+#endif
+#if !ZVP_FEAT_POSE_GUIDE
+    if (action == ZVP_SQ_ACTION_POSE_GUIDE) action = ZVP_SQ_ACTION_OFF;
+#endif
+#if !ZVP_FEAT_SAFETY_SHUTTER
+    if (action == ZVP_SQ_ACTION_SAFETY) action = ZVP_SQ_ACTION_OFF;
+#endif
+#if !ZVP_FEAT_REC_LOCK
+    if (action == ZVP_SQ_ACTION_AWB_LOCK) action = ZVP_SQ_ACTION_OFF;
+#endif
+    st->del_action = action;
+}
+
 void zvp_input_set_skip_sq_enabled(zvp_input_state_t *st, bool enable)
 {
     zvp_input_set_sq_action(st, enable ? ZVP_SQ_ACTION_SKIP : ZVP_SQ_ACTION_OFF);

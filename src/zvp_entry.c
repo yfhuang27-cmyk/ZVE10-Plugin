@@ -866,6 +866,7 @@ void zvp_runtime_save_prefs(void)
     cfg.temp_reserved[0]     = g_rt.awb_opt_enabled ? 1u : 0u;
 #endif
     cfg.temp_reserved[1]     = g_rt.badge_hide_mask;
+    cfg.temp_reserved[2]     = (uint8_t)g_rt.input.del_action;
 
     int fd = open(ZVP_PREFS_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
@@ -1714,6 +1715,13 @@ static void load_prefs_and_apply(void)
     g_rt.temp_display_enabled = (cfg.version >= ZVP_PREFS_VERSION_V18) &&
                                 (cfg.temp_overlay_enabled != 0u);
     g_rt.badge_hide_mask = (cfg.version >= ZVP_PREFS_VERSION_V18) ? cfg.temp_reserved[1] : 0u;
+    {
+        zvp_sq_action_t da = (cfg.version >= ZVP_PREFS_VERSION_V18 &&
+                              cfg.temp_reserved[2] < (uint8_t)ZVP_SQ_ACTION_COUNT)
+                                 ? (zvp_sq_action_t)cfg.temp_reserved[2]
+                                 : ZVP_SQ_ACTION_OFF;
+        zvp_input_set_del_action(&g_rt.input, da);
+    }
 #if ZVP_ENABLE_AWB_PATCH
     g_rt.awb_opt_enabled = (cfg.version >= ZVP_PREFS_VERSION_V18) &&
                            (cfg.temp_reserved[0] != 0u);
@@ -3978,6 +3986,33 @@ static int dispatch_key_entry_impl(const char *cb_tag, bool is_snd, void *fn_ptr
 {
     long tid = zvp_gettid();
     if (__sync_bool_compare_and_swap(&s_key_dispatch_tid, 0L, tid)) {
+        /* 背部右下角删除键 (ZVP_KEY_DELETE) 拍摄态短按自定义；回放/原厂菜单/插件UI内 100% 保持原厂行为 */
+        if (g_rt.plugin_active && ev && ev->w0 == ZVP_KEY_DELETE &&
+            g_rt.input.del_action >= ZVP_SQ_ACTION_FILE_SHARE) {
+            bool is_press = (ev->w2 != 0u);
+            if (!is_press && g_rt.input.del_is_down) {
+                g_rt.input.del_is_down = false;
+                mark_thread_suppress(tid, true, 0u);
+                __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                return 0;
+            }
+            if (is_press && !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open) {
+                bool pb_open = is_playback_open_fast();
+                bool nat_open = is_native_ui_open_fast();
+                g_rt.input.playback_active = pb_open;
+                g_rt.input.native_ui_open = nat_open;
+                if (!pb_open && !nat_open) {
+                    if (!g_rt.input.del_is_down) {
+                        g_rt.input.del_is_down = true;
+                        zvp_logf("[del_btn] short-tap -> action=%d", (int)g_rt.input.del_action);
+                        fire_sq_custom_action(g_rt.input.del_action);
+                    }
+                    mark_thread_suppress(tid, true, 0u);
+                    __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                    return 0;
+                }
+            }
+        }
         /* 机顶模式键 0x150104B0 自定义长按（0.5s）：短按原样回放切 拍照↔录像（跳过 S&Q），长按 1 次直达自定义功能 */
         if (g_rt.plugin_active && ev && ev->w0 == ZVP_KEY_EXP_MODE &&
             !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
