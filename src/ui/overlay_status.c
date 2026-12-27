@@ -67,6 +67,8 @@ typedef struct {
 #endif
     bool      lut_shown;
     bool      lut_movie_pos;
+    char      last_pb_path[128];
+    char      pb_lut_name[24];
 #endif
     bool      pending;
 } ov_state_t;
@@ -287,6 +289,7 @@ void zvp_ui_overlay_status_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     /* AWB 锁定指示（琥珀色 "AWB-L"）与机身/电池温度数值 */
 #if ZVP_FEAT_REC_LOCK
     bool awbl_vis = !rt->input.playback_active &&
+                    !(rt->badge_hide_mask & ZVP_BADGE_HIDE_AWBL) &&
                     zvp_rec_lock_is_awb_locked(&rt->rec_lock);
 #else
     bool awbl_vis = false;
@@ -367,14 +370,16 @@ static int32_t ov_item_width(const ov_item_t *it)
     return t ? lv_text_get_width(t, (uint32_t)strlen(t), &zvp_font_zh18, 0) : 0;
 }
 
-static void ov_lut_update_pos(void)
+static void ov_lut_update_pos_ex(bool in_pb)
 {
     if (!s_ov.lut_win) {
         return;
     }
     bool in_movie = false;
 #if ZVP_FEAT_ZOOM_LEVER
-    in_movie = zvp_bridge_is_movie_mode();
+    in_movie = !in_pb && zvp_bridge_is_movie_mode();
+#else
+    (void)in_pb;
 #endif
     if (in_movie == s_ov.lut_movie_pos) {
         return;
@@ -389,7 +394,8 @@ static void ov_lut_update_pos(void)
 void zvp_ui_overlay_lut_badge_poll_pos(void)
 {
     if (s_ov.lut_shown) {
-        ov_lut_update_pos();
+        const zvp_runtime_t *rt = zvp_runtime_get();
+        ov_lut_update_pos_ex(rt ? rt->input.playback_active : false);
     }
 }
 
@@ -399,30 +405,59 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     if (!s_ov.lut_win || !rt) {
         return;
     }
-    ov_lut_update_pos();
+    bool in_pb = rt->input.playback_active;
+    ov_lut_update_pos_ex(in_pb);
 
     bool lut_vis = false;
 #if ZVP_FEAT_LUT
-    uint32_t sel = rt->lut.active_sel;
-    lut_vis = (sel > 0u && sel < rt->lut.num_slots);
-    ov_set_vis(&s_ov.lut_it, lut_vis);
-    if (lut_vis) {
-        const char *name = rt->lut.look_short_names[sel][0]
-                               ? rt->lut.look_short_names[sel]
-                               : zvp_lut_short_display_name(rt->lut.look_ids[sel],
-                                                            rt->lut.look_names[sel]);
-        if (!name || !name[0]) {
-            name = rt->lut.look_names[sel];
+    if (in_pb) {
+#if ZVP_FEAT_FILTER_LOG && ZVP_FEAT_PB_FOCUS
+        if (!(rt->badge_hide_mask & ZVP_BADGE_HIDE_PB_LUT)) {
+            const char *cur_pb = zvp_pb_focus_current_path();
+            if (cur_pb && strcmp(cur_pb, s_ov.last_pb_path) != 0) {
+                snprintf(s_ov.last_pb_path, sizeof(s_ov.last_pb_path), "%s", cur_pb);
+                s_ov.pb_lut_name[0] = '\0';
+                if (cur_pb[0]) {
+                    (void)zvp_filter_log_lookup_name(cur_pb, s_ov.pb_lut_name,
+                                                     sizeof(s_ov.pb_lut_name));
+                }
+            }
+            lut_vis = (s_ov.pb_lut_name[0] != '\0');
+            ov_set_vis(&s_ov.lut_it, lut_vis);
+            if (lut_vis) {
+                ov_set_text(&s_ov.lut_it, s_ov.pb_lut_name);
+                ov_set_color(&s_ov.lut_it, ZVP_COLOR_WHITE);
+            }
+        } else {
+            ov_set_vis(&s_ov.lut_it, false);
         }
-        ov_set_text(&s_ov.lut_it, name ? name : "");
-        ov_set_color(&s_ov.lut_it, ZVP_COLOR_WHITE);
+#else
+        ov_set_vis(&s_ov.lut_it, false);
+#endif
+    } else {
+        uint32_t sel = rt->lut.active_sel;
+        lut_vis = !(rt->badge_hide_mask & ZVP_BADGE_HIDE_LUT) &&
+                  (sel > 0u && sel < rt->lut.num_slots);
+        ov_set_vis(&s_ov.lut_it, lut_vis);
+        if (lut_vis) {
+            const char *name = rt->lut.look_short_names[sel][0]
+                                   ? rt->lut.look_short_names[sel]
+                                   : zvp_lut_short_display_name(rt->lut.look_ids[sel],
+                                                                rt->lut.look_names[sel]);
+            if (!name || !name[0]) {
+                name = rt->lut.look_names[sel];
+            }
+            ov_set_text(&s_ov.lut_it, name ? name : "");
+            ov_set_color(&s_ov.lut_it, ZVP_COLOR_WHITE);
+        }
     }
 #endif
 
     bool sh_vis = false;
 #if ZVP_FEAT_FILE_SHARE
     const zvp_share_ctx_t *sh = &rt->share;
-    sh_vis = !rt->input.playback_active &&
+    sh_vis = !in_pb &&
+             !(rt->badge_hide_mask & ZVP_BADGE_HIDE_SHARE) &&
              (sh->busy || sh->state != ZVP_SHARE_OFF);
     ov_set_vis(&s_ov.share_it, sh_vis);
     if (sh_vis) {

@@ -543,6 +543,12 @@ typedef struct zvp_runtime {
     bool mini_widget_enabled;
     /* 状态浮窗温度段：由 zvp_temp.c 后台线程从内核 upm 读取换算（摄氏×10） */
     bool temp_display_enabled; /* 系统页开关，持久化于 prefs v18 temp_overlay_enabled */
+    /* 角标独立隐藏位掩码（持久化于 prefs v18 temp_reserved[1]；0=全部默认开启） */
+#define ZVP_BADGE_HIDE_AWBL   (1u << 0)
+#define ZVP_BADGE_HIDE_LUT    (1u << 1)
+#define ZVP_BADGE_HIDE_SHARE  (1u << 2)
+#define ZVP_BADGE_HIDE_PB_LUT (1u << 3)
+    uint8_t badge_hide_mask;
     bool temp_valid;
     int  temp_box_c10;   /* 机身温度 °C×10，-1 无效 */
     int  temp_batt_c10;  /* 电池温度 °C×10，-1 无效 */

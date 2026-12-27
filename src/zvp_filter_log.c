@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ============================================================================
@@ -379,11 +380,193 @@ static void pick_sd_target(const char *photo_path, char *out_dir, size_t dcap,
     snprintf(out_csv, ccap, "%c:/ZVP/filter_log.csv", drv);
 }
 
+/* ============================================================================
+ * 5. 回放滤镜名查找缓存（FNV-1a 文件名哈希 -> short_name，零堆常驻）
+ * ========================================================================== */
+#define ZVP_FLOG_CACHE_CAP 512u
+#define ZVP_FLOG_CSV_CAP   65536u
+
+typedef struct {
+    uint32_t hash;
+    char     look[20];
+} zvp_flog_cache_ent_t;
+
+static zvp_flog_cache_ent_t s_flog_cache[ZVP_FLOG_CACHE_CAP];
+static bool                 s_flog_cache_loaded = false;
+static int (*s_flog_read_sd_head)(const char *path, void *buf, size_t cap, size_t *out_len) = NULL;
+
+static uint32_t flog_name_hash(const char *name)
+{
+    uint32_t h = 2166136261u;
+    for (const char *p = name; *p; ++p) {
+        h ^= (uint8_t)ascii_upper(*p);
+        h *= 16777619u;
+    }
+    return h ? h : 1u;
+}
+
+static void flog_cache_put(const char *filename, const char *look)
+{
+    if (!filename || !filename[0]) return;
+    const char *base = extract_filename(filename);
+    if (!base[0]) return;
+    uint32_t h = flog_name_hash(base);
+    uint32_t idx = h % ZVP_FLOG_CACHE_CAP;
+    for (uint32_t step = 0u; step < 16u; ++step) {
+        uint32_t pos = (idx + step) % ZVP_FLOG_CACHE_CAP;
+        if (s_flog_cache[pos].hash == 0u || s_flog_cache[pos].hash == h) {
+            s_flog_cache[pos].hash = h;
+            if (look && look[0] && strcmp(look, "STOCK") != 0) {
+                snprintf(s_flog_cache[pos].look, sizeof(s_flog_cache[pos].look), "%s", look);
+            } else {
+                s_flog_cache[pos].look[0] = '\0';
+            }
+            return;
+        }
+    }
+    s_flog_cache[idx].hash = h;
+    if (look && look[0] && strcmp(look, "STOCK") != 0) {
+        snprintf(s_flog_cache[idx].look, sizeof(s_flog_cache[idx].look), "%s", look);
+    } else {
+        s_flog_cache[idx].look[0] = '\0';
+    }
+}
+
+static const char *flog_csv_next_field(const char *p, char *out, size_t cap)
+{
+    size_t n = 0u;
+    if (!p || !*p) {
+        if (cap > 0u) out[0] = '\0';
+        return NULL;
+    }
+    if (*p == '"') {
+        p++;
+        while (*p) {
+            if (*p == '"' && p[1] == '"') {
+                if (n + 1u < cap) out[n++] = '"';
+                p += 2;
+            } else if (*p == '"') {
+                p++;
+                break;
+            } else {
+                if (n + 1u < cap) out[n++] = *p;
+                p++;
+            }
+        }
+        while (*p && *p != ',' && *p != '\r' && *p != '\n') p++;
+    } else {
+        while (*p && *p != ',' && *p != '\r' && *p != '\n') {
+            if (n + 1u < cap) out[n++] = *p;
+            p++;
+        }
+    }
+    if (cap > 0u) out[n] = '\0';
+    return (*p == ',') ? (p + 1) : NULL;
+}
+
+static void flog_parse_csv_buf(const char *buf, size_t len)
+{
+    size_t off = 0u;
+    if (len >= 3u && (uint8_t)buf[0] == 0xEFu && (uint8_t)buf[1] == 0xBBu && (uint8_t)buf[2] == 0xBFu) {
+        off = 3u;
+    }
+    bool first_line = true;
+    while (off < len) {
+        size_t start = off;
+        while (off < len && buf[off] != '\n') off++;
+        size_t llen = off - start;
+        if (off < len && buf[off] == '\n') off++;
+        while (llen > 0u && (buf[start + llen - 1u] == '\r' || buf[start + llen - 1u] == ' ')) {
+            llen--;
+        }
+        if (llen == 0u) continue;
+        if (first_line) {
+            first_line = false;
+            if (strncmp(buf + start, "file,", 5u) == 0) continue;
+        }
+        char line[320];
+        if (llen >= sizeof(line)) llen = sizeof(line) - 1u;
+        memcpy(line, buf + start, llen);
+        line[llen] = '\0';
+
+        char fname[48], fpath[80], fslot[16], fshort[20], flook[32];
+        fname[0] = fpath[0] = fslot[0] = fshort[0] = flook[0] = '\0';
+        const char *q = line;
+        q = flog_csv_next_field(q, fname, sizeof(fname));
+        q = flog_csv_next_field(q, fpath, sizeof(fpath));
+        q = flog_csv_next_field(q, fslot, sizeof(fslot));
+        q = flog_csv_next_field(q, fshort, sizeof(fshort));
+        (void)flog_csv_next_field(q, flook, sizeof(flook));
+        if (!fname[0]) continue;
+        int slot = atoi(fslot);
+        if (slot <= 0) {
+            flog_cache_put(fname, "");
+        } else {
+            const char *pick = fshort[0] ? fshort : flook;
+            flog_cache_put(fname, pick);
+        }
+    }
+}
+
+static void flog_ensure_cache_loaded(void)
+{
+    if (s_flog_cache_loaded) return;
+    s_flog_cache_loaded = true;
+    if (!s_flog_read_sd_head) return;
+
+    static const char *const k_csv_paths[4] = {
+        "A:/ZVP/filter_log.csv",
+        "A:/ZVP/FLOG.CSV",
+        "B:/ZVP/filter_log.csv",
+        "B:/ZVP/FLOG.CSV",
+    };
+    char *buf = (char *)malloc(ZVP_FLOG_CSV_CAP + 1u);
+    if (!buf) return;
+    for (int i = 0; i < 4; ++i) {
+        size_t got = 0u;
+        if (s_flog_read_sd_head(k_csv_paths[i], buf, ZVP_FLOG_CSV_CAP, &got) == 0 && got > 0u) {
+            buf[got] = '\0';
+            flog_parse_csv_buf(buf, got);
+        }
+    }
+    free(buf);
+}
+
+void zvp_filter_log_cache_reset(void)
+{
+    memset(s_flog_cache, 0, sizeof(s_flog_cache));
+    s_flog_cache_loaded = false;
+}
+
+bool zvp_filter_log_lookup_name(const char *photo_path, char *out_name, size_t cap)
+{
+    if (!out_name || cap == 0u) return false;
+    out_name[0] = '\0';
+    if (!photo_path || !photo_path[0]) return false;
+    const char *base = extract_filename(photo_path);
+    if (!base[0]) return false;
+    flog_ensure_cache_loaded();
+    uint32_t h = flog_name_hash(base);
+    uint32_t idx = h % ZVP_FLOG_CACHE_CAP;
+    for (uint32_t step = 0u; step < 16u; ++step) {
+        uint32_t pos = (idx + step) % ZVP_FLOG_CACHE_CAP;
+        if (s_flog_cache[pos].hash == 0u) return false;
+        if (s_flog_cache[pos].hash == h) {
+            if (!s_flog_cache[pos].look[0]) return false;
+            snprintf(out_name, cap, "%s", s_flog_cache[pos].look);
+            return true;
+        }
+    }
+    return false;
+}
+
 int zvp_filter_log_init(zvp_filter_log_ctx_t *ctx, const zvp_filter_log_ops_t *ops)
 {
     if (!ctx) return -EINVAL;
     memset(ctx, 0, sizeof(*ctx));
     if (ops) ctx->ops = *ops;
+    s_flog_read_sd_head = ctx->ops.read_sd_head;
+    zvp_filter_log_cache_reset();
     cfg_load(ctx);
     ctx->initialized = true;
     if (ctx->ops.log_line) {
@@ -430,6 +613,7 @@ int zvp_filter_log_reset_factory(zvp_filter_log_ctx_t *ctx)
     ctx->last_sd_path[0] = '\0';
     memset(ctx->recent, 0, sizeof(ctx->recent));
     zvp_filter_log_reset_queue();
+    zvp_filter_log_cache_reset();
     if (ctx->ops.remove_file) {
         (void)ctx->ops.remove_file(ZVP_FLOG_CFG_PATH);
     }
@@ -514,6 +698,7 @@ bool zvp_filter_log_tick(zvp_filter_log_ctx_t *ctx, uint64_t now_ms)
 
         const char *lsrc = (snap.slot == 0u) ? "STOCK"
                          : (snap.short_name[0] ? snap.short_name : snap.look_name);
+        flog_cache_put(fname, (snap.slot == 0u) ? "" : lsrc);
         snprintf(ctx->last_file, sizeof(ctx->last_file), "%.39s", fname);
         snprintf(ctx->last_look, sizeof(ctx->last_look), "%.23s", lsrc);
         ctx->last_slot = snap.slot;

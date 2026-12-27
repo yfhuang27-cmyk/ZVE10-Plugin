@@ -1650,6 +1650,11 @@ bool zvp_pb_focus_is_active(void)
     return zvp_pb_focus_should_show(s_enabled, s_cur_valid, s_preview_visible);
 }
 
+const char *zvp_pb_focus_current_path(void)
+{
+    return s_preview_visible ? s_cur_path : "";
+}
+
 void zvp_pb_focus_reset(void)
 {
     pbf_clear_state();
@@ -1726,6 +1731,11 @@ bool zvp_pb_focus_screen_rect(int *x, int *y, int *w, int *h)
 bool zvp_pb_focus_is_active(void)
 {
     return false;
+}
+
+const char *zvp_pb_focus_current_path(void)
+{
+    return "";
 }
 
 void zvp_pb_focus_reset(void)

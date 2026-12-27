@@ -578,12 +578,14 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
                       rt->temp_valid);
 #if ZVP_FEAT_REC_LOCK
     bool show_awbl = (!show_menu && !show_drawer && !pb_open &&
+                      !(rt->badge_hide_mask & ZVP_BADGE_HIDE_AWBL) &&
                       zvp_rec_lock_is_awb_locked(&rt->rec_lock));
 #else
     bool show_awbl = false;
 #endif
 #if ZVP_FEAT_FILE_SHARE
     bool show_share_ov = (!show_menu && !show_drawer && !pb_open &&
+                          !(rt->badge_hide_mask & ZVP_BADGE_HIDE_SHARE) &&
                           (rt->share.busy || rt->share.state != ZVP_SHARE_OFF));
 #else
     bool show_share_ov = false;
@@ -605,11 +607,18 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #endif
 #if ZVP_FEAT_LUT
     bool show_lut_only = (!show_menu && !show_drawer && !pb_open && !show_pal && !show_dial &&
+                          !(rt->badge_hide_mask & ZVP_BADGE_HIDE_LUT) &&
                           rt->lut.active_sel > 0u && rt->lut.active_sel < rt->lut.num_slots);
 #else
     bool show_lut_only = false;
 #endif
-    bool show_lut_badge = show_lut_only || (!show_pal && !show_dial && show_share_ov);
+#if ZVP_FEAT_FILTER_LOG && ZVP_FEAT_PB_FOCUS
+    bool show_pb_lut = (!show_menu && !show_drawer && pb_open && !show_dial &&
+                        !(rt->badge_hide_mask & ZVP_BADGE_HIDE_PB_LUT));
+#else
+    bool show_pb_lut = false;
+#endif
+    bool show_lut_badge = show_lut_only || (!show_pal && !show_dial && show_share_ov) || show_pb_lut;
 
     bool need_overlay = show_menu || show_drawer || show_mini || show_pal || show_pal_picker ||
                         show_aspect || show_toast || show_pb_focus || show_fb_hud || show_fbrk_hud ||

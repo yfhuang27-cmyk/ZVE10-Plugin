@@ -2368,6 +2368,7 @@ int zvp_bridge_init_filter_log_ops(zvp_filter_log_ops_t *out_ops)
     out_ops->atomic_write_file  = zvp_hal_atomic_write_file;
     out_ops->remove_file        = zvp_hal_remove_file;
     out_ops->append_sd_file_hdr = zvp_hal_append_sd_file_hdr;
+    out_ops->read_sd_head       = zvp_hal_read_sd_head;
     out_ops->read_lut_snapshot  = flog_plat_read_lut_snapshot;
     out_ops->log_line           = flog_plat_log;
 #endif

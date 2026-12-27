@@ -46,6 +46,7 @@ typedef struct zvp_filter_log_ops {
     int  (*append_sd_file_hdr)(const char *dir, const char *path,
                                const void *hdr, size_t hdr_len,
                                const void *data, size_t data_len);
+    int  (*read_sd_head)(const char *path, void *buf, size_t cap, size_t *out_len);
     bool (*read_lut_snapshot)(zvp_filter_log_snap_t *out_snap);
     void (*log_line)(const char *msg);
 } zvp_filter_log_ops_t;
@@ -94,6 +95,10 @@ bool zvp_filter_log_toggle(zvp_filter_log_ctx_t *ctx);
 void zvp_filter_log_set_enabled(zvp_filter_log_ctx_t *ctx, bool enabled);
 int  zvp_filter_log_reset_factory(zvp_filter_log_ctx_t *ctx);
 bool zvp_filter_log_tick(zvp_filter_log_ctx_t *ctx, uint64_t now_ms);
+
+/* 查询某张照片对应的插件滤镜短名（回放角标用；未命中或原厂 slot=0 返回 false）。 */
+bool zvp_filter_log_lookup_name(const char *photo_path, char *out_name, size_t cap);
+void zvp_filter_log_cache_reset(void);
 
 #ifdef __cplusplus
 }

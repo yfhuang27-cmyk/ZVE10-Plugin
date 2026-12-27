@@ -865,6 +865,7 @@ void zvp_runtime_save_prefs(void)
 #if ZVP_ENABLE_AWB_PATCH
     cfg.temp_reserved[0]     = g_rt.awb_opt_enabled ? 1u : 0u;
 #endif
+    cfg.temp_reserved[1]     = g_rt.badge_hide_mask;
 
     int fd = open(ZVP_PREFS_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
@@ -1712,6 +1713,7 @@ static void load_prefs_and_apply(void)
     /* 状态浮窗温度开关（v18 起；旧配置无此域 → 默认关闭） */
     g_rt.temp_display_enabled = (cfg.version >= ZVP_PREFS_VERSION_V18) &&
                                 (cfg.temp_overlay_enabled != 0u);
+    g_rt.badge_hide_mask = (cfg.version >= ZVP_PREFS_VERSION_V18) ? cfg.temp_reserved[1] : 0u;
 #if ZVP_ENABLE_AWB_PATCH
     g_rt.awb_opt_enabled = (cfg.version >= ZVP_PREFS_VERSION_V18) &&
                            (cfg.temp_reserved[0] != 0u);
@@ -2960,6 +2962,7 @@ static void runtime_on_animate_at(uint64_t now)
 #if ZVP_FEAT_REC_LOCK
     bool awbl_overlay_active = !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
                                !g_rt.input.playback_active &&
+                               !(g_rt.badge_hide_mask & ZVP_BADGE_HIDE_AWBL) &&
                                zvp_rec_lock_is_awb_locked(&g_rt.rec_lock);
 #else
     bool awbl_overlay_active = false;
@@ -2967,6 +2970,7 @@ static void runtime_on_animate_at(uint64_t now)
 #if ZVP_FEAT_LUT
     bool lut_badge_overlay_active = !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
                                     !g_rt.input.playback_active &&
+                                    !(g_rt.badge_hide_mask & ZVP_BADGE_HIDE_LUT) &&
 #if ZVP_FEAT_PALETTE
                                     !g_rt.palette.enabled &&
 #endif
@@ -2981,12 +2985,21 @@ static void runtime_on_animate_at(uint64_t now)
 #if ZVP_FEAT_FILE_SHARE
     bool share_overlay_active = !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
                                 !g_rt.input.playback_active &&
+                                !(g_rt.badge_hide_mask & ZVP_BADGE_HIDE_SHARE) &&
                                 (g_rt.share.busy || g_rt.share.state != ZVP_SHARE_OFF);
 #else
     bool share_overlay_active = false;
 #endif
+#if ZVP_FEAT_FILTER_LOG && ZVP_FEAT_PB_FOCUS
+    bool pb_lut_overlay_active = !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
+                                 g_rt.input.playback_active &&
+                                 !(g_rt.badge_hide_mask & ZVP_BADGE_HIDE_PB_LUT);
+#else
+    bool pb_lut_overlay_active = false;
+#endif
     bool status_overlay_active = temp_overlay_active || awbl_overlay_active ||
-                                 lut_badge_overlay_active || share_overlay_active;
+                                 lut_badge_overlay_active || share_overlay_active ||
+                                 pb_lut_overlay_active;
 #if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
     if (lut_badge_overlay_active || share_overlay_active) {
         static uint64_t s_last_lut_pos_poll_ms = 0u;

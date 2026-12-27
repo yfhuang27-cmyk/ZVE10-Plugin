@@ -181,6 +181,9 @@ bool zvp_pb_focus_screen_rect(int *x, int *y, int *w, int *h);
 /* 平台侧：当前是否有可显示的对焦框（不计算坐标，供主循环判断是否需要跑 LVGL）。 */
 bool zvp_pb_focus_is_active(void);
 
+/* 平台侧：当前回放单图文件路径（无有效预览时返回空串）。 */
+const char *zvp_pb_focus_current_path(void);
+
 /* 平台侧：清空状态（回放退出 / 关闭功能）。 */
 void zvp_pb_focus_reset(void);
 
