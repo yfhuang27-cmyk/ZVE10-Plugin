@@ -3890,6 +3890,40 @@ static uint64_t          s_last_shot_save_ms = 0u;
 
 static uint32_t zvp_shot_now_ymd(void)
 {
+#if defined(__linux__) && defined(__arm__) && defined(SYS_clock_gettime) && defined(CLOCK_REALTIME)
+    int32_t ts[2] = { 0, 0 }; /* 32-bit ARM EABI struct timespec，规避 __time64@GLIBC_2.34 */
+    if (syscall(SYS_clock_gettime, CLOCK_REALTIME, ts) != 0 || ts[0] <= 0) {
+        return 0u;
+    }
+    typedef struct tm *(*fn_localtime_r_t)(const int32_t *t, struct tm *res);
+    static fn_localtime_r_t s_fn_lt = NULL;
+    static int s_lt_tried = 0;
+    if (!s_lt_tried) {
+        s_lt_tried = 1;
+        s_fn_lt = (fn_localtime_r_t)dlsym(RTLD_DEFAULT, "localtime_r");
+    }
+    if (s_fn_lt) {
+        struct tm tmv;
+        memset(&tmv, 0, sizeof(tmv));
+        if (s_fn_lt(&ts[0], &tmv)) {
+            return (uint32_t)(tmv.tm_year + 1900) * 10000u +
+                   (uint32_t)(tmv.tm_mon + 1) * 100u +
+                   (uint32_t)tmv.tm_mday;
+        }
+    }
+    /* 回退：UTC 天数转公历 YYYYMMDD (Howard Hinnant algorithm) */
+    int64_t z = ((int64_t)(uint32_t)ts[0]) / 86400 + 719468;
+    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    uint32_t doe = (uint32_t)(z - era * 146097);
+    uint32_t yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
+    int64_t y = (int64_t)yoe + era * 400;
+    uint32_t doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
+    uint32_t mp = (5u * doy + 2u) / 153u;
+    uint32_t d = doy - (153u * mp + 2u) / 5u + 1u;
+    uint32_t m = mp + (mp < 10u ? 3u : (uint32_t)(-9));
+    y += (m <= 2u) ? 1 : 0;
+    return (uint32_t)y * 10000u + m * 100u + d;
+#else
     time_t t = time(NULL);
     struct tm tmv;
     if (t <= 0 || !localtime_r(&t, &tmv)) {
@@ -3898,6 +3932,7 @@ static uint32_t zvp_shot_now_ymd(void)
     return (uint32_t)(tmv.tm_year + 1900) * 10000u +
            (uint32_t)(tmv.tm_mon + 1) * 100u +
            (uint32_t)tmv.tm_mday;
+#endif
 }
 
 static bool shot_ieq4(const char *a, const char *b)
@@ -3919,7 +3954,15 @@ void zvp_shot_count_load(void)
     uint32_t file_ymd = 0u, file_cnt = 0u;
     FILE *fp = fopen(ZVP_SHOT_COUNT_PATH, "r");
     if (fp) {
-        (void)fscanf(fp, "%u %u", &file_ymd, &file_cnt);
+        char line[64];
+        if (fgets(line, sizeof(line), fp)) {
+            char *endp = NULL;
+            unsigned long v1 = strtoul(line, &endp, 10);
+            if (endp && endp != line) {
+                file_ymd = (uint32_t)v1;
+                file_cnt = (uint32_t)strtoul(endp, NULL, 10);
+            }
+        }
         fclose(fp);
     }
     if (now_ymd != 0u && file_ymd == now_ymd) {
