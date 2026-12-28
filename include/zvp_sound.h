@@ -142,6 +142,45 @@ typedef struct {
 } zvp_shutter_burst_tracker_t;
 
 /* 解析 Sony OSAL 底层曝光/抓拍通知包 (28B, type==4, flag==0xF000) */
+static inline bool zvp_osal_parse_exposure_pkt_inline(const uint8_t *pkt,
+                                                      uint32_t len,
+                                                      zvp_shutter_exp_pkt_t *out)
+{
+    if (!pkt || len < 28u || pkt[0] != 4u) {
+        return false;
+    }
+    uint16_t cmd = (uint16_t)(((uint16_t)pkt[3] << 8) | (uint16_t)pkt[2]);
+    if (cmd != ZVP_OSAL_NOTIFY_CAPTURE_START &&
+        cmd != ZVP_OSAL_NOTIFY_EXPOSURE &&
+        cmd != ZVP_OSAL_NOTIFY_CONT_COUNT) {
+        return false;
+    }
+    uint32_t flag = (uint32_t)pkt[8] |
+                    ((uint32_t)pkt[9] << 8) |
+                    ((uint32_t)pkt[10] << 16) |
+                    ((uint32_t)pkt[11] << 24);
+    if (flag != ZVP_OSAL_NOTIFY_FLAG_EXPOSURE) {
+        return false;
+    }
+    if (out) {
+        out->cmd     = cmd;
+        out->seq     = (uint32_t)pkt[4] |
+                       ((uint32_t)pkt[5] << 8) |
+                       ((uint32_t)pkt[6] << 16) |
+                       ((uint32_t)pkt[7] << 24);
+        out->flag    = flag;
+        out->member  = (uint32_t)pkt[12] |
+                       ((uint32_t)pkt[13] << 8) |
+                       ((uint32_t)pkt[14] << 16) |
+                       ((uint32_t)pkt[15] << 24);
+        out->ordinal = (uint32_t)pkt[16] |
+                       ((uint32_t)pkt[17] << 8) |
+                       ((uint32_t)pkt[18] << 16) |
+                       ((uint32_t)pkt[19] << 24);
+    }
+    return true;
+}
+
 bool zvp_shutter_parse_osal_exposure_pkt(const uint8_t *pkt,
                                          uint32_t len,
                                          zvp_shutter_exp_pkt_t *out);

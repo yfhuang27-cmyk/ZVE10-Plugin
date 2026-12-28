@@ -13,24 +13,34 @@
  * 无底色时用 4 向 1px 黑色文字副本描边保证在画面上的可读性。
  * 仅文本/颜色/位置/显隐变化时置 redraw_pending，由主循环按需渲染。
  * ========================================================================== */
+#define ZVP_OV_PILL_H      26
+#define ZVP_OV_PILL_R      13
+#define ZVP_OV_PILL_PAD_X  10
+#define ZVP_OV_PILL_BG_HEX 0x10151Eu
+#define ZVP_OV_PILL_BG_OPA 148
+#define ZVP_OV_PILL_BD_OPA 38
+#define ZVP_OV_COL_LUT     lv_color_hex(0xF4F6FAu)
+#define ZVP_OV_COL_SEP     lv_color_hex(0x8C98ABu)
+#define ZVP_OV_COL_SHOTS   lv_color_hex(0x7DD3FCu)
+
 #define ZVP_OV_WIN_W      264
-#define ZVP_OV_WIN_H      30
-#define ZVP_OV_WIN_Y      42
+#define ZVP_OV_WIN_H      ZVP_OV_PILL_H
+#define ZVP_OV_WIN_Y      40
 #define ZVP_OV_WIN_RIGHT  628   /* 原厂右上角电池图标右缘（458 + 170） */
 #define ZVP_OV_WIN_X      (ZVP_OV_WIN_RIGHT - ZVP_OV_WIN_W)
-#define ZVP_OV_TEXT_Y     5
-#define ZVP_OV_PAD_R      2
+#define ZVP_OV_TEXT_Y     4
+#define ZVP_OV_PAD_R      ZVP_OV_PILL_PAD_X
 
 #if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
-/* 左下角滤镜名 + 无线共享/上传状态浮窗：拍照贴原厂底栏（y=428..479）上沿；
- * 视频模式下原厂 STBY/REC 与 0:00 计时占左下角，自动移至左上角（x=18, y=42）与右上温度对称且避开红框 */
+/* 左下角滤镜名 + 无线共享/上传状态 + 拍摄张数胶囊：拍照贴原厂底栏（y=428..479）上沿；
+ * 视频模式下原厂 STBY/REC 与 0:00 计时占左下角，自动移至左上角（x=16, y=40）与右上温度对称且避开红框 */
 #define ZVP_OV_LUT_X       12
-#define ZVP_OV_LUT_Y       398
-#define ZVP_OV_LUT_MOVIE_X 18
-#define ZVP_OV_LUT_MOVIE_Y 42
+#define ZVP_OV_LUT_Y       400
+#define ZVP_OV_LUT_MOVIE_X 16
+#define ZVP_OV_LUT_MOVIE_Y 40
 #define ZVP_OV_LUT_W       380
-#define ZVP_OV_LUT_H       30
-#define ZVP_OV_LUT_TEXT_X  1
+#define ZVP_OV_LUT_H       ZVP_OV_PILL_H
+#define ZVP_OV_LUT_TEXT_X  ZVP_OV_PILL_PAD_X
 #endif
 
 enum {
@@ -53,6 +63,7 @@ typedef struct {
 typedef struct {
     lv_obj_t *win;
     ov_item_t it[OV_ITEM_CNT];
+    int32_t   last_tr_w;
     bool      shown;
 #if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
     lv_obj_t *lut_win;
@@ -68,6 +79,7 @@ typedef struct {
     ov_item_t bl_sep2_it;
     ov_item_t shots_it;
     uint32_t  last_shots;
+    int32_t   last_win_w;
     bool      lut_shown;
     bool      lut_movie_pos;
     char      last_pb_path[128];
@@ -106,6 +118,23 @@ static void ov_item_build(ov_item_t *it, lv_obj_t *parent, lv_color_t col)
     it->col_rgb = ov_rgb(col);
 }
 
+static void ov_style_pill(lv_obj_t *win)
+{
+    lv_obj_set_style_bg_color(win, lv_color_hex(ZVP_OV_PILL_BG_HEX), 0);
+    lv_obj_set_style_bg_opa(win, ZVP_OV_PILL_BG_OPA, 0);
+    lv_obj_set_style_border_color(win, ZVP_COLOR_WHITE, 0);
+    lv_obj_set_style_border_width(win, 1, 0);
+    lv_obj_set_style_border_opa(win, ZVP_OV_PILL_BD_OPA, 0);
+    lv_obj_set_style_outline_width(win, 0, 0);
+    lv_obj_set_style_outline_opa(win, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_shadow_width(win, 0, 0);
+    lv_obj_set_style_radius(win, ZVP_OV_PILL_R, 0);
+    lv_obj_set_style_pad_all(win, 0, 0);
+    lv_obj_clear_flag(win, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(win, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(win, LV_OBJ_FLAG_HIDDEN);
+}
+
 void zvp_ui_overlay_status_build(zvp_ui_t *ui, lv_obj_t *scr)
 {
     (void)ui;
@@ -114,16 +143,7 @@ void zvp_ui_overlay_status_build(zvp_ui_t *ui, lv_obj_t *scr)
     s_ov.win = lv_obj_create(scr);
     lv_obj_set_pos(s_ov.win, ZVP_OV_WIN_X, ZVP_OV_WIN_Y);
     lv_obj_set_size(s_ov.win, ZVP_OV_WIN_W, ZVP_OV_WIN_H);
-    lv_obj_set_style_bg_opa(s_ov.win, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(s_ov.win, 0, 0);
-    lv_obj_set_style_outline_width(s_ov.win, 0, 0);
-    lv_obj_set_style_outline_opa(s_ov.win, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_shadow_width(s_ov.win, 0, 0);
-    lv_obj_set_style_radius(s_ov.win, 0, 0);
-    lv_obj_set_style_pad_all(s_ov.win, 0, 0);
-    lv_obj_clear_flag(s_ov.win, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_clear_flag(s_ov.win, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(s_ov.win, LV_OBJ_FLAG_HIDDEN);
+    ov_style_pill(s_ov.win);
 
     ov_item_build(&s_ov.it[OV_AWBL], s_ov.win, ZVP_COLOR_FOCUS_AMBER);
     ov_item_build(&s_ov.it[OV_BOX], s_ov.win, ZVP_COLOR_WHITE);
@@ -133,16 +153,7 @@ void zvp_ui_overlay_status_build(zvp_ui_t *ui, lv_obj_t *scr)
     s_ov.lut_win = lv_obj_create(scr);
     lv_obj_set_pos(s_ov.lut_win, ZVP_OV_LUT_X, ZVP_OV_LUT_Y);
     lv_obj_set_size(s_ov.lut_win, ZVP_OV_LUT_W, ZVP_OV_LUT_H);
-    lv_obj_set_style_bg_opa(s_ov.lut_win, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(s_ov.lut_win, 0, 0);
-    lv_obj_set_style_outline_width(s_ov.lut_win, 0, 0);
-    lv_obj_set_style_outline_opa(s_ov.lut_win, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_shadow_width(s_ov.lut_win, 0, 0);
-    lv_obj_set_style_radius(s_ov.lut_win, 0, 0);
-    lv_obj_set_style_pad_all(s_ov.lut_win, 0, 0);
-    lv_obj_clear_flag(s_ov.lut_win, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_clear_flag(s_ov.lut_win, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(s_ov.lut_win, LV_OBJ_FLAG_HIDDEN);
+    ov_style_pill(s_ov.lut_win);
 
 #if ZVP_FEAT_LUT
     ov_item_build(&s_ov.lut_it, s_ov.lut_win, ZVP_COLOR_WHITE);
@@ -199,14 +210,11 @@ static void ov_set_vis(ov_item_t *it, bool vis)
     it->shown_flag = vis;
     if (vis) {
         lv_obj_clear_flag(it->lbl, LV_OBJ_FLAG_HIDDEN);
-        for (int k = 0; k < 4; ++k) {
-            lv_obj_clear_flag(it->sh[k], LV_OBJ_FLAG_HIDDEN);
-        }
     } else {
         lv_obj_add_flag(it->lbl, LV_OBJ_FLAG_HIDDEN);
-        for (int k = 0; k < 4; ++k) {
-            lv_obj_add_flag(it->sh[k], LV_OBJ_FLAG_HIDDEN);
-        }
+    }
+    for (int k = 0; k < 4; ++k) {
+        if (it->sh[k]) lv_obj_add_flag(it->sh[k], LV_OBJ_FLAG_HIDDEN);
     }
     s_ov.pending = true;
 }
@@ -247,18 +255,29 @@ static void ov_relayout(void)
         }
     }
 
-    int32_t x = ZVP_OV_WIN_W - ZVP_OV_PAD_R - total;
-    if (x < 0) {
-        x = 0;
+    if (n == 0) {
+        if (s_ov.last_tr_w != 0) {
+            s_ov.last_tr_w = 0;
+            lv_obj_add_flag(s_ov.win, LV_OBJ_FLAG_HIDDEN);
+            s_ov.pending = true;
+        }
+        return;
     }
+    int32_t pill_w = total + 2 * ZVP_OV_PILL_PAD_X;
+    if (pill_w > ZVP_OV_WIN_W) pill_w = ZVP_OV_WIN_W;
+    if (s_ov.last_tr_w != pill_w) {
+        s_ov.last_tr_w = pill_w;
+        lv_obj_set_pos(s_ov.win, ZVP_OV_WIN_RIGHT - pill_w, ZVP_OV_WIN_Y);
+        lv_obj_set_size(s_ov.win, pill_w, ZVP_OV_WIN_H);
+        if (s_ov.shown) lv_obj_clear_flag(s_ov.win, LV_OBJ_FLAG_HIDDEN);
+        s_ov.pending = true;
+    }
+    int32_t x = ZVP_OV_PILL_PAD_X;
     for (int i = 0; i < n; ++i) {
         ov_item_t *it = &s_ov.it[seq[i]];
         if (it->last_x != x) {
             it->last_x = x;
             lv_obj_set_pos(it->lbl, x, ZVP_OV_TEXT_Y);
-            for (int k = 0; k < 4; ++k) {
-                lv_obj_set_pos(it->sh[k], x + k_sh_dx[k], ZVP_OV_TEXT_Y + k_sh_dy[k]);
-            }
             s_ov.pending = true;
         }
         x += it->w;
@@ -360,9 +379,6 @@ static void ov_bl_place(ov_item_t *it, int32_t x)
     }
     it->last_x = x;
     lv_obj_set_pos(it->lbl, x, ZVP_OV_TEXT_Y);
-    for (int k = 0; k < 4; ++k) {
-        lv_obj_set_pos(it->sh[k], x + k_sh_dx[k], ZVP_OV_TEXT_Y + k_sh_dy[k]);
-    }
     s_ov.pending = true;
 }
 
@@ -484,7 +500,7 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
                 name = rt->lut.look_names[sel];
             }
             ov_set_text(&s_ov.lut_it, name ? name : "");
-            ov_set_color(&s_ov.lut_it, ZVP_COLOR_WHITE);
+            ov_set_color(&s_ov.lut_it, ZVP_OV_COL_LUT);
         }
     }
 #endif
@@ -531,7 +547,7 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     ov_set_vis(&s_ov.bl_sep_it, sep_vis);
     if (sep_vis) {
         ov_set_text(&s_ov.bl_sep_it, "·");
-        ov_set_color(&s_ov.bl_sep_it, ZVP_COLOR_TEXT_DIS);
+        ov_set_color(&s_ov.bl_sep_it, ZVP_OV_COL_SEP);
     }
 #endif
 
@@ -543,16 +559,16 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         char shbuf[24];
         snprintf(shbuf, sizeof(shbuf), "%u张", (unsigned)cur_shots);
         ov_set_text(&s_ov.shots_it, shbuf);
-        ov_set_color(&s_ov.shots_it, ZVP_COLOR_WHITE);
+        ov_set_color(&s_ov.shots_it, ZVP_OV_COL_SHOTS);
     }
     bool sep2_vis = shots_vis && (lut_vis || sh_vis);
     ov_set_vis(&s_ov.bl_sep2_it, sep2_vis);
     if (sep2_vis) {
         ov_set_text(&s_ov.bl_sep2_it, "·");
-        ov_set_color(&s_ov.bl_sep2_it, ZVP_COLOR_TEXT_DIS);
+        ov_set_color(&s_ov.bl_sep2_it, ZVP_OV_COL_SEP);
     }
 
-    /* 左下角单行从左向右排列：[滤镜名] · [WF/UP] · [N张] */
+    /* 左下角毛玻璃胶囊从左向右紧密排布：[滤镜名] · [WF/UP] · [N张] */
     int32_t x = ZVP_OV_LUT_TEXT_X;
     bool need_gap = false;
 #if ZVP_FEAT_LUT
@@ -564,9 +580,9 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 #endif
 #if ZVP_FEAT_LUT && ZVP_FEAT_FILE_SHARE
     if (sep_vis) {
-        x += 6;
+        x += 7;
         ov_bl_place(&s_ov.bl_sep_it, x);
-        x += ov_item_width(&s_ov.bl_sep_it) + 6;
+        x += ov_item_width(&s_ov.bl_sep_it) + 7;
     }
 #endif
 #if ZVP_FEAT_FILE_SHARE
@@ -577,12 +593,29 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     }
 #endif
     if (sep2_vis && need_gap) {
-        x += 6;
+        x += 7;
         ov_bl_place(&s_ov.bl_sep2_it, x);
-        x += ov_item_width(&s_ov.bl_sep2_it) + 6;
+        x += ov_item_width(&s_ov.bl_sep2_it) + 7;
     }
     if (shots_vis) {
         ov_bl_place(&s_ov.shots_it, x);
+        x += ov_item_width(&s_ov.shots_it);
+    }
+    if (!lut_vis && !sh_vis && !shots_vis) {
+        if (s_ov.last_win_w != 0) {
+            s_ov.last_win_w = 0;
+            lv_obj_add_flag(s_ov.lut_win, LV_OBJ_FLAG_HIDDEN);
+            s_ov.pending = true;
+        }
+    } else {
+        int32_t pill_w = x + ZVP_OV_PILL_PAD_X;
+        if (pill_w > ZVP_OV_LUT_W) pill_w = ZVP_OV_LUT_W;
+        if (s_ov.last_win_w != pill_w) {
+            s_ov.last_win_w = pill_w;
+            lv_obj_set_size(s_ov.lut_win, pill_w, ZVP_OV_LUT_H);
+            if (s_ov.lut_shown) lv_obj_clear_flag(s_ov.lut_win, LV_OBJ_FLAG_HIDDEN);
+            s_ov.pending = true;
+        }
     }
     (void)lut_vis;
     (void)sh_vis;

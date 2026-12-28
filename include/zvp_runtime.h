@@ -3,7 +3,7 @@
 
 #include "zvp_core.h"
 #include "zvp_abi.h"
-#if ZVP_FEAT_SOUND
+#if ZVP_FEAT_SOUND || ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_FILM_BRACKET
 #include "zvp_sound.h"
 #endif
 #if ZVP_FEAT_ASPECT
@@ -665,6 +665,7 @@ bool  zvp_bridge_plist_set_int(void *list_buf, unsigned long key, int val);
 uint32_t zvp_runtime_get_exposure_seq(void);
 uint32_t zvp_runtime_get_write_still_seq(void);
 void     zvp_shot_count_note_write(const char *path, int mode);
+void     zvp_shot_count_note_remove(const char *path);
 
 #ifdef __cplusplus
 }

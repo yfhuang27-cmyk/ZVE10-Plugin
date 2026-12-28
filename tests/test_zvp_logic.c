@@ -1,8 +1,10 @@
 #include <math.h>
 #include "zvp_core.h"
 #include "zvp_abi.h"
-#if ZVP_FEAT_SOUND
+#if ZVP_FEAT_SOUND || ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_FILM_BRACKET
 #include "zvp_sound.h"
+#endif
+#if ZVP_FEAT_SOUND
 #ifdef _WIN32
 #include <direct.h>
 #else
@@ -3079,7 +3081,7 @@ static void test_color_cal_boot_reapply(void)
 }
 #endif /* ZVP_FEAT_COLOR_CAL */
 
-#if ZVP_FEAT_SOUND
+#if ZVP_FEAT_SOUND || ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_FILM_BRACKET
 static void put_u16_le_test(uint8_t *p, uint16_t v)
 {
     p[0] = (uint8_t)(v & 0xFFu);
@@ -3093,6 +3095,44 @@ static void put_u32_le_test(uint8_t *p, uint32_t v)
     p[2] = (uint8_t)((v >> 16) & 0xFFu);
     p[3] = (uint8_t)((v >> 24) & 0xFFu);
 }
+
+/* 回归测试 Issue #173：ZVP_FEAT_SOUND=OFF 时包围模块仍必须使用真实 OSAL 曝光常量解析 */
+static void test_osal_exposure_pkt_parser_shared(void)
+{
+    uint8_t pkt[28];
+    memset(pkt, 0, sizeof(pkt));
+    pkt[0] = 4u;
+    put_u16_le_test(pkt + 2u, ZVP_OSAL_NOTIFY_EXPOSURE);
+    put_u32_le_test(pkt + 4u, 42u);
+    put_u32_le_test(pkt + 8u, ZVP_OSAL_NOTIFY_FLAG_EXPOSURE);
+    put_u32_le_test(pkt + 12u, 2u);
+    put_u32_le_test(pkt + 16u, 1u);
+
+    zvp_shutter_exp_pkt_t parsed;
+    assert(zvp_osal_parse_exposure_pkt_inline(pkt, sizeof(pkt), &parsed));
+    assert(parsed.cmd == ZVP_OSAL_NOTIFY_EXPOSURE);
+    assert(parsed.seq == 42u && parsed.flag == ZVP_OSAL_NOTIFY_FLAG_EXPOSURE);
+    assert(parsed.member == 2u && parsed.ordinal == 1u);
+    assert(zvp_osal_parse_exposure_pkt_inline(pkt, sizeof(pkt), NULL));
+
+    put_u16_le_test(pkt + 2u, ZVP_OSAL_NOTIFY_CAPTURE_START);
+    assert(zvp_osal_parse_exposure_pkt_inline(pkt, sizeof(pkt), &parsed));
+    put_u16_le_test(pkt + 2u, ZVP_OSAL_NOTIFY_CONT_COUNT);
+    assert(zvp_osal_parse_exposure_pkt_inline(pkt, sizeof(pkt), &parsed));
+
+    /* 历史错误常量 (0x0502/0x0503/0x0504, 0x00000101) 必须被拒绝 */
+    put_u16_le_test(pkt + 2u, 0x0502u);
+    put_u32_le_test(pkt + 8u, 0x00000101u);
+    assert(!zvp_osal_parse_exposure_pkt_inline(pkt, sizeof(pkt), &parsed));
+    put_u16_le_test(pkt + 2u, ZVP_OSAL_NOTIFY_EXPOSURE);
+    assert(!zvp_osal_parse_exposure_pkt_inline(pkt, sizeof(pkt), &parsed));
+    put_u32_le_test(pkt + 8u, ZVP_OSAL_NOTIFY_FLAG_EXPOSURE);
+    assert(!zvp_osal_parse_exposure_pkt_inline(pkt, 27u, &parsed));
+    assert(!zvp_osal_parse_exposure_pkt_inline(NULL, sizeof(pkt), &parsed));
+}
+#endif
+
+#if ZVP_FEAT_SOUND
 
 static void test_shutter_burst_exposure_logic(void)
 {
@@ -12053,6 +12093,9 @@ int main(void)
     test_color_cal_boot_reapply();
     test_color_cal_monitor_lut_slog();
     test_color_cal_falsecolor();
+#endif
+#if ZVP_FEAT_SOUND || ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_FILM_BRACKET
+    test_osal_exposure_pkt_parser_shared();
 #endif
 #if ZVP_FEAT_SOUND
     test_shutter_burst_exposure_logic();

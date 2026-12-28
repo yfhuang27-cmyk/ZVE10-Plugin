@@ -1983,44 +1983,11 @@ void zvp_sound_invalidate_for_resume(zvp_sound_mgr_t *mgr, bool reprepare, const
     (void)cleared_cnt;
 }
 
-static inline uint16_t read_u16_le_sound(const uint8_t *p)
-{
-    return (uint16_t)(((uint16_t)p[1] << 8) | (uint16_t)p[0]);
-}
-
-static inline uint32_t read_u32_le_sound(const uint8_t *p)
-{
-    return (uint32_t)p[0] |
-           ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) |
-           ((uint32_t)p[3] << 24);
-}
-
 bool zvp_shutter_parse_osal_exposure_pkt(const uint8_t *pkt,
                                          uint32_t len,
                                          zvp_shutter_exp_pkt_t *out)
 {
-    if (!pkt || len < 28u || pkt[0] != 4u) {
-        return false;
-    }
-    uint16_t cmd = read_u16_le_sound(pkt + 2u);
-    if (cmd != ZVP_OSAL_NOTIFY_CAPTURE_START &&
-        cmd != ZVP_OSAL_NOTIFY_EXPOSURE &&
-        cmd != ZVP_OSAL_NOTIFY_CONT_COUNT) {
-        return false;
-    }
-    uint32_t flag = read_u32_le_sound(pkt + 8u);
-    if (flag != ZVP_OSAL_NOTIFY_FLAG_EXPOSURE) {
-        return false;
-    }
-    if (out) {
-        out->cmd     = cmd;
-        out->seq     = read_u32_le_sound(pkt + 4u);
-        out->flag    = flag;
-        out->member  = read_u32_le_sound(pkt + 12u);
-        out->ordinal = read_u32_le_sound(pkt + 16u);
-    }
-    return true;
+    return zvp_osal_parse_exposure_pkt_inline(pkt, len, out);
 }
 
 void zvp_shutter_burst_init(zvp_shutter_burst_tracker_t *tr)
