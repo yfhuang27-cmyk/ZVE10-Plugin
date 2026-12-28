@@ -877,9 +877,10 @@ static int zc_connect_ipv4(uint32_t ip_net, uint16_t port, int timeout_ms, bool 
     int rc = connect(fd, (struct sockaddr *)&sin, (socklen_t)sizeof(sin));
     if (rc != 0) {
         if (errno != EINPROGRESS) {
-            zvp_logf("[share] zc connect(%s): connect fail errno=%d", is_data ? "data" : "ctrl", errno);
+            int e = errno;
+            zvp_logf("[share] zc connect(%s): connect fail errno=%d", is_data ? "data" : "ctrl", e);
             (void)close(fd);
-            return -1;
+            return (e == ECONNREFUSED) ? -ECONNREFUSED : -1;
         }
         struct pollfd pfd;
         pfd.fd = fd;
@@ -896,7 +897,7 @@ static int zc_connect_ipv4(uint32_t ip_net, uint16_t port, int timeout_ms, bool 
         if (s_ftp_fn_gso && (s_ftp_fn_gso(fd, SOL_SOCKET, SO_ERROR, &so_err, &sl) != 0 || so_err != 0)) {
             zvp_logf("[share] zc connect(%s): so_err=%d errno=%d", is_data ? "data" : "ctrl", so_err, errno);
             (void)close(fd);
-            return -1;
+            return (so_err == ECONNREFUSED) ? -ECONNREFUSED : -1;
         }
     }
     if (s_ftp_fn_fc && orig_fl >= 0) {
@@ -1021,7 +1022,7 @@ static int zc_ensure_ctrl(ftp_worker_state_t *ws, const zvp_share_config_t *cfg,
     }
     zc_close_ctrl(ws);
     int fd = zc_connect_ipv4(ip, port, 5000, false);
-    if (fd < 0) return -1;
+    if (fd < 0) return (fd == -ECONNREFUSED) ? -ECONNREFUSED : -1;
 
     char rbuf[512];
     int code = zc_read_reply(fd, rbuf, sizeof(rbuf), 5000);
@@ -1084,7 +1085,8 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     /* 若复用持久控制连接遇到闲置断开，自动重连并重试一次 PASV，保持 zc=1 零拷贝 */
     for (int attempt = 0; attempt < 2 && !s_ftp_stop; ++attempt) {
         bool reused = (ws->zc_ctrl_fd >= 0);
-        if (zc_ensure_ctrl(ws, cfg, ip, port, dir) != 0) return -1;
+        int erc = zc_ensure_ctrl(ws, cfg, ip, port, dir);
+        if (erc != 0) return (erc == -ECONNREFUSED) ? -ECONNREFUSED : -1;
         code = zc_send_cmd(ws->zc_ctrl_fd, "PASV\r\n", rbuf, sizeof(rbuf), 4000);
         if (code == 227 && zc_parse_pasv(rbuf, ip, &data_ip, &data_port)) {
             break;
@@ -1298,11 +1300,19 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     /* 优先走零拷贝直写 PASV + TCP_CORK=1（跳过 libcurl 额外拷贝与每张重复 CWD/TYPE I） */
     int crc = -99;
     bool used_zc = false;
+    const char *cerr = "";
     if (!use_epsv && rs.pp_active && strncmp(cfg.ftp_url, "ftp://", 6) == 0) {
         int zrc = zc_perform_upload(ws, ctx, &cfg, item, &rs);
         if (zrc == 0) {
             crc = 0;
             used_zc = true;
+        } else if (zrc == -ECONNREFUSED) {
+            /* 目标端口明确拒绝连接（如手机中继未启动），跳过冗余 libcurl 回退避免双倍报错 */
+            crc = 7; /* CURLE_COULDNT_CONNECT */
+            cerr = "Connection refused";
+            used_zc = true;
+            zvp_logf("[share] ftp[w%u] ECONNREFUSED for %s, skip curl fallback",
+                     (unsigned)ws->wid, item->name);
         } else if (!s_ftp_stop) {
             zvp_logf("[share] ftp[w%u] zc fallback to curl for %s (zrc=%d sent=%llu)",
                      (unsigned)ws->wid, item->name, zrc, (unsigned long long)rs.sent_bytes);
@@ -1334,7 +1344,6 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
         }
     }
 
-    const char *cerr = "";
     if (!used_zc) {
         if (!ensure_curl_loaded()) {
             if (rs.pp_active) ftp_pp_end(ws, &rs);
