@@ -501,6 +501,7 @@ void zvp_share_complete_async(zvp_share_ctx_t *ctx, bool enable, int rc,
         ctx->active_ssid[0] = '\0';
         ctx->last_error[0] = '\0';
         zvp_share_free_media(ctx);
+        ctx->ftp_sent_fail = 0u;
         if (rc == 0) {
             set_status(ctx, ZVP_TR("已关闭 (Wi-Fi 已下电)", "OFF (Wi-Fi powered down)", "Đã tắt (Wi-Fi ngắt nguồn)", "オフ (Wi-Fi電源断)", "ปิดแล้ว (ปิดไฟ Wi-Fi)", "OFF (Wi-Fi mati)", "已關閉 (Wi-Fi 已下電)"));
             snprintf(ctx->ftp_status_text, sizeof(ctx->ftp_status_text), "%s",
@@ -513,7 +514,8 @@ void zvp_share_complete_async(zvp_share_ctx_t *ctx, bool enable, int rc,
 #if defined(__GNUC__)
         __sync_synchronize();
 #endif
-        ctx->state = (rc == 0) ? ZVP_SHARE_OFF : ZVP_SHARE_ERR;
+        /* 关闭操作完成后始终复位为 ZVP_SHARE_OFF，避免主页/取景器残留红色 WF! 报错角标 */
+        ctx->state = ZVP_SHARE_OFF;
         ctx->busy = false;
         return;
     }

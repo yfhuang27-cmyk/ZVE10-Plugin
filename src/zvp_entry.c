@@ -867,7 +867,9 @@ void zvp_runtime_save_prefs(void)
 #endif
     cfg.temp_overlay_enabled = g_rt.temp_display_enabled ? 1u : 0u;
 #if ZVP_ENABLE_AWB_PATCH
-    cfg.temp_reserved[0]     = g_rt.awb_opt_enabled ? 1u : 0u;
+    cfg.temp_reserved[0]     = (g_rt.awb_opt_level < (uint8_t)ZVP_AWB_LEVEL_COUNT)
+                                   ? g_rt.awb_opt_level
+                                   : (g_rt.awb_opt_enabled ? (uint8_t)ZVP_AWB_LEVEL_SOFT : 0u);
 #endif
     cfg.temp_reserved[1]     = g_rt.badge_hide_mask;
     cfg.temp_reserved[2]     = (uint8_t)g_rt.input.del_action;
@@ -1727,8 +1729,14 @@ static void load_prefs_and_apply(void)
         zvp_input_set_del_action(&g_rt.input, da);
     }
 #if ZVP_ENABLE_AWB_PATCH
-    g_rt.awb_opt_enabled = (cfg.version >= ZVP_PREFS_VERSION_V18) &&
-                           (cfg.temp_reserved[0] != 0u);
+    {
+        uint8_t lv = (cfg.version >= ZVP_PREFS_VERSION_V18) ? cfg.temp_reserved[0] : 0u;
+        if (lv >= (uint8_t)ZVP_AWB_LEVEL_COUNT) {
+            lv = (uint8_t)ZVP_AWB_LEVEL_SOFT;
+        }
+        g_rt.awb_opt_level = lv;
+        g_rt.awb_opt_enabled = (lv > 0u);
+    }
 #endif
 #if ZVP_FEAT_SOUND
     if ((g_rt.shutter_sound_enabled || g_rt.mini_widget_enabled) && !g_rt.sound.prepared) {
@@ -2064,8 +2072,8 @@ static void ensure_boot_evaluated_ui_thread(uint64_t now)
     }
 #endif
 #if ZVP_ENABLE_AWB_PATCH
-    if (g_rt.awb_opt_enabled) {
-        (void)zvp_awb_patch_apply();
+    if (g_rt.awb_opt_enabled && g_rt.awb_opt_level > 0u) {
+        (void)zvp_awb_patch_apply_level(g_rt.awb_opt_level);
     }
 #endif
     (void)zvp_runtime_sync_zoom_backup();
@@ -3019,7 +3027,8 @@ static void runtime_on_animate_at(uint64_t now)
     bool share_overlay_active = !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
                                 !g_rt.input.playback_active &&
                                 !(g_rt.badge_hide_mask & ZVP_BADGE_HIDE_SHARE) &&
-                                (g_rt.share.busy || g_rt.share.state != ZVP_SHARE_OFF);
+                                (g_rt.share.busy ||
+                                 (g_rt.share.desired_enabled && g_rt.share.state != ZVP_SHARE_OFF));
 #else
     bool share_overlay_active = false;
 #endif
@@ -3875,6 +3884,10 @@ static volatile int      s_shot_lock = 0;
 static volatile uint32_t s_shot_cached_ymd = 0u;
 static char              s_shot_last_stem[32];
 static char              s_shot_last_del_stem[32];
+static char              s_shot_rm_log_path[128];
+static volatile int      s_shot_rm_log_rc = 0;
+static volatile uint32_t s_shot_rm_log_seq = 0u;
+static uint32_t          s_shot_rm_logged_seq = 0u;
 static uint64_t          s_last_shot_ymd_ms = 0u;
 static uint64_t          s_last_shot_save_ms = 0u;
 
@@ -3977,7 +3990,15 @@ void zvp_shot_count_load(void)
 
 static void zvp_shot_count_flush(uint64_t now_ms)
 {
-    if (s_last_shot_ymd_ms == 0u || (now_ms - s_last_shot_ymd_ms) >= 1000u) {
+    uint32_t rm_seq = __atomic_load_n(&s_shot_rm_log_seq, __ATOMIC_ACQUIRE);
+    if (rm_seq != s_shot_rm_logged_seq) {
+        s_shot_rm_logged_seq = rm_seq;
+        zvp_logf("[shots] rm seq=%u rc=%d path=%s -> count=%u",
+                 (unsigned)rm_seq, s_shot_rm_log_rc, s_shot_rm_log_path,
+                 (unsigned)__atomic_load_n(&g_rt.today_shots, __ATOMIC_RELAXED));
+    }
+    /* 降低时钟查询频率到 30s，节省待机/拍摄续航 */
+    if (s_last_shot_ymd_ms == 0u || (now_ms - s_last_shot_ymd_ms) >= 30000u) {
         s_last_shot_ymd_ms = now_ms;
         uint32_t ymd = zvp_shot_now_ymd();
         if (ymd != 0u) {
@@ -4091,11 +4112,21 @@ static bool shot_extract_dcim_stem(const char *path, char *out_stem, size_t cap)
 
 void zvp_shot_count_note_remove(const char *path)
 {
+    zvp_shot_count_note_remove_rc(path, 0);
+}
+
+void zvp_shot_count_note_remove_rc(const char *path, int rc)
+{
+    if (!path || !path[0]) return;
     char stem[32];
-    if (!shot_extract_dcim_stem(path, stem, sizeof(stem))) return;
+    bool is_photo = shot_extract_dcim_stem(path, stem, sizeof(stem));
+    if (!is_photo) return;
 
     while (__sync_lock_test_and_set(&s_shot_lock, 1)) {}
-    if (strcmp(stem, s_shot_last_del_stem) != 0) {
+    snprintf(s_shot_rm_log_path, sizeof(s_shot_rm_log_path), "%s", path);
+    s_shot_rm_log_rc = rc;
+    __atomic_add_fetch(&s_shot_rm_log_seq, 1u, __ATOMIC_RELEASE);
+    if (rc == 0 && strcmp(stem, s_shot_last_del_stem) != 0) {
         snprintf(s_shot_last_del_stem, sizeof(s_shot_last_del_stem), "%s", stem);
         if (strcmp(stem, s_shot_last_stem) == 0) {
             s_shot_last_stem[0] = '\0';

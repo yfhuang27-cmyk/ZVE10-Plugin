@@ -771,17 +771,20 @@ static void on_flog_card_clicked(lv_event_t *e)
 static void awb_toggle_opt(zvp_runtime_t *rt, const char *src)
 {
     if (!rt) return;
-    bool want = !rt->awb_opt_enabled;
-    bool ok = want ? zvp_awb_patch_apply() : zvp_awb_patch_restore();
+    uint8_t cur = rt->awb_opt_enabled ? rt->awb_opt_level : 0u;
+    uint8_t next = (uint8_t)((cur + 1u) % (uint8_t)ZVP_AWB_LEVEL_COUNT);
+    bool ok = (next == 0u) ? zvp_awb_patch_restore() : zvp_awb_patch_apply_level(next);
     if (ok) {
-        rt->awb_opt_enabled = want;
-    } else if (!want) {
+        rt->awb_opt_level = next;
+        rt->awb_opt_enabled = (next > 0u);
+    } else if (next == 0u) {
+        rt->awb_opt_level = 0u;
         rt->awb_opt_enabled = false;
     }
     zvp_runtime_save_prefs();
-    zvp_logf("[awb] %s want=%d ok=%d applied=%d",
-             src ? src : "ui", want ? 1 : 0, ok ? 1 : 0,
-             zvp_awb_patch_is_applied() ? 1 : 0);
+    zvp_logf("[awb] %s next=%u ok=%d applied=%d lv=%u",
+             src ? src : "ui", (unsigned)next, ok ? 1 : 0,
+             zvp_awb_patch_is_applied() ? 1 : 0, (unsigned)zvp_awb_patch_get_level());
     zvp_ui_refresh(&rt->ui);
 }
 
@@ -2089,24 +2092,43 @@ static void imaging_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 
 #if ZVP_ENABLE_AWB_PATCH
     if (s_img.card_awb) {
-        bool awb_on = rt->awb_opt_enabled && zvp_awb_patch_is_applied();
+        uint8_t alv = (rt->awb_opt_enabled && zvp_awb_patch_is_applied())
+                          ? zvp_awb_patch_get_level() : 0u;
+        bool awb_on = (alv > 0u);
+        const char *ab_txt = ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉");
+        const char *ad_txt = ZVP_TR("原厂 · 氛围 -24 / 白色 +88",
+                                    "Stock · Amb -24 / White +88",
+                                    "Gốc · Ấm -24 / Trắng +88",
+                                    "純正 · 雰囲気 -24 / 白 +88",
+                                    "เดิม · บรรยากาศ -24 / ขาว +88", "Bawaan · Amb -24 / White +88", "原廠 · 氛圍 -24 / 白色 +88");
+        if (alv == ZVP_AWB_LEVEL_SOFT) {
+            ab_txt = ZVP_TR("柔和", "Soft", "Nhẹ", "弱", "อ่อน", "Lembut", "柔和");
+            ad_txt = ZVP_TR("柔和 · 氛围 -14 / 白色 +91 (人像)",
+                            "Soft · Amb -14 / White +91 (Portrait)",
+                            "Nhẹ · Ấm -14 / Trắng +91",
+                            "弱 · 雰囲気 -14 / 白 +91",
+                            "อ่อน · บรรยากาศ -14 / ขาว +91", "Lembut · Amb -14 / White +91", "柔和 · 氛圍 -14 / 白色 +91 (人像)");
+        } else if (alv == ZVP_AWB_LEVEL_BALANCED) {
+            ab_txt = ZVP_TR("均衡", "Balanced", "Cân bằng", "標準", "สมดุล", "Seimbang", "均衡");
+            ad_txt = ZVP_TR("均衡 · 氛围 -8 / 白色 +94 (通用)",
+                            "Bal · Amb -8 / White +94 (General)",
+                            "Cân · Ấm -8 / Trắng +94",
+                            "中 · 雰囲気 -8 / 白 +94",
+                            "สมดุล · บรรยากาศ -8 / ขาว +94", "Seimbang · Amb -8 / White +94", "均衡 · 氛圍 -8 / 白色 +94 (通用)");
+        } else if (alv == ZVP_AWB_LEVEL_STRONG) {
+            ab_txt = ZVP_TR("强力", "Strong", "Mạnh", "強", "แรง", "Kuat", "強力");
+            ad_txt = ZVP_TR("强力 · 氛围 -1 / 白色 +97 (白色优先)",
+                            "Strong · Amb -1 / White +97 (White)",
+                            "Mạnh · Ấm -1 / Trắng +97",
+                            "強 · 雰囲気 -1 / 白 +97",
+                            "แรง · บรรยากาศ -1 / ขาว +97", "Kuat · Amb -1 / White +97", "強力 · 氛圍 -1 / 白色 +97 (白色優先)");
+        }
         zvp_ui_set_m1_card_active(s_img.card_awb, awb_on);
         zvp_ui_set_m1_badge(s_img.badge_awb, s_img.lbl_awb_badge,
-                            awb_on ? ZVP_TR("已开启", "ON", "Bật", "有効", "เปิด", "ON", "已開啟")
-                                   : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉"),
-                            awb_on ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL);
-        zvp_ui_set_label_if_changed(s_img.lbl_awb_desc,
-                                    awb_on
-                                        ? ZVP_TR("氛围 -1 · 白色 +97 (标准不变)",
-                                                 "Amb -1 · White +97 (Std stock)",
-                                                 "Ấm -1 · Trắng +97",
-                                                 "雰囲気 -1 · 白 +97 (標準純正)",
-                                                 "บรรยากาศ -1 · ขาว +97", "Amb -1 · White +97 (Std bawaan)", "氛圍 -1 · 白色 +97 (標準不變)")
-                                        : ZVP_TR("原厂 · 氛围 -24 / 白色 +88",
-                                                 "Stock · Amb -24 / White +88",
-                                                 "Gốc · Ấm -24 / Trắng +88",
-                                                 "純正 · 雰囲気 -24 / 白 +88",
-                                                 "เดิม · บรรยากาศ -24 / ขาว +88", "Bawaan · Amb -24 / White +88", "原廠 · 氛圍 -24 / 白色 +88"));
+                            ab_txt,
+                            awb_on ? ((alv == ZVP_AWB_LEVEL_SOFT) ? ZVP_UI_TONE_AMBER : ZVP_UI_TONE_GREEN)
+                                   : ZVP_UI_TONE_NEUTRAL);
+        zvp_ui_set_label_if_changed(s_img.lbl_awb_desc, ad_txt);
     }
 #endif
 

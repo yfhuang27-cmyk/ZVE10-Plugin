@@ -61,12 +61,34 @@ static const uint8_t k_awbp_win_stock[AWBP_WIN_LEN] = {
     0x4F, 0xF0, 0x00, 0x0A, 0x55, 0x46
 };
 
-/* mov.w r5, #97  (f04f 0561) */
-static const uint8_t k_awbp_white_patched[4]    = { 0x4F, 0xF0, 0x61, 0x05 };
-/* mov.w r5, #255 (f04f 05ff -> sxtb 得 -1) */
-static const uint8_t k_awbp_ambience_patched[4] = { 0x4F, 0xF0, 0xFF, 0x05 };
+/* 3 档已验证安全参数（仅改 mov.w r5, #imm8 编码，标准分支与副参数原样不动） */
+static const struct {
+    int8_t white;
+    int8_t ambience;
+} k_awbp_levels[ZVP_AWB_LEVEL_COUNT] = {
+    { ZVP_AWB_STOCK_WHITE_VAL, ZVP_AWB_STOCK_AMBIENCE_VAL }, /* 0: OFF */
+    { 91, -14 }, /* 1: 柔和（人像/闪灯） */
+    { 94, -8  }, /* 2: 均衡（通用） */
+    { ZVP_AWB_PATCH_WHITE_VAL, ZVP_AWB_PATCH_AMBIENCE_VAL }, /* 3: 强力（白色优先） */
+};
 
-static bool s_applied;
+static bool    s_applied;
+static uint8_t s_level;
+
+static void awbp_encode_mov_r5(uint8_t out[4], uint8_t imm8)
+{
+    out[0] = 0x4Fu;
+    out[1] = 0xF0u;
+    out[2] = imm8;
+    out[3] = 0x05u;
+}
+
+static bool awbp_is_known_site_bytes(const uint8_t b[4], const uint8_t stock[4])
+{
+    if (memcmp(b, stock, 4u) == 0) return true;
+    /* 允许任意合法 mov.w r5, #imm8（支持档位间热切换） */
+    return (b[0] == 0x4Fu && b[1] == 0xF0u && b[3] == 0x05u);
+}
 
 #if defined(ZVP_HOST_TEST)
 static zvp_awb_phys_read_fn  s_test_rd = NULL;
@@ -136,11 +158,9 @@ static bool awbp_preflight_window(uint8_t cur[AWBP_WIN_LEN])
         awbp_log("[awbpatch] context anchor mismatch pa=0x%08x", (unsigned)AWBP_WIN_PA);
         return false;
     }
-    /* 2. 两个改写位点必须为原厂字节或本模块已知补丁字节 */
-    bool w_ok = (memcmp(cur + AWBP_WHITE_OFF, k_awbp_win_stock + AWBP_WHITE_OFF, 4u) == 0) ||
-                (memcmp(cur + AWBP_WHITE_OFF, k_awbp_white_patched, 4u) == 0);
-    bool a_ok = (memcmp(cur + AWBP_AMBIENCE_OFF, k_awbp_win_stock + AWBP_AMBIENCE_OFF, 4u) == 0) ||
-                (memcmp(cur + AWBP_AMBIENCE_OFF, k_awbp_ambience_patched, 4u) == 0);
+    /* 2. 两个改写位点必须为原厂字节或合法 mov.w r5, #imm8 补丁字节 */
+    bool w_ok = awbp_is_known_site_bytes(cur + AWBP_WHITE_OFF, k_awbp_win_stock + AWBP_WHITE_OFF);
+    bool a_ok = awbp_is_known_site_bytes(cur + AWBP_AMBIENCE_OFF, k_awbp_win_stock + AWBP_AMBIENCE_OFF);
     if (!w_ok || !a_ok) {
         awbp_log("[awbpatch] site byte mismatch w=%02x%02x%02x%02x a=%02x%02x%02x%02x",
                  (unsigned)cur[AWBP_WHITE_OFF + 0u], (unsigned)cur[AWBP_WHITE_OFF + 1u],
@@ -170,8 +190,14 @@ static int awbp_write_verify4(uint32_t pa, const uint8_t want[4])
     return 0;
 }
 
-bool zvp_awb_patch_apply(void)
+bool zvp_awb_patch_apply_level(uint8_t level)
 {
+    if (level == ZVP_AWB_LEVEL_OFF) {
+        return zvp_awb_patch_restore();
+    }
+    if (level >= ZVP_AWB_LEVEL_COUNT) {
+        level = ZVP_AWB_LEVEL_STRONG;
+    }
     if (!awbp_verify_oril()) {
         awbp_log("[awbpatch] ORIL v4 header mismatch, aborted");
         return false;
@@ -180,31 +206,48 @@ bool zvp_awb_patch_apply(void)
     if (!awbp_preflight_window(prior)) {
         return false;
     }
-    if (awbp_write_verify4(AWBP_WHITE_PA, k_awbp_white_patched) != 0) {
+    uint8_t w_bytes[4], a_bytes[4];
+    awbp_encode_mov_r5(w_bytes, (uint8_t)k_awbp_levels[level].white);
+    awbp_encode_mov_r5(a_bytes, (uint8_t)k_awbp_levels[level].ambience);
+    if (awbp_write_verify4(AWBP_WHITE_PA, w_bytes) != 0) {
         awbp_log("[awbpatch] write white site failed, aborted");
         return false;
     }
-    if (awbp_write_verify4(AWBP_AMBIENCE_PA, k_awbp_ambience_patched) != 0) {
+    if (awbp_write_verify4(AWBP_AMBIENCE_PA, a_bytes) != 0) {
         awbp_log("[awbpatch] write ambience site failed, rolling back white");
         (void)awbp_phys_write(AWBP_WHITE_PA, prior + AWBP_WHITE_OFF, 4u);
         s_applied = false;
+        s_level = ZVP_AWB_LEVEL_OFF;
         return false;
     }
     s_applied = true;
-    awbp_log("[awbpatch] applied ambience=%d white=%+d (standard=stock)",
-             ZVP_AWB_PATCH_AMBIENCE_VAL, ZVP_AWB_PATCH_WHITE_VAL);
+    s_level = level;
+    awbp_log("[awbpatch] applied level=%u ambience=%d white=%+d (standard=stock)",
+             (unsigned)level, (int)k_awbp_levels[level].ambience, (int)k_awbp_levels[level].white);
     return true;
+}
+
+uint8_t zvp_awb_patch_get_level(void)
+{
+    return s_applied ? s_level : ZVP_AWB_LEVEL_OFF;
+}
+
+bool zvp_awb_patch_apply(void)
+{
+    return zvp_awb_patch_apply_level(ZVP_AWB_LEVEL_STRONG);
 }
 
 bool zvp_awb_patch_restore(void)
 {
     if (!awbp_verify_oril()) {
         s_applied = false;
+        s_level = ZVP_AWB_LEVEL_OFF;
         return false;
     }
     uint8_t prior[AWBP_WIN_LEN];
     if (!awbp_preflight_window(prior)) {
         s_applied = false;
+        s_level = ZVP_AWB_LEVEL_OFF;
         return false;
     }
     int r1 = awbp_write_verify4(AWBP_WHITE_PA, k_awbp_win_stock + AWBP_WHITE_OFF);
@@ -214,6 +257,7 @@ bool zvp_awb_patch_restore(void)
         return false;
     }
     s_applied = false;
+    s_level = ZVP_AWB_LEVEL_OFF;
     awbp_log("[awbpatch] restored stock (ambience=%d white=%+d)",
              ZVP_AWB_STOCK_AMBIENCE_VAL, ZVP_AWB_STOCK_WHITE_VAL);
     return true;

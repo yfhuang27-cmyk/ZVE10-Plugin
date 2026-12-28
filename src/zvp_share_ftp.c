@@ -1550,7 +1550,7 @@ static void *ftp_scan_loop(void *arg)
         if (!active) {
             pend_cnt = 0u;
             hook_reset_queue();
-            usleep(200000);
+            usleep(500000);
             continue;
         }
 
@@ -1696,7 +1696,7 @@ static void *ftp_scan_loop(void *arg)
                 extern void zvp_share_plat_enforce_pm0(void);
                 zvp_share_plat_enforce_pm0();
             }
-            usleep(25000);
+            usleep(100000);
         }
     }
 

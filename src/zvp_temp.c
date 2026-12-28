@@ -104,9 +104,9 @@ static void *zvp_temp_monitor_thread(void *arg)
     int last_box = -9999, last_batt = -9999;
     for (;;) {
         zvp_runtime_t *rt = zvp_runtime_get();
-        /* 浮窗未开启时不轮询，避免无谓占用 UIPC 消息池 */
+        /* 浮窗未开启时拉长休眠至 3s，节省待机功耗与 UIPC 消息池 */
         if (!rt || !rt->temp_display_enabled) {
-            sleep(1);
+            sleep(3);
             continue;
         }
 
@@ -133,7 +133,9 @@ static void *zvp_temp_monitor_thread(void *arg)
             rt->temp_box_c10 = box_c10;
             rt->temp_batt_c10 = batt_c10;
             rt->temp_valid = (box_c10 >= 0 || batt_c10 >= 0);
-            if ((box_c10 != last_box || batt_c10 != last_batt) &&
+            int dbox = (box_c10 >= last_box) ? (box_c10 - last_box) : (last_box - box_c10);
+            int dbatt = (batt_c10 >= last_batt) ? (batt_c10 - last_batt) : (last_batt - batt_c10);
+            if ((dbox >= 5 || dbatt >= 5) &&
                 (box_c10 >= 0 || batt_c10 >= 0)) {
                 zvp_logf("[temp] box=%d.%dC batt=%d.%dC", box_c10 / 10, box_c10 % 10,
                          batt_c10 / 10, batt_c10 % 10);
@@ -141,7 +143,8 @@ static void *zvp_temp_monitor_thread(void *arg)
                 last_batt = batt_c10;
             }
         }
-        sleep(2);
+        /* 5s 采样一次：机身/电池热容变化缓慢，大幅减少 IPC 唤醒并兼顾温控及时性 */
+        sleep(5);
     }
     return NULL;
 }

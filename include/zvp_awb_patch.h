@@ -30,9 +30,19 @@ extern "C" {
 #define ZVP_AWB_STOCK_WHITE_VAL     88
 #define ZVP_AWB_STOCK_AMBIENCE_VAL  (-24)
 
-bool zvp_awb_patch_apply(void);
-bool zvp_awb_patch_restore(void);
-bool zvp_awb_patch_is_applied(void);
+enum {
+    ZVP_AWB_LEVEL_OFF      = 0, /* 原厂: 氛围 -24 / 白色 +88 */
+    ZVP_AWB_LEVEL_SOFT     = 1, /* 柔和: 氛围 -14 / 白色 +91（人像/闪灯推荐） */
+    ZVP_AWB_LEVEL_BALANCED = 2, /* 均衡: 氛围 -8  / 白色 +94（通用） */
+    ZVP_AWB_LEVEL_STRONG   = 3, /* 强力: 氛围 -1  / 白色 +97（白色优先） */
+    ZVP_AWB_LEVEL_COUNT
+};
+
+bool    zvp_awb_patch_apply_level(uint8_t level);
+uint8_t zvp_awb_patch_get_level(void);
+bool    zvp_awb_patch_apply(void);
+bool    zvp_awb_patch_restore(void);
+bool    zvp_awb_patch_is_applied(void);
 
 #if defined(ZVP_HOST_TEST)
 typedef int (*zvp_awb_phys_read_fn)(uint32_t pa, void *out_buf, size_t len);

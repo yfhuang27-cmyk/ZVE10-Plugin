@@ -562,7 +562,8 @@ typedef struct zvp_runtime {
     zvp_raw14_config_t raw14; /* RAW 位深六路开关（随 prefs 持久化） */
 #endif
 #if ZVP_ENABLE_AWB_PATCH
-    bool awb_opt_enabled;     /* 白平衡优化开关（默认关闭，随 prefs v18 持久化） */
+    bool awb_opt_enabled;     /* 白平衡优化开关（兼容旧字段，>0 时为 true） */
+    uint8_t awb_opt_level;    /* 0=关, 1=柔和, 2=均衡, 3=强力 */
 #endif
 #if ZVP_FEAT_REC_LOCK
     zvp_rec_lock_ctx_t rec_lock;
@@ -666,6 +667,7 @@ uint32_t zvp_runtime_get_exposure_seq(void);
 uint32_t zvp_runtime_get_write_still_seq(void);
 void     zvp_shot_count_note_write(const char *path, int mode);
 void     zvp_shot_count_note_remove(const char *path);
+void     zvp_shot_count_note_remove_rc(const char *path, int rc);
 
 #ifdef __cplusplus
 }

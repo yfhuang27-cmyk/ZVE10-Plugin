@@ -42,7 +42,7 @@ extern void zvp_filter_log_note_photo_write(const char *path, int mode);
 extern void zvp_share_ftp_note_photo_write(const char *path, int mode);
 #endif
 extern void zvp_shot_count_note_write(const char *path, int mode);
-extern void zvp_shot_count_note_remove(const char *path);
+extern void zvp_shot_count_note_remove_rc(const char *path, int rc);
 
 /* 不包含 <stdio.h>，避免 glibc 的 __REDIRECT 将 fopen 改名为 fopen64 */
 typedef void *(*zvp_fn_fopen_t)(const char *path, const char *mode);
@@ -568,8 +568,6 @@ int Fsys_Remove(const char *path)
     zvp_pb_focus_note_remove(path);
 #endif
     int rc = fn(path);
-    if (rc == 0) {
-        zvp_shot_count_note_remove(path);
-    }
+    zvp_shot_count_note_remove_rc(path, rc);
     return rc;
 }
