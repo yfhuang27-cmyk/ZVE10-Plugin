@@ -571,3 +571,28 @@ int Fsys_Remove(const char *path)
     zvp_shot_count_note_remove_rc(path, rc);
     return rc;
 }
+
+typedef int (*zvp_fn_fsys_remove_all_t)(const char *path, int a1, int a2, int a3);
+int Fsys_RemoveAll(const char *path, int a1, int a2, int a3)
+{
+    static zvp_fn_fsys_remove_all_t real_fn = NULL;
+    zvp_fn_fsys_remove_all_t fn = __atomic_load_n(&real_fn, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (zvp_fn_fsys_remove_all_t)resolve_fsys_next_sym("Fsys_RemoveAll");
+        if (fn) {
+            __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
+        }
+    }
+    if (!fn) {
+        return -1;
+    }
+    if (zvp_runtime_is_bypassed()) {
+        return fn(path, a1, a2, a3);
+    }
+#if ZVP_FEAT_PB_FOCUS
+    zvp_pb_focus_note_remove(path);
+#endif
+    int rc = fn(path, a1, a2, a3);
+    zvp_shot_count_note_remove_rc(path, rc);
+    return rc;
+}

@@ -18,8 +18,12 @@ extern "C" {
  *      补丁: mov.w  r5, #97          (固定 +97, 局部主系数 450)
  *  - 0x63B2718A (PA 0x03B2718A): 氛围优先参数读取
  *      原厂: ldrb.w r5, [r4, #0x931] (读 -24, 局部主系数 208)
- *      补丁: mov.w  r5, #255         (经后续 sxtb 得 -1, 局部主系数 254)
- *  - 0x63B27194 (标准分支) 与副参数 (+0x932/+0x933) 保持原厂不变。
+ *      补丁: mov.w  r5, #imm8        (柔和 -12 / 均衡 -6 / 强力 -1)
+ *  - 0x63B27198 (PA 0x03B27198): 标准分支 B/A 偏移 (原厂 mov r5, sl = 0)
+ *      补丁: movs   r5, #imm8        (柔和 +12 / 均衡 +24 / 强力 +38; sl=0 不动)
+ *      已实机反汇编验证 0x63B2719A 为 ldr/ldrb/str/cbnz（不读 NZCV 标志），
+ *      0x63B271B2 为 sxtb r5, r5，安全覆盖默认 AWB 标准模式与闪灯场景。
+ *  - 副参数 (+0x932/+0x933) 与 sl 均保持原厂不变。
  *
  * 默认关闭（纯原厂零写入）；所有写操作均经 ORIL v4 头指纹、上下文锚点预检、
  * 写后回读校验与失败回滚保护，不写入机身 NVRAM/Backup。
@@ -27,14 +31,16 @@ extern "C" {
 
 #define ZVP_AWB_PATCH_WHITE_VAL     97
 #define ZVP_AWB_PATCH_AMBIENCE_VAL  (-1)
+#define ZVP_AWB_PATCH_STD_VAL       38
 #define ZVP_AWB_STOCK_WHITE_VAL     88
 #define ZVP_AWB_STOCK_AMBIENCE_VAL  (-24)
+#define ZVP_AWB_STOCK_STD_VAL       0
 
 enum {
-    ZVP_AWB_LEVEL_OFF      = 0, /* 原厂: 氛围 -24 / 白色 +88 */
-    ZVP_AWB_LEVEL_SOFT     = 1, /* 柔和: 氛围 -14 / 白色 +91（人像/闪灯推荐） */
-    ZVP_AWB_LEVEL_BALANCED = 2, /* 均衡: 氛围 -8  / 白色 +94（通用） */
-    ZVP_AWB_LEVEL_STRONG   = 3, /* 强力: 氛围 -1  / 白色 +97（白色优先） */
+    ZVP_AWB_LEVEL_OFF      = 0, /* 原厂: 标准 +0  / 氛围 -24 / 白色 +88 */
+    ZVP_AWB_LEVEL_SOFT     = 1, /* 柔和: 标准 +12 / 氛围 -12 / 白色 +91（人像/直出/闪灯） */
+    ZVP_AWB_LEVEL_BALANCED = 2, /* 均衡: 标准 +24 / 氛围 -6  / 白色 +94（日常通用） */
+    ZVP_AWB_LEVEL_STRONG   = 3, /* 强力: 标准 +38 / 氛围 -1  / 白色 +97（去暖/白色优先） */
     ZVP_AWB_LEVEL_COUNT
 };
 

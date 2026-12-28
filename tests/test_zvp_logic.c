@@ -11718,23 +11718,24 @@ static void awb_mock_init_stock(void)
 
 static void test_awb_patch_apply_restore_and_guards(void)
 {
-    /* 1. 正常开启：写入 mov.w r5, #97 与 mov.w r5, #255，标准分支与副参数不变 */
+    /* 1. 正常开启：写入 white=+97, ambience=-1, std=+38，副参数与 sl=0 不变 */
     awb_mock_init_stock();
     assert(!zvp_awb_patch_is_applied());
     assert(zvp_awb_patch_apply());
     assert(zvp_awb_patch_is_applied());
-    assert(s_awb_mock_writes == 2u);
+    assert(s_awb_mock_writes == 3u);
     assert(s_awb_mock_win[12] == 0x4Fu && s_awb_mock_win[13] == 0xF0u &&
            s_awb_mock_win[14] == 0x61u && s_awb_mock_win[15] == 0x05u);
     assert(s_awb_mock_win[22] == 0x4Fu && s_awb_mock_win[23] == 0xF0u &&
            s_awb_mock_win[24] == 0xFFu && s_awb_mock_win[25] == 0x05u);
-    /* 标准分支 0x63B27194 原样保留 */
+    /* 标准分支 sl=0 (0x63B27194) 原样保留，r5 (0x63B27198) 改为 movs r5, #38 */
     assert(s_awb_mock_win[32] == 0x4Fu && s_awb_mock_win[33] == 0xF0u &&
            s_awb_mock_win[34] == 0x00u && s_awb_mock_win[35] == 0x0Au);
+    assert(s_awb_mock_win[36] == 38u && s_awb_mock_win[37] == 0x25u);
 
     /* 2. 幂等重复调用零冗余写入 */
     assert(zvp_awb_patch_apply());
-    assert(s_awb_mock_writes == 2u);
+    assert(s_awb_mock_writes == 3u);
 
     /* 3. 关闭还原原厂字节 */
     assert(zvp_awb_patch_restore());
@@ -11743,6 +11744,7 @@ static void test_awb_patch_apply_restore_and_guards(void)
            s_awb_mock_win[14] == 0x30u && s_awb_mock_win[15] == 0x59u);
     assert(s_awb_mock_win[22] == 0x94u && s_awb_mock_win[23] == 0xF8u &&
            s_awb_mock_win[24] == 0x31u && s_awb_mock_win[25] == 0x59u);
+    assert(s_awb_mock_win[36] == 0x55u && s_awb_mock_win[37] == 0x46u);
 
     /* 4. 第二位点写失败时自动回滚第一位点 */
     awb_mock_init_stock();

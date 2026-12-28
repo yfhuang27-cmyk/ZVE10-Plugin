@@ -2103,25 +2103,25 @@ static void imaging_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
                                     "เดิม · บรรยากาศ -24 / ขาว +88", "Bawaan · Amb -24 / White +88", "原廠 · 氛圍 -24 / 白色 +88");
         if (alv == ZVP_AWB_LEVEL_SOFT) {
             ab_txt = ZVP_TR("柔和", "Soft", "Nhẹ", "弱", "อ่อน", "Lembut", "柔和");
-            ad_txt = ZVP_TR("柔和 · 氛围 -14 / 白色 +91 (人像)",
-                            "Soft · Amb -14 / White +91 (Portrait)",
-                            "Nhẹ · Ấm -14 / Trắng +91",
-                            "弱 · 雰囲気 -14 / 白 +91",
-                            "อ่อน · บรรยากาศ -14 / ขาว +91", "Lembut · Amb -14 / White +91", "柔和 · 氛圍 -14 / 白色 +91 (人像)");
+            ad_txt = ZVP_TR("标准 +12 · 氛围 -12 / 白 +91",
+                            "Std +12 · Amb -12 / W +91",
+                            "Chuẩn +12 · Ấm -12 / W +91",
+                            "標準 +12 · 雰囲気 -12 / 白 +91",
+                            "Std +12 · บรรยากาศ -12 / W +91", "Std +12 · Amb -12 / W +91", "標準 +12 · 氛圍 -12 / 白 +91");
         } else if (alv == ZVP_AWB_LEVEL_BALANCED) {
             ab_txt = ZVP_TR("均衡", "Balanced", "Cân bằng", "標準", "สมดุล", "Seimbang", "均衡");
-            ad_txt = ZVP_TR("均衡 · 氛围 -8 / 白色 +94 (通用)",
-                            "Bal · Amb -8 / White +94 (General)",
-                            "Cân · Ấm -8 / Trắng +94",
-                            "中 · 雰囲気 -8 / 白 +94",
-                            "สมดุล · บรรยากาศ -8 / ขาว +94", "Seimbang · Amb -8 / White +94", "均衡 · 氛圍 -8 / 白色 +94 (通用)");
+            ad_txt = ZVP_TR("标准 +24 · 氛围 -6 / 白 +94",
+                            "Std +24 · Amb -6 / W +94",
+                            "Chuẩn +24 · Ấm -6 / W +94",
+                            "標準 +24 · 雰囲気 -6 / 白 +94",
+                            "Std +24 · บรรยากาศ -6 / W +94", "Std +24 · Amb -6 / W +94", "標準 +24 · 氛圍 -6 / 白 +94");
         } else if (alv == ZVP_AWB_LEVEL_STRONG) {
             ab_txt = ZVP_TR("强力", "Strong", "Mạnh", "強", "แรง", "Kuat", "強力");
-            ad_txt = ZVP_TR("强力 · 氛围 -1 / 白色 +97 (白色优先)",
-                            "Strong · Amb -1 / White +97 (White)",
-                            "Mạnh · Ấm -1 / Trắng +97",
-                            "強 · 雰囲気 -1 / 白 +97",
-                            "แรง · บรรยากาศ -1 / ขาว +97", "Kuat · Amb -1 / White +97", "強力 · 氛圍 -1 / 白色 +97 (白色優先)");
+            ad_txt = ZVP_TR("标准 +38 · 氛围 -1 / 白 +97",
+                            "Std +38 · Amb -1 / W +97",
+                            "Chuẩn +38 · Ấm -1 / W +97",
+                            "標準 +38 · 雰囲気 -1 / 白 +97",
+                            "Std +38 · บรรยากาศ -1 / W +97", "Std +38 · Amb -1 / W +97", "標準 +38 · 氛圍 -1 / 白 +97");
         }
         zvp_ui_set_m1_card_active(s_img.card_awb, awb_on);
         zvp_ui_set_m1_badge(s_img.badge_awb, s_img.lbl_awb_badge,

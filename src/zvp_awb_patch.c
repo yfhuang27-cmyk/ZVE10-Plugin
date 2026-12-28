@@ -41,8 +41,10 @@
 
 #define AWBP_WHITE_OFF      12u /* 0x63B27180 - 0x63B27174 */
 #define AWBP_AMBIENCE_OFF   22u /* 0x63B2718A - 0x63B27174 */
+#define AWBP_STD_OFF        36u /* 0x63B27198 - 0x63B27174 (mov r5, sl -> movs r5, #imm8) */
 #define AWBP_WHITE_PA       (AWBP_WIN_PA + AWBP_WHITE_OFF)
 #define AWBP_AMBIENCE_PA    (AWBP_WIN_PA + AWBP_AMBIENCE_OFF)
+#define AWBP_STD_PA         (AWBP_WIN_PA + AWBP_STD_OFF)
 
 static const uint8_t k_awbp_win_stock[AWBP_WIN_LEN] = {
     /* 0x63B27174..0x63B2717F (12B): 分支判断锚点 */
@@ -61,15 +63,17 @@ static const uint8_t k_awbp_win_stock[AWBP_WIN_LEN] = {
     0x4F, 0xF0, 0x00, 0x0A, 0x55, 0x46
 };
 
-/* 3 档已验证安全参数（仅改 mov.w r5, #imm8 编码，标准分支与副参数原样不动） */
+/* 3 档面向 ZV-E10 Gen 1 (IMX510 + Bionz X) 成像特性调校参数：
+ * 覆盖 白色优先(4B) / 氛围优先(4B) / 标准默认(2B movs r5, #imm8) 全三路分支 */
 static const struct {
     int8_t white;
     int8_t ambience;
+    int8_t std;
 } k_awbp_levels[ZVP_AWB_LEVEL_COUNT] = {
-    { ZVP_AWB_STOCK_WHITE_VAL, ZVP_AWB_STOCK_AMBIENCE_VAL }, /* 0: OFF */
-    { 91, -14 }, /* 1: 柔和（人像/闪灯） */
-    { 94, -8  }, /* 2: 均衡（通用） */
-    { ZVP_AWB_PATCH_WHITE_VAL, ZVP_AWB_PATCH_AMBIENCE_VAL }, /* 3: 强力（白色优先） */
+    { ZVP_AWB_STOCK_WHITE_VAL, ZVP_AWB_STOCK_AMBIENCE_VAL, ZVP_AWB_STOCK_STD_VAL }, /* 0: OFF */
+    { 91, -12, 12 }, /* 1: 柔和（人像/直出/闪灯） */
+    { 94, -6,  24 }, /* 2: 均衡（日常通用） */
+    { ZVP_AWB_PATCH_WHITE_VAL, ZVP_AWB_PATCH_AMBIENCE_VAL, ZVP_AWB_PATCH_STD_VAL }, /* 3: 强力（去暖/白色优先） */
 };
 
 static bool    s_applied;
@@ -83,11 +87,25 @@ static void awbp_encode_mov_r5(uint8_t out[4], uint8_t imm8)
     out[3] = 0x05u;
 }
 
+static void awbp_encode_movs_r5(uint8_t out[2], uint8_t imm8)
+{
+    /* Thumb-1 MOVS r5, #imm8: 0x2500 | imm8 */
+    out[0] = imm8;
+    out[1] = 0x25u;
+}
+
 static bool awbp_is_known_site_bytes(const uint8_t b[4], const uint8_t stock[4])
 {
     if (memcmp(b, stock, 4u) == 0) return true;
     /* 允许任意合法 mov.w r5, #imm8（支持档位间热切换） */
     return (b[0] == 0x4Fu && b[1] == 0xF0u && b[3] == 0x05u);
+}
+
+static bool awbp_is_known_std_bytes(const uint8_t b[2], const uint8_t stock[2])
+{
+    if (memcmp(b, stock, 2u) == 0) return true;
+    /* 允许任意合法 movs r5, #imm8（0..127 正向纠偏） */
+    return (b[1] == 0x25u);
 }
 
 #if defined(ZVP_HOST_TEST)
@@ -151,43 +169,50 @@ static bool awbp_preflight_window(uint8_t cur[AWBP_WIN_LEN])
         awbp_log("[awbpatch] preflight read failed pa=0x%08x", (unsigned)AWBP_WIN_PA);
         return false;
     }
-    /* 1. 校验 4 段固定上下文锚点（不含两个可改写的 4B 位点） */
+    /* 1. 校验 4 段固定上下文锚点（不含 3 个可改写位点：white 4B / amb 4B / std 2B） */
     if (memcmp(cur + 0u,  k_awbp_win_stock + 0u,  12u) != 0 ||
         memcmp(cur + 16u, k_awbp_win_stock + 16u, 6u)  != 0 ||
-        memcmp(cur + 26u, k_awbp_win_stock + 26u, 12u) != 0) {
+        memcmp(cur + 26u, k_awbp_win_stock + 26u, 10u) != 0) {
         awbp_log("[awbpatch] context anchor mismatch pa=0x%08x", (unsigned)AWBP_WIN_PA);
         return false;
     }
-    /* 2. 两个改写位点必须为原厂字节或合法 mov.w r5, #imm8 补丁字节 */
+    /* 2. 三个改写位点必须为原厂字节或合法补丁字节 */
     bool w_ok = awbp_is_known_site_bytes(cur + AWBP_WHITE_OFF, k_awbp_win_stock + AWBP_WHITE_OFF);
     bool a_ok = awbp_is_known_site_bytes(cur + AWBP_AMBIENCE_OFF, k_awbp_win_stock + AWBP_AMBIENCE_OFF);
-    if (!w_ok || !a_ok) {
-        awbp_log("[awbpatch] site byte mismatch w=%02x%02x%02x%02x a=%02x%02x%02x%02x",
+    bool s_ok = awbp_is_known_std_bytes(cur + AWBP_STD_OFF, k_awbp_win_stock + AWBP_STD_OFF);
+    if (!w_ok || !a_ok || !s_ok) {
+        awbp_log("[awbpatch] site byte mismatch w=%02x%02x%02x%02x a=%02x%02x%02x%02x s=%02x%02x",
                  (unsigned)cur[AWBP_WHITE_OFF + 0u], (unsigned)cur[AWBP_WHITE_OFF + 1u],
                  (unsigned)cur[AWBP_WHITE_OFF + 2u], (unsigned)cur[AWBP_WHITE_OFF + 3u],
                  (unsigned)cur[AWBP_AMBIENCE_OFF + 0u], (unsigned)cur[AWBP_AMBIENCE_OFF + 1u],
-                 (unsigned)cur[AWBP_AMBIENCE_OFF + 2u], (unsigned)cur[AWBP_AMBIENCE_OFF + 3u]);
+                 (unsigned)cur[AWBP_AMBIENCE_OFF + 2u], (unsigned)cur[AWBP_AMBIENCE_OFF + 3u],
+                 (unsigned)cur[AWBP_STD_OFF + 0u], (unsigned)cur[AWBP_STD_OFF + 1u]);
         return false;
     }
     return true;
 }
 
-static int awbp_write_verify4(uint32_t pa, const uint8_t want[4])
+static int awbp_write_verify(uint32_t pa, const uint8_t *want, size_t len)
 {
     uint8_t cur[4];
-    if (awbp_phys_read(pa, cur, 4u) != 0) {
+    if (len > sizeof(cur) || awbp_phys_read(pa, cur, len) != 0) {
         return -1;
     }
-    if (memcmp(cur, want, 4u) == 0) {
+    if (memcmp(cur, want, len) == 0) {
         return 0;
     }
-    if (awbp_phys_write(pa, want, 4u) != 0) {
+    if (awbp_phys_write(pa, want, len) != 0) {
         return -2;
     }
-    if (awbp_phys_read(pa, cur, 4u) != 0 || memcmp(cur, want, 4u) != 0) {
+    if (awbp_phys_read(pa, cur, len) != 0 || memcmp(cur, want, len) != 0) {
         return -3;
     }
     return 0;
+}
+
+static int awbp_write_verify4(uint32_t pa, const uint8_t want[4])
+{
+    return awbp_write_verify(pa, want, 4u);
 }
 
 bool zvp_awb_patch_apply_level(uint8_t level)
@@ -206,9 +231,10 @@ bool zvp_awb_patch_apply_level(uint8_t level)
     if (!awbp_preflight_window(prior)) {
         return false;
     }
-    uint8_t w_bytes[4], a_bytes[4];
+    uint8_t w_bytes[4], a_bytes[4], s_bytes[2];
     awbp_encode_mov_r5(w_bytes, (uint8_t)k_awbp_levels[level].white);
     awbp_encode_mov_r5(a_bytes, (uint8_t)k_awbp_levels[level].ambience);
+    awbp_encode_movs_r5(s_bytes, (uint8_t)k_awbp_levels[level].std);
     if (awbp_write_verify4(AWBP_WHITE_PA, w_bytes) != 0) {
         awbp_log("[awbpatch] write white site failed, aborted");
         return false;
@@ -220,10 +246,19 @@ bool zvp_awb_patch_apply_level(uint8_t level)
         s_level = ZVP_AWB_LEVEL_OFF;
         return false;
     }
+    if (awbp_write_verify(AWBP_STD_PA, s_bytes, 2u) != 0) {
+        awbp_log("[awbpatch] write std site failed, rolling back");
+        (void)awbp_phys_write(AWBP_WHITE_PA, prior + AWBP_WHITE_OFF, 4u);
+        (void)awbp_phys_write(AWBP_AMBIENCE_PA, prior + AWBP_AMBIENCE_OFF, 4u);
+        s_applied = false;
+        s_level = ZVP_AWB_LEVEL_OFF;
+        return false;
+    }
     s_applied = true;
     s_level = level;
-    awbp_log("[awbpatch] applied level=%u ambience=%d white=%+d (standard=stock)",
-             (unsigned)level, (int)k_awbp_levels[level].ambience, (int)k_awbp_levels[level].white);
+    awbp_log("[awbpatch] applied level=%u std=%+d ambience=%d white=%+d",
+             (unsigned)level, (int)k_awbp_levels[level].std,
+             (int)k_awbp_levels[level].ambience, (int)k_awbp_levels[level].white);
     return true;
 }
 
@@ -252,13 +287,14 @@ bool zvp_awb_patch_restore(void)
     }
     int r1 = awbp_write_verify4(AWBP_WHITE_PA, k_awbp_win_stock + AWBP_WHITE_OFF);
     int r2 = awbp_write_verify4(AWBP_AMBIENCE_PA, k_awbp_win_stock + AWBP_AMBIENCE_OFF);
-    if (r1 != 0 || r2 != 0) {
-        awbp_log("[awbpatch] restore failed r1=%d r2=%d", r1, r2);
+    int r3 = awbp_write_verify(AWBP_STD_PA, k_awbp_win_stock + AWBP_STD_OFF, 2u);
+    if (r1 != 0 || r2 != 0 || r3 != 0) {
+        awbp_log("[awbpatch] restore failed r1=%d r2=%d r3=%d", r1, r2, r3);
         return false;
     }
     s_applied = false;
     s_level = ZVP_AWB_LEVEL_OFF;
-    awbp_log("[awbpatch] restored stock (ambience=%d white=%+d)",
+    awbp_log("[awbpatch] restored stock (std=0 ambience=%d white=%+d)",
              ZVP_AWB_STOCK_AMBIENCE_VAL, ZVP_AWB_STOCK_WHITE_VAL);
     return true;
 }
