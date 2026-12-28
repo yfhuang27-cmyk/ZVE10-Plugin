@@ -23,7 +23,7 @@ __asm__(".symver dlsym, dlsym@GLIBC_2.4");
 #define ZVP_FTP_QUEUE_CAP    512u
 #define ZVP_FTP_KNOWN_MAX    ZVP_SHARE_MAX_MEDIA
 #define ZVP_FTP_WORKERS      2u
-#define ZVP_FTP_RING_MAX     4u
+#define ZVP_FTP_RING_MAX     8u
 #define ZVP_FTP_RA_BUF_SZ    (512u * 1024u)
 #define ZVP_FTP_RA_BUF_FB_SZ (256u * 1024u)
 #define ZVP_FTP_SNDBUF_SZ    (2 * 1024 * 1024)
@@ -354,8 +354,10 @@ static void free_ftp_ring_bufs(ftp_worker_state_t *ws)
 static void ensure_ftp_ring_bufs(ftp_worker_state_t *ws)
 {
     if (ws->slots > 0u && ws->cap > 0u) return;
-    /* 每 worker 优先 4x512KB (双 worker 合计 4MB，零拷贝直写下消除 wait/stalls)，内存紧张逐级回退 */
+    /* 每 worker 优先 8x512KB (4MB 预读环，消除高码率/连拍下的 wait/stalls)，内存紧张逐级回退 */
     static const struct { uint32_t slots; size_t cap; } k_tiers[] = {
+        { 8u, ZVP_FTP_RA_BUF_SZ    },
+        { 6u, ZVP_FTP_RA_BUF_SZ    },
         { 4u, ZVP_FTP_RA_BUF_SZ    },
         { 2u, ZVP_FTP_RA_BUF_SZ    },
         { 2u, ZVP_FTP_RA_BUF_FB_SZ },
@@ -426,7 +428,7 @@ static void *ftp_pp_producer(void *arg)
                 if (act < 0 || act == (int)ws->wid || __atomic_load_n(&s_tx_active_eof, __ATOMIC_ACQUIRE)) {
                     break;
                 }
-                usleep(8000);
+                usleep(4000);
             }
             if (s_ftp_stop || ws->pp_job_stop || ws->pp_exit) {
                 pthread_mutex_lock(&ws->pp_lock);

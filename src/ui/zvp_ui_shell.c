@@ -618,7 +618,10 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #else
     bool show_pb_lut = false;
 #endif
-    bool show_lut_badge = show_lut_only || (!show_pal && !show_dial && show_share_ov) || show_pb_lut;
+    bool show_shots_ov = (!show_menu && !show_drawer && !pb_open && !show_pal && !show_dial &&
+                          !(rt->badge_hide_mask & ZVP_BADGE_HIDE_SHOTS));
+    bool show_lut_badge = show_lut_only || (!show_pal && !show_dial && show_share_ov) ||
+                          show_shots_ov || show_pb_lut;
 
     bool need_overlay = show_menu || show_drawer || show_mini || show_pal || show_pal_picker ||
                         show_aspect || show_toast || show_pb_focus || show_fb_hud || show_fbrk_hud ||

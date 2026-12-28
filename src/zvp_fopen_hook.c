@@ -41,6 +41,7 @@ extern void zvp_filter_log_note_photo_write(const char *path, int mode);
 #if defined(ZVP_FEAT_FILE_SHARE) && ZVP_FEAT_FILE_SHARE
 extern void zvp_share_ftp_note_photo_write(const char *path, int mode);
 #endif
+extern void zvp_shot_count_note_write(const char *path, int mode);
 
 /* 不包含 <stdio.h>，避免 glibc 的 __REDIRECT 将 fopen 改名为 fopen64 */
 typedef void *(*zvp_fn_fopen_t)(const char *path, const char *mode);
@@ -537,6 +538,8 @@ int Fsys_Open(const char *path, int *out_fh, int mode)
         /* 零阻塞记录新拍 DCIM 照片写盘路径，FTP 模式直接即拍即传、零扫盘 */
         zvp_share_ftp_note_photo_write(path, mode);
 #endif
+        /* 零阻塞记录今日拍摄张数（按文件名 stem 去重，RAW+JPG 记 1 张） */
+        zvp_shot_count_note_write(path, mode);
     }
     return rc;
 }

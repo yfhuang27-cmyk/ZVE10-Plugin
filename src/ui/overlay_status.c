@@ -28,7 +28,7 @@
 #define ZVP_OV_LUT_Y       398
 #define ZVP_OV_LUT_MOVIE_X 18
 #define ZVP_OV_LUT_MOVIE_Y 42
-#define ZVP_OV_LUT_W       320
+#define ZVP_OV_LUT_W       380
 #define ZVP_OV_LUT_H       30
 #define ZVP_OV_LUT_TEXT_X  1
 #endif
@@ -65,6 +65,9 @@ typedef struct {
 #if ZVP_FEAT_FILE_SHARE
     ov_item_t share_it;
 #endif
+    ov_item_t bl_sep2_it;
+    ov_item_t shots_it;
+    uint32_t  last_shots;
     bool      lut_shown;
     bool      lut_movie_pos;
     char      last_pb_path[128];
@@ -150,6 +153,8 @@ void zvp_ui_overlay_status_build(zvp_ui_t *ui, lv_obj_t *scr)
 #if ZVP_FEAT_FILE_SHARE
     ov_item_build(&s_ov.share_it, s_ov.lut_win, ZVP_COLOR_EDIT_GREEN);
 #endif
+    ov_item_build(&s_ov.bl_sep2_it, s_ov.lut_win, ZVP_COLOR_TEXT_DIS);
+    ov_item_build(&s_ov.shots_it, s_ov.lut_win, ZVP_COLOR_WHITE);
 #endif
 }
 
@@ -410,9 +415,16 @@ void zvp_ui_overlay_lut_badge_poll_pos(void)
         const char *cur_pb = zvp_pb_focus_current_path();
         if (cur_pb && strcmp(cur_pb, s_ov.last_pb_path) != 0) {
             zvp_ui_overlay_lut_badge_refresh(&rt->ui, rt);
+            return;
         }
     }
 #endif
+    if (!in_pb && !(rt->badge_hide_mask & ZVP_BADGE_HIDE_SHOTS)) {
+        uint32_t cur_shots = __atomic_load_n(&rt->today_shots, __ATOMIC_RELAXED);
+        if (cur_shots != s_ov.last_shots) {
+            zvp_ui_overlay_lut_badge_refresh(&rt->ui, rt);
+        }
+    }
 }
 
 void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
@@ -521,17 +533,33 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         ov_set_text(&s_ov.bl_sep_it, "·");
         ov_set_color(&s_ov.bl_sep_it, ZVP_COLOR_TEXT_DIS);
     }
-#else
-    (void)lut_vis;
-    (void)sh_vis;
 #endif
 
-    /* 左下角单行从左向右排列：[滤镜名] · [WF/UP] */
+    uint32_t cur_shots = __atomic_load_n(&rt->today_shots, __ATOMIC_RELAXED);
+    s_ov.last_shots = cur_shots;
+    bool shots_vis = !in_pb && !(rt->badge_hide_mask & ZVP_BADGE_HIDE_SHOTS);
+    ov_set_vis(&s_ov.shots_it, shots_vis);
+    if (shots_vis) {
+        char shbuf[24];
+        snprintf(shbuf, sizeof(shbuf), "%u张", (unsigned)cur_shots);
+        ov_set_text(&s_ov.shots_it, shbuf);
+        ov_set_color(&s_ov.shots_it, ZVP_COLOR_WHITE);
+    }
+    bool sep2_vis = shots_vis && (lut_vis || sh_vis);
+    ov_set_vis(&s_ov.bl_sep2_it, sep2_vis);
+    if (sep2_vis) {
+        ov_set_text(&s_ov.bl_sep2_it, "·");
+        ov_set_color(&s_ov.bl_sep2_it, ZVP_COLOR_TEXT_DIS);
+    }
+
+    /* 左下角单行从左向右排列：[滤镜名] · [WF/UP] · [N张] */
     int32_t x = ZVP_OV_LUT_TEXT_X;
+    bool need_gap = false;
 #if ZVP_FEAT_LUT
     if (lut_vis) {
         ov_bl_place(&s_ov.lut_it, x);
         x += ov_item_width(&s_ov.lut_it);
+        need_gap = true;
     }
 #endif
 #if ZVP_FEAT_LUT && ZVP_FEAT_FILE_SHARE
@@ -544,8 +572,20 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 #if ZVP_FEAT_FILE_SHARE
     if (sh_vis) {
         ov_bl_place(&s_ov.share_it, x);
+        x += ov_item_width(&s_ov.share_it);
+        need_gap = true;
     }
 #endif
+    if (sep2_vis && need_gap) {
+        x += 6;
+        ov_bl_place(&s_ov.bl_sep2_it, x);
+        x += ov_item_width(&s_ov.bl_sep2_it) + 6;
+    }
+    if (shots_vis) {
+        ov_bl_place(&s_ov.shots_it, x);
+    }
+    (void)lut_vis;
+    (void)sh_vis;
 }
 
 void zvp_ui_overlay_lut_badge_sync(zvp_ui_t *ui, bool show, const zvp_runtime_t *rt)

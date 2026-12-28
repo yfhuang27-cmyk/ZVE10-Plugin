@@ -10,6 +10,7 @@ enum {
     SYS_BADGE_LUT,
     SYS_BADGE_SHARE,
     SYS_BADGE_PB_LUT,
+    SYS_BADGE_SHOTS,
     SYS_BADGE_CNT
 };
 
@@ -83,6 +84,7 @@ static bool badge_is_on(const zvp_runtime_t *rt, int idx)
         case SYS_BADGE_LUT:    return !(rt->badge_hide_mask & ZVP_BADGE_HIDE_LUT);
         case SYS_BADGE_SHARE:  return !(rt->badge_hide_mask & ZVP_BADGE_HIDE_SHARE);
         case SYS_BADGE_PB_LUT: return !(rt->badge_hide_mask & ZVP_BADGE_HIDE_PB_LUT);
+        case SYS_BADGE_SHOTS:  return !(rt->badge_hide_mask & ZVP_BADGE_HIDE_SHOTS);
         default:               return false;
     }
 }
@@ -96,6 +98,7 @@ static void toggle_badge_idx(zvp_runtime_t *rt, int idx, const char *src)
         case SYS_BADGE_LUT:    rt->badge_hide_mask ^= ZVP_BADGE_HIDE_LUT; break;
         case SYS_BADGE_SHARE:  rt->badge_hide_mask ^= ZVP_BADGE_HIDE_SHARE; break;
         case SYS_BADGE_PB_LUT: rt->badge_hide_mask ^= ZVP_BADGE_HIDE_PB_LUT; break;
+        case SYS_BADGE_SHOTS:  rt->badge_hide_mask ^= ZVP_BADGE_HIDE_SHOTS; break;
         default:               return;
     }
     zvp_runtime_save_prefs();
@@ -379,6 +382,7 @@ static void system_build(zvp_ui_t *ui, lv_obj_t *page)
         ZVP_TR("拍摄滤镜角标", "Live LUT Badge", "Nhãn LUT chụp", "撮影LUT表示", "ป้าย LUT ถ่ายภาพ", "Lencana LUT", "拍攝濾鏡角標"),
         ZVP_TR("Wi-Fi / 上传状态 (WF/UP)", "Wi-Fi / Upload (WF/UP)", "Wi-Fi / Tải lên", "Wi-Fi / 送信状態", "Wi-Fi / อัปโหลด", "Wi-Fi / Unggah", "Wi-Fi / 上傳狀態 (WF/UP)"),
         ZVP_TR("回放照片滤镜", "Playback Photo LUT", "LUT ảnh xem lại", "再生時LUT表示", "LUT ภาพเล่นกลับ", "LUT Putar Ulang", "回放照片濾鏡"),
+        ZVP_TR("拍摄张数 (N张)", "Daily Shot Count", "Số ảnh hôm nay", "撮影枚数 (N枚)", "จำนวนภาพวันนี้", "Jumlah Foto", "拍攝張數 (N張)"),
     };
     for (int i = 0; i < SYS_BADGE_CNT; ++i) {
         lv_obj_t *row = lv_button_create(s_sys.sub_badges);

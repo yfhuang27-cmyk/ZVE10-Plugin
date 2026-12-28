@@ -548,7 +548,11 @@ typedef struct zvp_runtime {
 #define ZVP_BADGE_HIDE_LUT    (1u << 1)
 #define ZVP_BADGE_HIDE_SHARE  (1u << 2)
 #define ZVP_BADGE_HIDE_PB_LUT (1u << 3)
+#define ZVP_BADGE_HIDE_SHOTS  (1u << 4)
     uint8_t badge_hide_mask;
+    volatile uint32_t today_shots;     /* 今日拍摄张数（按 YYYYMMDD 持久化，RAW+JPG 记 1 张） */
+    uint32_t          today_ymd;
+    volatile bool     shot_count_dirty;
     bool temp_valid;
     int  temp_box_c10;   /* 机身温度 °C×10，-1 无效 */
     int  temp_batt_c10;  /* 电池温度 °C×10，-1 无效 */
@@ -660,6 +664,7 @@ bool  zvp_bridge_plist_set_int(void *list_buf, unsigned long key, int val);
 #endif
 uint32_t zvp_runtime_get_exposure_seq(void);
 uint32_t zvp_runtime_get_write_still_seq(void);
+void     zvp_shot_count_note_write(const char *path, int mode);
 
 #ifdef __cplusplus
 }

@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #if defined(__linux__)
 #include <sys/syscall.h>
@@ -178,6 +179,9 @@ static const zvp_boot_guard_ops_t s_bg_ops = {
 #endif
 #ifndef ZVP_RECLOCK_CFG_PATH
 #define ZVP_RECLOCK_CFG_PATH "/setting/zvp/zvp_rec_lock.cfg"
+#endif
+#ifndef ZVP_SHOT_COUNT_PATH
+#define ZVP_SHOT_COUNT_PATH "/setting/zvp/shot_count.txt"
 #endif
 #ifndef ZVP_SHARE_INI_PATH
 #define ZVP_SHARE_INI_PATH "/setting/zvc/share.ini"
@@ -2049,6 +2053,10 @@ static void ensure_boot_evaluated_ui_thread(uint64_t now)
     g_rt.awb_opt_enabled = false;
 #endif
     load_prefs_and_apply();
+    {
+        extern void zvp_shot_count_load(void);
+        zvp_shot_count_load();
+    }
 #if ZVP_ENABLE_RAW14_PATCH
     /* 模块 init 早于 prefs 载入，故补丁在配置就绪后才真正写入 RAM；关闭态保持纯原厂零写入 */
     if (g_rt.raw14.enabled) {
@@ -3022,11 +3030,15 @@ static void runtime_on_animate_at(uint64_t now)
 #else
     bool pb_lut_overlay_active = false;
 #endif
+    bool shots_badge_overlay_active = !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
+                                      !g_rt.input.playback_active &&
+                                      !(g_rt.badge_hide_mask & ZVP_BADGE_HIDE_SHOTS);
     bool status_overlay_active = temp_overlay_active || awbl_overlay_active ||
                                  lut_badge_overlay_active || share_overlay_active ||
-                                 pb_lut_overlay_active;
+                                 pb_lut_overlay_active || shots_badge_overlay_active;
 #if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE || (ZVP_FEAT_FILTER_LOG && ZVP_FEAT_PB_FOCUS)
-    if (lut_badge_overlay_active || share_overlay_active || pb_lut_overlay_active) {
+    if (lut_badge_overlay_active || share_overlay_active || pb_lut_overlay_active ||
+        shots_badge_overlay_active) {
         static uint64_t s_last_lut_pos_poll_ms = 0u;
         if (s_last_lut_pos_poll_ms == 0u || (now - s_last_lut_pos_poll_ms) >= 200u) {
             s_last_lut_pos_poll_ms = now;
@@ -3866,6 +3878,146 @@ static uint32_t s_defer_cnt[ZVP_DEFER_CHAN_CNT] = {0u, 0u, 0u, 0u};
 static volatile bool     s_mode_btn_down = false;
 static volatile bool     s_mode_btn_long_fired = false;
 static volatile uint64_t s_mode_btn_press_ms = 0u;
+static volatile bool     s_del_btn_down = false;
+static volatile bool     s_del_btn_long_fired = false;
+static volatile uint64_t s_del_btn_press_ms = 0u;
+
+static volatile int      s_shot_lock = 0;
+static volatile uint32_t s_shot_cached_ymd = 0u;
+static char              s_shot_last_stem[32];
+static uint64_t          s_last_shot_ymd_ms = 0u;
+static uint64_t          s_last_shot_save_ms = 0u;
+
+static uint32_t zvp_shot_now_ymd(void)
+{
+    time_t t = time(NULL);
+    struct tm tmv;
+    if (t <= 0 || !localtime_r(&t, &tmv)) {
+        return 0u;
+    }
+    return (uint32_t)(tmv.tm_year + 1900) * 10000u +
+           (uint32_t)(tmv.tm_mon + 1) * 100u +
+           (uint32_t)tmv.tm_mday;
+}
+
+static bool shot_ieq4(const char *a, const char *b)
+{
+    for (int i = 0; i < 4; ++i) {
+        unsigned char ca = (unsigned char)a[i];
+        unsigned char cb = (unsigned char)b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+        if (ca != cb) return false;
+    }
+    return true;
+}
+
+void zvp_shot_count_load(void)
+{
+    uint32_t now_ymd = zvp_shot_now_ymd();
+    __atomic_store_n(&s_shot_cached_ymd, now_ymd, __ATOMIC_RELEASE);
+    uint32_t file_ymd = 0u, file_cnt = 0u;
+    FILE *fp = fopen(ZVP_SHOT_COUNT_PATH, "r");
+    if (fp) {
+        (void)fscanf(fp, "%u %u", &file_ymd, &file_cnt);
+        fclose(fp);
+    }
+    if (now_ymd != 0u && file_ymd == now_ymd) {
+        g_rt.today_ymd = file_ymd;
+        g_rt.today_shots = file_cnt;
+    } else if (now_ymd == 0u && file_ymd != 0u) {
+        g_rt.today_ymd = file_ymd;
+        g_rt.today_shots = file_cnt;
+    } else {
+        g_rt.today_ymd = now_ymd;
+        g_rt.today_shots = 0u;
+    }
+    g_rt.shot_count_dirty = false;
+    zvp_logf("[shots] load ymd=%u count=%u (now=%u)",
+             (unsigned)g_rt.today_ymd, (unsigned)g_rt.today_shots, (unsigned)now_ymd);
+}
+
+static void zvp_shot_count_flush(uint64_t now_ms)
+{
+    if (s_last_shot_ymd_ms == 0u || (now_ms - s_last_shot_ymd_ms) >= 1000u) {
+        s_last_shot_ymd_ms = now_ms;
+        uint32_t ymd = zvp_shot_now_ymd();
+        if (ymd != 0u) {
+            __atomic_store_n(&s_shot_cached_ymd, ymd, __ATOMIC_RELEASE);
+            if (g_rt.today_ymd != ymd) {
+                while (__sync_lock_test_and_set(&s_shot_lock, 1)) {}
+                if (g_rt.today_ymd != ymd) {
+                    g_rt.today_ymd = ymd;
+                    g_rt.today_shots = 0u;
+                    s_shot_last_stem[0] = '\0';
+                    g_rt.shot_count_dirty = true;
+                }
+                __sync_lock_release(&s_shot_lock);
+            }
+        }
+    }
+    if (!g_rt.shot_count_dirty) return;
+    if (s_last_shot_save_ms != 0u && (now_ms - s_last_shot_save_ms) < 2000u) return;
+    s_last_shot_save_ms = now_ms;
+
+    uint32_t ymd = g_rt.today_ymd;
+    uint32_t cnt = __atomic_load_n(&g_rt.today_shots, __ATOMIC_ACQUIRE);
+    char tmp_path[128];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", ZVP_SHOT_COUNT_PATH);
+    FILE *fp = fopen(tmp_path, "w");
+    if (fp) {
+        fprintf(fp, "%u %u\n", (unsigned)ymd, (unsigned)cnt);
+        fclose(fp);
+        (void)rename(tmp_path, ZVP_SHOT_COUNT_PATH);
+        g_rt.shot_count_dirty = false;
+    }
+}
+
+void zvp_shot_count_note_write(const char *path, int mode)
+{
+    if (!path || (mode & 2) == 0) return;
+    size_t n = strlen(path);
+    if (n < 9u || n >= 256u) return;
+    size_t ext_len = 0u;
+    if (shot_ieq4(path + n - 4u, ".jpg") || shot_ieq4(path + n - 4u, ".arw")) {
+        ext_len = 4u;
+    } else if (n >= 10u && path[n - 5u] == '.' && shot_ieq4(path + n - 4u, "jpeg")) {
+        ext_len = 5u;
+    } else {
+        return;
+    }
+    bool in_dcim = false;
+    size_t slash = 0u;
+    for (size_t i = 0u; i < n; ++i) {
+        if (path[i] == '/' || path[i] == '\\') slash = i + 1u;
+        if (i + 5u < n &&
+            (i == 0u || path[i - 1u] == '/' || path[i - 1u] == '\\') &&
+            shot_ieq4(path + i, "dcim") &&
+            (path[i + 4u] == '/' || path[i + 4u] == '\\')) {
+            in_dcim = true;
+        }
+    }
+    if (!in_dcim || slash + ext_len >= n) return;
+    size_t stem_len = n - ext_len - slash;
+    if (stem_len == 0u || stem_len >= sizeof(s_shot_last_stem)) return;
+
+    char stem[32];
+    memcpy(stem, path + slash, stem_len);
+    stem[stem_len] = '\0';
+
+    uint32_t cur_ymd = __atomic_load_n(&s_shot_cached_ymd, __ATOMIC_RELAXED);
+    while (__sync_lock_test_and_set(&s_shot_lock, 1)) {}
+    if (strcmp(stem, s_shot_last_stem) != 0) {
+        memcpy(s_shot_last_stem, stem, stem_len + 1u);
+        if (cur_ymd != 0u && g_rt.today_ymd != cur_ymd) {
+            g_rt.today_ymd = cur_ymd;
+            g_rt.today_shots = 0u;
+        }
+        g_rt.today_shots++;
+        g_rt.shot_count_dirty = true;
+    }
+    __sync_lock_release(&s_shot_lock);
+}
 static volatile long s_key_dispatch_tid = 0;
 static void record_deferred_pkt(int chan, bool is_snd, void *fn, int dev, const zvp_infra_input_event_t *ev)
 {
@@ -3967,17 +4119,27 @@ static void fire_sq_custom_action(zvp_sq_action_t act)
 
 void zvp_mode_btn_tick(uint64_t now_ms)
 {
-    if (!__atomic_load_n(&s_mode_btn_down, __ATOMIC_ACQUIRE) ||
-        __atomic_load_n(&s_mode_btn_long_fired, __ATOMIC_ACQUIRE)) {
-        return;
+    zvp_shot_count_flush(now_ms);
+    if (__atomic_load_n(&s_mode_btn_down, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&s_mode_btn_long_fired, __ATOMIC_ACQUIRE)) {
+        uint64_t t0 = s_mode_btn_press_ms;
+        if (now_ms >= t0 && (now_ms - t0) >= ZVP_C1_LONG_PRESS_MS) {
+            __atomic_store_n(&s_mode_btn_long_fired, true, __ATOMIC_RELEASE);
+            s_defer_cnt[ZVP_DEFER_CHAN_MODE] = 0u;
+            zvp_logf("[mode_btn] long-press %ums -> action=%d",
+                     (unsigned)(now_ms - t0), (int)g_rt.input.sq_action);
+            fire_sq_custom_action(g_rt.input.sq_action);
+        }
     }
-    uint64_t t0 = s_mode_btn_press_ms;
-    if (now_ms >= t0 && (now_ms - t0) >= ZVP_C1_LONG_PRESS_MS) {
-        __atomic_store_n(&s_mode_btn_long_fired, true, __ATOMIC_RELEASE);
-        s_defer_cnt[ZVP_DEFER_CHAN_MODE] = 0u;
-        zvp_logf("[mode_btn] long-press %ums -> action=%d",
-                 (unsigned)(now_ms - t0), (int)g_rt.input.sq_action);
-        fire_sq_custom_action(g_rt.input.sq_action);
+    if (__atomic_load_n(&s_del_btn_down, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&s_del_btn_long_fired, __ATOMIC_ACQUIRE)) {
+        uint64_t t0 = s_del_btn_press_ms;
+        if (now_ms >= t0 && (now_ms - t0) >= ZVP_C1_LONG_PRESS_MS) {
+            __atomic_store_n(&s_del_btn_long_fired, true, __ATOMIC_RELEASE);
+            zvp_logf("[del_btn] long-press %ums -> replay native DEL",
+                     (unsigned)(now_ms - t0));
+            replay_deferred_pkts(ZVP_DEFER_CHAN_DEL);
+        }
     }
 }
 
@@ -3986,12 +4148,47 @@ static int dispatch_key_entry_impl(const char *cb_tag, bool is_snd, void *fn_ptr
 {
     long tid = zvp_gettid();
     if (__sync_bool_compare_and_swap(&s_key_dispatch_tid, 0L, tid)) {
-        /* 背部右下角删除键 (ZVP_KEY_DELETE) 拍摄态短按自定义；回放/原厂菜单/插件UI内 100% 保持原厂行为 */
+        /* 背部右下角删除键 (ZVP_KEY_DELETE) 拍摄态短按自定义、长按 (>=450ms) 原功能；回放/菜单内 100% 保持原厂 */
         if (g_rt.plugin_active && ev && ev->w0 == ZVP_KEY_DELETE &&
             g_rt.input.del_action >= ZVP_SQ_ACTION_FILE_SHARE) {
             bool is_press = (ev->w2 != 0u);
-            if (!is_press && g_rt.input.del_is_down) {
+            uint64_t now = zvp_monotonic_ms();
+            if (!is_press && __atomic_load_n(&s_del_btn_down, __ATOMIC_ACQUIRE)) {
+                bool was_fired = __atomic_load_n(&s_del_btn_long_fired, __ATOMIC_ACQUIRE);
+                uint64_t dt = (now >= s_del_btn_press_ms) ? (now - s_del_btn_press_ms) : 0u;
+                __atomic_store_n(&s_del_btn_down, false, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_del_btn_long_fired, false, __ATOMIC_RELEASE);
                 g_rt.input.del_is_down = false;
+                if (was_fired) {
+                    /* 已在长按时回放原厂按下，抬起事件直接透传给原厂保持按键状态对称 */
+                    int ret = 0;
+                    if (fn_ptr) {
+                        ret = is_snd ? ((fn_snd_event_t)fn_ptr)(ev)
+                                     : ((fn_cb_panel_t)fn_ptr)(dev, ev);
+                    }
+                    __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                    return ret;
+                }
+                if (dt >= ZVP_C1_LONG_PRESS_MS) {
+                    zvp_logf("[del_btn] release-long %ums -> replay native DEL", (unsigned)dt);
+                    replay_deferred_pkts(ZVP_DEFER_CHAN_DEL);
+                    int ret = 0;
+                    if (fn_ptr) {
+                        ret = is_snd ? ((fn_snd_event_t)fn_ptr)(ev)
+                                     : ((fn_cb_panel_t)fn_ptr)(dev, ev);
+                    }
+                    __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                    return ret;
+                }
+                s_defer_cnt[ZVP_DEFER_CHAN_DEL] = 0u;
+                zvp_logf("[del_btn] short-tap %ums -> action=%d",
+                         (unsigned)dt, (int)g_rt.input.del_action);
+                fire_sq_custom_action(g_rt.input.del_action);
+                mark_thread_suppress(tid, true, 0u);
+                __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                return 0;
+            }
+            if (is_press && __atomic_load_n(&s_del_btn_down, __ATOMIC_ACQUIRE)) {
                 mark_thread_suppress(tid, true, 0u);
                 __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
                 return 0;
@@ -4002,11 +4199,11 @@ static int dispatch_key_entry_impl(const char *cb_tag, bool is_snd, void *fn_ptr
                 g_rt.input.playback_active = pb_open;
                 g_rt.input.native_ui_open = nat_open;
                 if (!pb_open && !nat_open) {
-                    if (!g_rt.input.del_is_down) {
-                        g_rt.input.del_is_down = true;
-                        zvp_logf("[del_btn] short-tap -> action=%d", (int)g_rt.input.del_action);
-                        fire_sq_custom_action(g_rt.input.del_action);
-                    }
+                    s_del_btn_press_ms = now;
+                    __atomic_store_n(&s_del_btn_long_fired, false, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_del_btn_down, true, __ATOMIC_RELEASE);
+                    g_rt.input.del_is_down = true;
+                    record_deferred_pkt(ZVP_DEFER_CHAN_DEL, is_snd, fn_ptr, dev, ev);
                     mark_thread_suppress(tid, true, 0u);
                     __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
                     return 0;

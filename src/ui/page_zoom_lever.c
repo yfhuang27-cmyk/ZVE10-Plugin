@@ -628,7 +628,7 @@ static void control_build(zvp_ui_t *ui, lv_obj_t *page)
 #endif
     add_ctrl_row(ZVP_CTRL_ROW_SKIP_SQ, ZVP_TR("模式键 S&Q 自定义", "Mode S&Q Action", "Nút S&Q tùy chỉnh", "モード S&Q 割当", "กำหนดปุ่ม S&Q", "Aksi Mode S&Q", "模式鍵 S&Q 自訂"),
                  row_y0 + s_ctrl.row_cnt * row_step, row_h, row_ty);
-    add_ctrl_row(ZVP_CTRL_ROW_DEL_KEY, ZVP_TR("删除键 (DEL) 自定义", "Delete (DEL) Key", "Phím Xóa (DEL)", "削除キー (DEL)", "ปุ่มลบ (DEL)", "Tombol Hapus (DEL)", "刪除鍵 (DEL) 自訂"),
+    add_ctrl_row(ZVP_CTRL_ROW_DEL_KEY, ZVP_TR("删除键 · 长按原功能", "DEL · Hold: Native", "DEL · Giữ: Gốc", "削除 · 長押し純正", "DEL · กดค้างเดิม", "DEL · Tahan: Asli", "刪除鍵 · 長按原功能"),
                  row_y0 + s_ctrl.row_cnt * row_step, row_h, row_ty);
 
     const int32_t bot_w = (expected_bots == 3) ? 196 : ((expected_bots == 2) ? 299 : 608);
