@@ -3956,11 +3956,16 @@ void zvp_shot_count_load(void)
     if (fp) {
         char line[64];
         if (fgets(line, sizeof(line), fp)) {
-            char *endp = NULL;
-            unsigned long v1 = strtoul(line, &endp, 10);
-            if (endp && endp != line) {
-                file_ymd = (uint32_t)v1;
-                file_cnt = (uint32_t)strtoul(endp, NULL, 10);
+            const char *p = line;
+            while (*p == ' ' || *p == '\t') p++;
+            while (*p >= '0' && *p <= '9') {
+                file_ymd = file_ymd * 10u + (uint32_t)(*p - '0');
+                p++;
+            }
+            while (*p == ' ' || *p == '\t') p++;
+            while (*p >= '0' && *p <= '9') {
+                file_cnt = file_cnt * 10u + (uint32_t)(*p - '0');
+                p++;
             }
         }
         fclose(fp);
