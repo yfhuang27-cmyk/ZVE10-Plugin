@@ -1783,6 +1783,10 @@ static void *ftp_worker_loop(void *arg)
             if (crc == 0) {
                 s_consec_conn_fails = 0u;
                 ctx->ftp_sent_ok++;
+                /* 连接恢复并追平队列后自动清零历史失败计数，避免左下角一直常驻红色 WF!N */
+                if (s_q_count == 0u && ctx->ftp_sent_fail > 0u) {
+                    ctx->ftp_sent_fail = 0u;
+                }
                 list_add_path(&s_sent_paths, &s_sent_count, &s_sent_cap, item.path);
                 list_add_path(&s_seen_paths, &s_seen_count, &s_seen_cap, item.path);
                 s_burst_bytes += sent_bytes;
