@@ -1482,13 +1482,13 @@ static size_t build_test_sd_bundle(uint8_t *out_buf)
     wr_le32_test(out_buf + 12u, count);
     wr_le32_test(out_buf + 16u, ZVP_LUT_BUNDLE_ENTRY);
 
-    /* 第 1 槽：自定义滤镜 "custom-2383" / "Kodak2383" / "K2383"；第 2 槽保留 "fuji-nc" (entry 20)；第 3 槽保留 "ricoh-gr-pos" (entry 25) */
+    /* 第 1 槽：自定义滤镜 "custom-2383" / "Kodak2383" / "K2383"；第 2 槽保留 "fuji-nc" (entry 20)；第 3 槽保留 "ricoh-gr-pos" (entry 28) */
     uint8_t *e0 = out_buf + ZVP_LUT_BUNDLE_HEADER;
     uint8_t *e1 = e0 + ZVP_LUT_BUNDLE_ENTRY;
     uint8_t *e2 = e1 + ZVP_LUT_BUNDLE_ENTRY;
     memcpy(e0, g_zvp_zplook_default_blob + ZVP_LUT_BUNDLE_HEADER + 0u * src_esz, 2600u);
     memcpy(e1, g_zvp_zplook_default_blob + ZVP_LUT_BUNDLE_HEADER + 20u * src_esz, 2600u);
-    memcpy(e2, g_zvp_zplook_default_blob + ZVP_LUT_BUNDLE_HEADER + 25u * src_esz, 2600u);
+    memcpy(e2, g_zvp_zplook_default_blob + ZVP_LUT_BUNDLE_HEADER + 28u * src_esz, 2600u);
 
     memset(e0, 0, 104u);
     snprintf((char *)e0, 32u, "custom-2383");
@@ -1536,6 +1536,14 @@ static void init_default_lut_ops(zvp_lut_platform_ops_t *ops)
     ops->legacy_v1_bundle_data = g_zvp_zplook_legacy_v1_blob;
     ops->legacy_v1_bundle_len  = G_ZVP_ZPLOOK_LEGACY_V1_BLOB_SIZE;
 #endif
+#if ZVP_FEAT_LUT_LEGACY_V2
+    ops->legacy_v2_bundle_data = g_zvp_zplook_legacy_v2_blob;
+    ops->legacy_v2_bundle_len  = G_ZVP_ZPLOOK_LEGACY_V2_BLOB_SIZE;
+#endif
+#if ZVP_FEAT_LUT_FUJI_SLOG3
+    ops->fuji_slog3_bundle_data = g_zvp_zplook_fuji_slog3_blob;
+    ops->fuji_slog3_bundle_len  = G_ZVP_ZPLOOK_FUJI_SLOG3_BLOB_SIZE;
+#endif
 }
 
 static int8_t test_sext7(uint32_t b);
@@ -1550,10 +1558,10 @@ static void test_lut_core_and_bundle(void)
     zvp_lut_ctx_t ctx;
     zvp_lut_init(&ctx, &ops);
 
-    /* 1. 首次开机默认关闭 LUT: 释放内置 67 款 ZPLOOK01 至闪存，延迟安装 LIRO Hook */
+    /* 1. 首次开机默认关闭 LUT: 释放内置 68 款 ZPLOOK01 至闪存，延迟安装 LIRO Hook */
     assert(zvp_lut_boot_activate(&ctx) == 0);
     assert(ctx.bundle_ready && ctx.bundle_from_embedded);
-    assert(ctx.num_slots == 68u);
+    assert(ctx.num_slots == 69u);
     assert(ctx.active_sel == 0u);
     assert(!ctx.hook_installed && g_mock_lut_phys_writes == 0);
     assert(g_mock_lut_bundle_disk_len == G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE);
@@ -1562,7 +1570,7 @@ static void test_lut_core_and_bundle(void)
     g_mock_lut_bundle_disk[100] ^= 0x5Au;
     assert(zvp_lut_load_bundle_and_cfg(&ctx) == 0);
     assert(ctx.bundle_from_embedded);
-    assert(ctx.num_slots == 68u);
+    assert(ctx.num_slots == 69u);
 
     /* 3. 选中第 21 款 ClassicNeg: 触发按需安装 LIRO Hook + 写入 Ping-Pong SHM + 预览刷新 + 写 zvp_color.cfg */
     assert(strcmp(ctx.look_ids[21], "fuji-nc") == 0);
@@ -1616,13 +1624,15 @@ static void test_lut_core_and_bundle(void)
     assert(g_mock_color_shm.active_bank == 0u);
     assert(g_mock_color_shm.generation == 2u);
 
-    /* 4b. 切换至 arri-neutral (slot 44, 原始 dy[4,4,4]=-42)，验证白点安全钳位至 -8 且 EC_Gamma 吸收压暗 */
+    /* 4b. 切换至 V3 内置 arri-neutral (slot 44)，验证根源已消除深负白点且曲线严格单调；
+     *     再构造合成异常包 (原始 dy[4,4,4]=-42)，验证运行时 #127 安全网仍严格钳位至 -8 并折算 EC_Gamma。 */
     {
         assert(strcmp(ctx.look_ids[44], "arri-neutral") == 0);
         assert(zvp_lut_select_slot(&ctx, 44u, false, false) == 0);
         const zvp_color_bank_t *bk_arri = &g_mock_color_shm.banks[g_mock_color_shm.active_bank & 1u];
         uint16_t idx4_n = g_zvp_stock_lut3d_perm[4u * 81u + 4u * 9u + 4u];
-        assert(test_sext7(bk_arri->lut3d_hw[idx4_n] >> 16) == -8);
+        int8_t dy4_n = test_sext7(bk_arri->lut3d_hw[idx4_n] >> 16);
+        assert(dy4_n >= -8 && dy4_n <= 0);
         for (uint32_t icb = 3u; icb <= 5u; icb++) {
             for (uint32_t icr = 3u; icr <= 5u; icr++) {
                 uint16_t idx4 = g_zvp_stock_lut3d_perm[4u * 81u + icb * 9u + icr];
@@ -1630,11 +1640,61 @@ static void test_lut_core_and_bundle(void)
                 assert(dy4 >= -10 && dy4 <= 0);
             }
         }
-        assert(bk_arri->ec_rec_sub0.y[95] < 60000u && bk_arri->ec_rec_sub1.y[95] < 60000u);
+        for (uint32_t icb = 0u; icb < 9u; icb++) {
+            for (uint32_t icr = 0u; icr < 9u; icr++) {
+                uint16_t idx3 = g_zvp_stock_lut3d_perm[3u * 81u + icb * 9u + icr];
+                assert(test_sext7(bk_arri->lut3d_hw[idx3] >> 16) <= 8);
+            }
+        }
         for (uint32_t i = 1u; i < 96u; i++) {
             assert(bk_arri->ec_rec_sub0.y[i] >= bk_arri->ec_rec_sub0.y[i - 1u]);
             assert(bk_arri->ec_rec_sub1.y[i] >= bk_arri->ec_rec_sub1.y[i - 1u]);
         }
+
+        /* 合成异常 dy=-42 回归测试（基于 ZPLOOK01 v2 头部 24B + 2656B/条 + grid1620 偏移 192B） */
+        uint8_t *syn = (uint8_t *)malloc(G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE);
+        assert(syn != NULL);
+        memcpy(syn, g_zvp_zplook_default_blob, G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE);
+        uint32_t entry_sz = (uint32_t)syn[16] | ((uint32_t)syn[17] << 8) | ((uint32_t)syn[18] << 16) | ((uint32_t)syn[19] << 24);
+        assert(entry_sz == 2656u);
+        uint8_t *e43 = syn + 24u + 43u * entry_sz;
+        uint32_t bad_w = (uint32_t)((-42) & 0x7F) << 16;
+        uint8_t *wp = e43 + 192u + (size_t)idx4_n * 4u;
+        wp[0] = (uint8_t)(bad_w & 0xFFu);
+        wp[1] = (uint8_t)((bad_w >> 8) & 0xFFu);
+        wp[2] = (uint8_t)((bad_w >> 16) & 0xFFu);
+        wp[3] = (uint8_t)((bad_w >> 24) & 0xFFu);
+        uint32_t ecrc = zvp_lut_crc32(e43, entry_sz - 4u);
+        uint8_t *ecp = e43 + entry_sz - 4u;
+        ecp[0] = (uint8_t)(ecrc & 0xFFu);
+        ecp[1] = (uint8_t)((ecrc >> 8) & 0xFFu);
+        ecp[2] = (uint8_t)((ecrc >> 16) & 0xFFu);
+        ecp[3] = (uint8_t)((ecrc >> 24) & 0xFFu);
+        uint32_t bcrc = zvp_lut_crc32(syn, G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE - 4u);
+        uint8_t *bcp = syn + G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE - 4u;
+        bcp[0] = (uint8_t)(bcrc & 0xFFu);
+        bcp[1] = (uint8_t)((bcrc >> 8) & 0xFFu);
+        bcp[2] = (uint8_t)((bcrc >> 16) & 0xFFu);
+        bcp[3] = (uint8_t)((bcrc >> 24) & 0xFFu);
+
+        zvp_lut_platform_ops_t ops_syn = ops;
+        ops_syn.default_bundle_data = syn;
+        ops_syn.default_bundle_len = G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE;
+        g_mock_lut_bundle_disk[100] ^= 0xFFu; /* 触发回退至合成默认包 */
+        zvp_lut_ctx_t ctx_syn;
+        zvp_lut_init(&ctx_syn, &ops_syn);
+        assert(zvp_lut_load_bundle_and_cfg(&ctx_syn) == 0);
+        assert(ctx_syn.bundle_from_embedded);
+        assert(zvp_lut_select_slot(&ctx_syn, 44u, false, false) == 0);
+        const zvp_color_bank_t *bk_syn = &g_mock_color_shm.banks[g_mock_color_shm.active_bank & 1u];
+        assert(test_sext7(bk_syn->lut3d_hw[idx4_n] >> 16) == -8);
+        assert(bk_syn->ec_rec_sub0.y[95] < 60000u && bk_syn->ec_rec_sub1.y[95] < 60000u);
+        for (uint32_t i = 1u; i < 96u; i++) {
+            assert(bk_syn->ec_rec_sub0.y[i] >= bk_syn->ec_rec_sub0.y[i - 1u]);
+            assert(bk_syn->ec_rec_sub1.y[i] >= bk_syn->ec_rec_sub1.y[i - 1u]);
+        }
+        g_mock_lut_bundle_disk[100] ^= 0xFFu; /* 还原闪存盘数据，避免影响后续重启测试 */
+        free(syn);
     }
 
     /* 5. 安全关闭与卸载复位应切至 BYPASS 并将 active_sel=0 落盘 */
@@ -1712,24 +1772,37 @@ static void test_lut_core_and_bundle(void)
     zvp_lut_sd_item_t sd_items[ZVP_LUT_SD_MAX_ITEMS];
     uint32_t sd_cnt = 0u;
     assert(zvp_lut_scan_sd_bundles(&ctx, sd_items, ZVP_LUT_SD_MAX_ITEMS, &sd_cnt) == 0);
-#if ZVP_FEAT_LUT_LEGACY_V1
-    assert(sd_cnt == 3u);
-    assert(!sd_items[0].is_embedded && sd_items[0].look_count == 3u);
-    assert(sd_items[1].is_embedded && sd_items[1].look_count == 67u);
-    assert(sd_items[2].is_embedded && sd_items[2].look_count == 56u &&
-           strcmp(sd_items[2].path, ZVP_LUT_EMBED_LEGACY_V1_PATH) == 0);
-#else
-    assert(sd_cnt == 2u);
-    assert(!sd_items[0].is_embedded && sd_items[0].look_count == 3u);
-    assert(sd_items[1].is_embedded && sd_items[1].look_count == 67u);
+    {
+        uint32_t exp_idx = 0u;
+        assert(!sd_items[exp_idx].is_embedded && sd_items[exp_idx].look_count == 3u);
+        exp_idx++;
+        assert(sd_items[exp_idx].is_embedded && sd_items[exp_idx].look_count == 68u &&
+               strcmp(sd_items[exp_idx].path, ZVP_LUT_EMBED_DEFAULT_PATH) == 0);
+        exp_idx++;
+#if ZVP_FEAT_LUT_LEGACY_V2
+        assert(sd_items[exp_idx].is_embedded && sd_items[exp_idx].look_count == 67u &&
+               strcmp(sd_items[exp_idx].path, ZVP_LUT_EMBED_LEGACY_V2_PATH) == 0);
+        exp_idx++;
 #endif
+#if ZVP_FEAT_LUT_LEGACY_V1
+        assert(sd_items[exp_idx].is_embedded && sd_items[exp_idx].look_count == 11u &&
+               strcmp(sd_items[exp_idx].path, ZVP_LUT_EMBED_LEGACY_V1_PATH) == 0);
+        exp_idx++;
+#endif
+#if ZVP_FEAT_LUT_FUJI_SLOG3
+        assert(sd_items[exp_idx].is_embedded && sd_items[exp_idx].look_count == 10u &&
+               strcmp(sd_items[exp_idx].path, ZVP_LUT_EMBED_FUJI_SLOG3_PATH) == 0);
+        exp_idx++;
+#endif
+        assert(sd_cnt == exp_idx);
+    }
 
     /* 8a. 损坏的 SD 卡包校验失败时不得破坏现行 SHM 与目录状态 */
     uint32_t old_digest = ctx.bundle_digest;
     uint32_t old_gen = g_mock_color_shm.generation;
     g_mock_lut_sd_disk[ZVP_LUT_BUNDLE_HEADER + 120u] ^= 0x33u;
     assert(zvp_lut_hot_import_item(&ctx, &sd_items[0]) < 0);
-    assert(ctx.bundle_digest == old_digest && ctx.num_slots == 68u && ctx.active_sel == 4u);
+    assert(ctx.bundle_digest == old_digest && ctx.num_slots == 69u && ctx.active_sel == 4u);
     assert(g_mock_color_shm.generation == old_gen);
 
     /* 8b. 恢复有效 SD 包后正常热导入 3 款自定义包 -> 原子切至 Kodak2383 并刷新 SHM */
@@ -1743,9 +1816,9 @@ static void test_lut_core_and_bundle(void)
     assert(g_mock_color_shm.generation == old_gen + 1u);
     assert(g_mock_lut_bundle_disk_len == g_mock_lut_sd_disk_len);
 
-    /* 8c. 一键恢复内置默认 67 款 */
+    /* 8c. 一键恢复内置默认 68 款 */
     assert(zvp_lut_hot_import_item(&ctx, &sd_items[1]) == 0);
-    assert(ctx.bundle_from_embedded && ctx.num_slots == 68u && ctx.active_sel == 1u);
+    assert(ctx.bundle_from_embedded && ctx.num_slots == 69u && ctx.active_sel == 1u);
     assert(ctx.active_embed_kind == 1u);
 
     /* 8d. 可选附加扩展包（如外部测试包）：验证单默认包仅 1 项内置，挂载可选包后亦可正常热切 */
@@ -1775,26 +1848,28 @@ static void test_lut_core_and_bundle(void)
     ops.arri10_bundle_len  = sizeof(mock_opt_sub2);
     ctx.ops = ops;
     assert(zvp_lut_scan_sd_bundles(&ctx, sd_items, ZVP_LUT_SD_MAX_ITEMS, &sd_cnt) == 0);
-#if ZVP_FEAT_LUT_LEGACY_V1
-    const uint32_t opt1_idx = 3u;
-    const uint32_t opt2_idx = 4u;
-    const uint32_t opt_total = 5u;
-    assert(sd_cnt == opt_total);
-    assert(!sd_items[0].is_embedded && !sd_items[0].is_current);
-    assert(sd_items[1].is_embedded && sd_items[1].look_count == 67u && sd_items[1].is_current);
-    assert(sd_items[2].is_embedded && sd_items[2].look_count == 56u && !sd_items[2].is_current);
-    assert(sd_items[opt1_idx].is_embedded && sd_items[opt1_idx].look_count == 2u && !sd_items[opt1_idx].is_current);
-    assert(sd_items[opt2_idx].is_embedded && sd_items[opt2_idx].look_count == 1u && !sd_items[opt2_idx].is_current);
-#else
-    const uint32_t opt1_idx = 2u;
-    const uint32_t opt2_idx = 3u;
-    const uint32_t opt_total = 4u;
-    assert(sd_cnt == opt_total);
-    assert(!sd_items[0].is_embedded && !sd_items[0].is_current);
-    assert(sd_items[1].is_embedded && sd_items[1].look_count == 67u && sd_items[1].is_current);
-    assert(sd_items[opt1_idx].is_embedded && sd_items[opt1_idx].look_count == 2u && !sd_items[opt1_idx].is_current);
-    assert(sd_items[opt2_idx].is_embedded && sd_items[opt2_idx].look_count == 1u && !sd_items[opt2_idx].is_current);
+    uint32_t base_builtins = 1u
+#if ZVP_FEAT_LUT_LEGACY_V2
+        + 1u
 #endif
+#if ZVP_FEAT_LUT_LEGACY_V1
+        + 1u
+#endif
+#if ZVP_FEAT_LUT_FUJI_SLOG3
+        + 1u
+#endif
+        ;
+    const uint32_t opt1_idx = 1u + base_builtins;
+    const uint32_t opt2_idx = opt1_idx + 1u;
+    const uint32_t opt_total = opt2_idx + 1u;
+    assert(sd_cnt == opt_total);
+    assert(!sd_items[0].is_embedded && !sd_items[0].is_current);
+    assert(sd_items[1].is_embedded && sd_items[1].look_count == 68u && sd_items[1].is_current);
+    for (uint32_t bi = 2u; bi < opt1_idx; bi++) {
+        assert(sd_items[bi].is_embedded && !sd_items[bi].is_current);
+    }
+    assert(sd_items[opt1_idx].is_embedded && sd_items[opt1_idx].look_count == 2u && !sd_items[opt1_idx].is_current);
+    assert(sd_items[opt2_idx].is_embedded && sd_items[opt2_idx].look_count == 1u && !sd_items[opt2_idx].is_current);
 
     assert(zvp_lut_hot_import_item(&ctx, &sd_items[opt1_idx]) == 0);
     assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 2u);
@@ -1822,17 +1897,27 @@ static void test_lut_core_and_bundle(void)
     zvp_lut_init(&ctx, &ops);
     assert(zvp_lut_boot_activate(&ctx) == 0);
     assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 1u);
-    assert(ctx.num_slots == 68u);
+    assert(ctx.num_slots == 69u);
+    assert(strcmp(ctx.look_ids[22], "fuji-nn") == 0 && strcmp(ctx.look_names[22], "NostalgicNeg") == 0);
+    assert(strcmp(ctx.look_ids[23], "fuji-ebb") == 0 && strcmp(ctx.look_names[23], "BleachBypass") == 0);
+    assert(strcmp(ctx.look_ids[24], "fuji-acros") == 0 && strcmp(ctx.look_short_names[24], "ACROS") == 0);
+    assert(strcmp(ctx.look_ids[25], "ricoh-gr-std") == 0);
+    assert(strcmp(ctx.look_ids[32], "g9m2-classic-neo") == 0);
+    assert(strcmp(ctx.look_ids[39], "pentax-bright") == 0);
     assert(strcmp(ctx.look_ids[44], "arri-neutral") == 0 && strcmp(ctx.look_names[44], "Neutral") == 0);
     assert(strcmp(ctx.look_ids[53], "arri-visionteal") == 0 && strcmp(ctx.look_names[53], "VisionTeal") == 0);
     assert(strcmp(ctx.look_ids[54], "hasselblad-natural") == 0 && strcmp(ctx.look_short_names[54], "Hassel") == 0);
     assert(strcmp(ctx.look_ids[55], "hasselblad-x2d") == 0 && strcmp(ctx.look_short_names[55], "HNCS+") == 0);
     assert(strcmp(ctx.look_ids[56], "hasselblad-hncsf") == 0 && strcmp(ctx.look_names[56], "HNCS") == 0 && strcmp(ctx.look_short_names[56], "HNCS") == 0);
-    assert(strcmp(ctx.look_ids[57], "leica-classic") == 0 && strcmp(ctx.look_short_names[57], "L-Cls") == 0);
-    assert(strcmp(ctx.look_ids[63], "red-achromic") == 0 && strcmp(ctx.look_short_names[63], "RED-BW") == 0);
-    assert(strcmp(ctx.look_ids[64], "cineon-2383") == 0 && strcmp(ctx.look_short_names[64], "2383") == 0);
-    assert(strcmp(ctx.look_ids[66], "fuji-acros") == 0 && strcmp(ctx.look_short_names[66], "ACROS") == 0);
-    assert(strcmp(ctx.look_ids[67], "nikon-nlog709") == 0 && strcmp(ctx.look_short_names[67], "NLog") == 0);
+    assert(strcmp(ctx.look_ids[57], "hasselblad-thncs") == 0 && strcmp(ctx.look_names[57], "THNCS") == 0 && strcmp(ctx.look_short_names[57], "THNCS") == 0);
+    assert(strcmp(ctx.look_ids[58], "leica-m8") == 0 && strcmp(ctx.look_short_names[58], "M8") == 0);
+    assert(strcmp(ctx.look_ids[59], "leica-classic") == 0 && strcmp(ctx.look_short_names[59], "L-Cls") == 0);
+    assert(strcmp(ctx.look_ids[60], "leica-natural") == 0 && strcmp(ctx.look_short_names[60], "L-Nat") == 0);
+    assert(strcmp(ctx.look_ids[61], "red-ipp2-soft") == 0);
+    assert(strcmp(ctx.look_ids[65], "red-achromic") == 0 && strcmp(ctx.look_short_names[65], "RED-BW") == 0);
+    assert(strcmp(ctx.look_ids[66], "cineon-2383") == 0 && strcmp(ctx.look_short_names[66], "2383") == 0);
+    assert(strcmp(ctx.look_ids[67], "cineon-3513") == 0 && strcmp(ctx.look_short_names[67], "3513") == 0);
+    assert(strcmp(ctx.look_ids[68], "nikon-nlog709") == 0 && strcmp(ctx.look_short_names[68], "NLog") == 0);
     assert(memcmp(g_mock_lut_bundle_disk, g_zvp_zplook_default_blob, G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE) == 0);
     /* 二次冷启动时已持久化的新版默认包不得误触发 stale_builtin，须直接走闪存缓存并保持 embed_kind==1 */
     zvp_lut_init(&ctx, &ops);
@@ -1843,6 +1928,10 @@ static void test_lut_core_and_bundle(void)
     {
         static uint8_t old_v2_56[ZVP_LUT_BUNDLE_HEADER + 56u * ZVP_LUT_BUNDLE_ENTRY_V2 + 4u];
         memcpy(old_v2_56, g_zvp_zplook_default_blob, ZVP_LUT_BUNDLE_HEADER + 56u * ZVP_LUT_BUNDLE_ENTRY_V2);
+        /* 旧版前 56 条结尾为 hasselblad-hncsf（当前 V3 位于 0-based index 55 / slot 56） */
+        memcpy(old_v2_56 + ZVP_LUT_BUNDLE_HEADER + 55u * ZVP_LUT_BUNDLE_ENTRY_V2,
+               g_zvp_zplook_default_blob + ZVP_LUT_BUNDLE_HEADER + 55u * ZVP_LUT_BUNDLE_ENTRY_V2,
+               ZVP_LUT_BUNDLE_ENTRY_V2);
         wr_le32_test(old_v2_56 + 12u, 56u);
         wr_le32_test(old_v2_56 + sizeof(old_v2_56) - 4u,
                      zvp_lut_crc32(old_v2_56, sizeof(old_v2_56) - 4u));
@@ -1850,44 +1939,138 @@ static void test_lut_core_and_bundle(void)
         g_mock_lut_bundle_disk_len = sizeof(old_v2_56);
         zvp_lut_init(&ctx, &ops);
         assert(zvp_lut_boot_activate(&ctx) == 0);
-        assert(ctx.bundle_from_embedded && ctx.num_slots == 68u);
+        assert(ctx.bundle_from_embedded && ctx.num_slots == 69u);
         assert(g_mock_lut_bundle_disk_len == G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE);
     }
 
+    /* 8e1b. 模拟旧版 70 款内置默认包（含 NC+/VLV+/AST+）：重启应自动升级至 67 款新 V3（BAL 富士） */
+    {
+        static uint8_t old_v3_70[ZVP_LUT_BUNDLE_HEADER + 70u * ZVP_LUT_BUNDLE_ENTRY_V2 + 4u];
+        const uint32_t esz_v2 = ZVP_LUT_BUNDLE_ENTRY_V2;
+        const char *plus_ids[3] = { "fuji-nc-plus", "fuji-velvia-plus", "fuji-astia-plus" };
+        memcpy(old_v3_70, g_zvp_zplook_default_blob, ZVP_LUT_BUNDLE_HEADER + 23u * esz_v2);
+        for (uint32_t k = 0u; k < 3u; k++) {
+            uint8_t *dst = old_v3_70 + ZVP_LUT_BUNDLE_HEADER + (23u + k) * esz_v2;
+            memcpy(dst, g_zvp_zplook_default_blob + ZVP_LUT_BUNDLE_HEADER + 20u * esz_v2, esz_v2);
+            memset(dst, 0, 32u);
+            memcpy(dst, plus_ids[k], strlen(plus_ids[k]));
+            uint32_t ecrc = zvp_lut_crc32(dst, esz_v2 - 4u);
+            dst[esz_v2 - 4u] = (uint8_t)(ecrc & 0xFFu);
+            dst[esz_v2 - 3u] = (uint8_t)((ecrc >> 8) & 0xFFu);
+            dst[esz_v2 - 2u] = (uint8_t)((ecrc >> 16) & 0xFFu);
+            dst[esz_v2 - 1u] = (uint8_t)((ecrc >> 24) & 0xFFu);
+        }
+        memcpy(old_v3_70 + ZVP_LUT_BUNDLE_HEADER + 26u * esz_v2,
+               g_zvp_zplook_default_blob + ZVP_LUT_BUNDLE_HEADER + 23u * esz_v2,
+               44u * esz_v2);
+        wr_le32_test(old_v3_70 + 12u, 70u);
+        wr_le32_test(old_v3_70 + sizeof(old_v3_70) - 4u,
+                     zvp_lut_crc32(old_v3_70, sizeof(old_v3_70) - 4u));
+        memcpy(g_mock_lut_bundle_disk, old_v3_70, sizeof(old_v3_70));
+        g_mock_lut_bundle_disk_len = sizeof(old_v3_70);
+        g_mock_lut_cfg_disk_len = 0u;
+        zvp_lut_init(&ctx, &ops);
+        assert(zvp_lut_boot_activate(&ctx) == 0);
+        assert(ctx.bundle_from_embedded && ctx.num_slots == 69u);
+        assert(g_mock_lut_bundle_disk_len == G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE);
+        assert(strcmp(ctx.look_ids[25], "ricoh-gr-std") == 0);
+        assert(strcmp(ctx.look_ids[44], "arri-neutral") == 0);
+    }
+
+    /* 8e2. 内置 V3 / V1Fuji 切换与持久化（旧独立 V2 / 富士 SL3 已移除内置） */
+    assert(zvp_lut_scan_sd_bundles(&ctx, sd_items, ZVP_LUT_SD_MAX_ITEMS, &sd_cnt) == 0);
+    {
+        int32_t idx_v3 = -1, idx_v2 = -1, idx_v1 = -1, idx_fsl3 = -1;
+        for (uint32_t si = 0u; si < sd_cnt; si++) {
+            if (!sd_items[si].is_embedded) continue;
+            if (strcmp(sd_items[si].path, ZVP_LUT_EMBED_DEFAULT_PATH) == 0) idx_v3 = (int32_t)si;
+            else if (strcmp(sd_items[si].path, ZVP_LUT_EMBED_LEGACY_V2_PATH) == 0) idx_v2 = (int32_t)si;
+            else if (strcmp(sd_items[si].path, ZVP_LUT_EMBED_LEGACY_V1_PATH) == 0) idx_v1 = (int32_t)si;
+            else if (strcmp(sd_items[si].path, ZVP_LUT_EMBED_FUJI_SLOG3_PATH) == 0) idx_fsl3 = (int32_t)si;
+        }
+        (void)idx_v2;
+        (void)idx_fsl3;
+        assert(idx_v3 == 1);
+
 #if ZVP_FEAT_LUT_LEGACY_V1
-    /* 8e2. 内置 V1 / V2 双版本切换与持久化，及老用户无标志 V1 自动升 V2 */
-    assert(zvp_lut_scan_sd_bundles(&ctx, sd_items, ZVP_LUT_SD_MAX_ITEMS, &sd_cnt) == 0);
-    assert(sd_cnt == 3u && sd_items[2].is_embedded &&
-           strcmp(sd_items[2].path, ZVP_LUT_EMBED_LEGACY_V1_PATH) == 0);
-    assert(zvp_lut_hot_import_item(&ctx, &sd_items[2]) == 0);
-    assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 4u);
-    assert(g_mock_lut_bundle_disk_len == G_ZVP_ZPLOOK_LEGACY_V1_BLOB_SIZE);
-    assert(strcmp(ctx.look_ids[1], "zv1m2-st") == 0);
+        assert(idx_v1 >= 0);
+        assert(zvp_lut_hot_import_item(&ctx, &sd_items[idx_v1]) == 0);
+        assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 4u);
+        assert(g_mock_lut_bundle_disk_len == G_ZVP_ZPLOOK_LEGACY_V1_BLOB_SIZE);
+        assert(ctx.num_slots == 12u);
+        assert(strcmp(ctx.look_ids[1], "fuji-provia") == 0);
+        assert(strcmp(ctx.look_ids[11], "fuji-ebb") == 0);
 
-    /* 主动切到 V1 后重启：应持久化保留 V1 而不被 stale_builtin 自动覆盖为 V2 */
-    zvp_lut_init(&ctx, &ops);
-    assert(zvp_lut_boot_activate(&ctx) == 0);
-    assert(!ctx.bundle_from_embedded && ctx.active_embed_kind == 4u);
-    assert(strcmp(ctx.look_ids[1], "zv1m2-st") == 0);
-    assert(zvp_lut_scan_sd_bundles(&ctx, sd_items, ZVP_LUT_SD_MAX_ITEMS, &sd_cnt) == 0);
-    assert(sd_cnt == 3u && !sd_items[1].is_current && sd_items[2].is_current);
+        /* 主动切到 V1Fuji 后重启：应持久化保留 V1Fuji 而不被自动覆盖为 V3 */
+        zvp_lut_init(&ctx, &ops);
+        assert(zvp_lut_boot_activate(&ctx) == 0);
+        assert(!ctx.bundle_from_embedded && ctx.active_embed_kind == 4u);
+        assert(ctx.num_slots == 12u && strcmp(ctx.look_ids[1], "fuji-provia") == 0);
+        assert(zvp_lut_scan_sd_bundles(&ctx, sd_items, ZVP_LUT_SD_MAX_ITEMS, &sd_cnt) == 0);
+        assert(!sd_items[idx_v3].is_current && sd_items[idx_v1].is_current);
 
-    /* 切回 V2 后重启：标志清除并保持 V2 */
-    assert(zvp_lut_hot_import_item(&ctx, &sd_items[1]) == 0);
-    assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 1u);
-    zvp_lut_init(&ctx, &ops);
-    assert(zvp_lut_boot_activate(&ctx) == 0);
-    assert(!ctx.bundle_from_embedded && ctx.active_embed_kind == 1u);
+        /* 模拟闪存 V1Fuji 包损坏但 cfg 保留 V1Fuji 标志：启动应回退刷新为 V1Fuji 而非 V3 */
+        g_mock_lut_bundle_disk[0] ^= 0xFFu;
+        g_mock_lut_bundle_disk_len = G_ZVP_ZPLOOK_LEGACY_V1_BLOB_SIZE;
+        zvp_lut_init(&ctx, &ops);
+        assert(zvp_lut_boot_activate(&ctx) == 0);
+        assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 4u && ctx.num_slots == 12u);
+        assert(strcmp(ctx.look_ids[1], "fuji-provia") == 0);
+        assert(g_mock_lut_bundle_disk_len == G_ZVP_ZPLOOK_LEGACY_V1_BLOB_SIZE);
+        assert(memcmp(g_mock_lut_bundle_disk, g_zvp_zplook_legacy_v1_blob, G_ZVP_ZPLOOK_LEGACY_V1_BLOB_SIZE) == 0);
 
-    /* 模拟老用户磁盘保留 V1 包但 cfg 无显式 V1 标志：冷启动须自动迁移至 V2 */
-    memcpy(g_mock_lut_bundle_disk, g_zvp_zplook_legacy_v1_blob, G_ZVP_ZPLOOK_LEGACY_V1_BLOB_SIZE);
-    g_mock_lut_bundle_disk_len = G_ZVP_ZPLOOK_LEGACY_V1_BLOB_SIZE;
-    g_mock_lut_cfg_disk_len = 0u;
-    zvp_lut_init(&ctx, &ops);
-    assert(zvp_lut_boot_activate(&ctx) == 0);
-    assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 1u);
-    assert(g_mock_lut_bundle_disk_len == G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE);
+        /* 切回 V3 后重启：标志清除并保持 V3 */
+        assert(zvp_lut_hot_import_item(&ctx, &sd_items[idx_v3]) == 0);
+        assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 1u);
+        zvp_lut_init(&ctx, &ops);
+        assert(zvp_lut_boot_activate(&ctx) == 0);
+        assert(!ctx.bundle_from_embedded && ctx.active_embed_kind == 1u);
 #endif
+
+#if ZVP_FEAT_LUT_LEGACY_V2
+        assert(idx_v2 >= 0);
+        assert(zvp_lut_hot_import_item(&ctx, &sd_items[idx_v2]) == 0);
+        assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 5u);
+        assert(g_mock_lut_bundle_disk_len == G_ZVP_ZPLOOK_LEGACY_V2_BLOB_SIZE);
+
+        /* 主动切到 V2 后重启：持久化保留 V2 而不被自动覆盖为 V3 */
+        zvp_lut_init(&ctx, &ops);
+        assert(zvp_lut_boot_activate(&ctx) == 0);
+        assert(!ctx.bundle_from_embedded && ctx.active_embed_kind == 5u);
+        assert(zvp_lut_scan_sd_bundles(&ctx, sd_items, ZVP_LUT_SD_MAX_ITEMS, &sd_cnt) == 0);
+        assert(!sd_items[idx_v3].is_current && sd_items[idx_v2].is_current);
+
+        /* 模拟老用户磁盘保留 V2 包但 cfg 无显式 V2 标志：冷启动须自动升级至 V3 */
+        memcpy(g_mock_lut_bundle_disk, g_zvp_zplook_legacy_v2_blob, G_ZVP_ZPLOOK_LEGACY_V2_BLOB_SIZE);
+        g_mock_lut_bundle_disk_len = G_ZVP_ZPLOOK_LEGACY_V2_BLOB_SIZE;
+        g_mock_lut_cfg_disk_len = 0u;
+        zvp_lut_init(&ctx, &ops);
+        assert(zvp_lut_boot_activate(&ctx) == 0);
+        assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 1u);
+        assert(g_mock_lut_bundle_disk_len == G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE);
+#endif
+
+#if ZVP_FEAT_LUT_FUJI_SLOG3
+        assert(idx_fsl3 >= 0);
+        assert(zvp_lut_hot_import_item(&ctx, &sd_items[idx_fsl3]) == 0);
+        assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 6u);
+        assert(ctx.num_slots == 11u);
+        assert(strcmp(ctx.look_ids[1], "fuji-provia") == 0);
+        assert(strcmp(ctx.look_ids[10], "fuji-acros") == 0);
+
+        /* 切到富士 SL3 后重启：应持久保留 10 款富士 SL3 包 */
+        zvp_lut_init(&ctx, &ops);
+        assert(zvp_lut_boot_activate(&ctx) == 0);
+        assert(!ctx.bundle_from_embedded && ctx.active_embed_kind == 6u);
+        assert(ctx.num_slots == 11u && strcmp(ctx.look_ids[1], "fuji-provia") == 0);
+        assert(zvp_lut_scan_sd_bundles(&ctx, sd_items, ZVP_LUT_SD_MAX_ITEMS, &sd_cnt) == 0);
+        assert(!sd_items[idx_v3].is_current && sd_items[idx_fsl3].is_current);
+
+        /* 切回 V3 默认 67 款，供后续用例继续 */
+        assert(zvp_lut_hot_import_item(&ctx, &sd_items[idx_v3]) == 0);
+        assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 1u && ctx.num_slots == 69u);
+#endif
+    }
 
     /* 8f. 同 CRC32 碰撞保护: 即使新旧包 digest 碰巧相等，只要字节不同，hot_import 仍须执行物理 SHM 更新 */
     assert(zvp_lut_hot_import_bytes(&ctx, g_mock_lut_sd_disk, g_mock_lut_sd_disk_len, 1, false) == 0);
@@ -1896,9 +2079,9 @@ static void test_lut_core_and_bundle(void)
     assert(zvp_lut_hot_import_bytes(&ctx, g_zvp_zplook_default_blob, G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE, 21, true) == 0);
     assert(g_mock_color_shm.generation == gen_before + 1u);
     assert(strcmp(ctx.look_ids[21], "fuji-nc") == 0);
-    assert(strcmp(ctx.look_ids[31], "g9m2-classic-neo") == 0);
-    assert(strcmp(ctx.look_ids[38], "pentax-bright") == 0);
-    assert(strcmp(ctx.look_ids[43], "leica-m8") == 0);
+    assert(strcmp(ctx.look_ids[32], "g9m2-classic-neo") == 0);
+    assert(strcmp(ctx.look_ids[39], "pentax-bright") == 0);
+    assert(strcmp(ctx.look_ids[58], "leica-m8") == 0);
 
     /* 8g. UI 简写映射: 富士/理光/索尼/松下/宾徕按 ID 与原名双匹配简写，自定义包原样透传 */
     assert(strcmp(zvp_lut_short_display_name("zve10m2-st", "ST"), "ST") == 0);
@@ -1959,6 +2142,17 @@ static void test_lut_core_and_bundle(void)
     assert(zvp_lut_force_refresh(&ctx) == 0);
     assert(g_mock_ec_dir[0] == g_zvp_stock_ec_dir_orig[0]);
     assert(zvp_lut_probe_kernel_intact(&ctx, &intact) == 0 && intact);
+
+    /* #193/#192: 唤醒恢复不调用 viewUnified2 原型刷新；休眠静默切 BYPASS、唤醒可恢复 ACTIVE */
+    int prev_ref_np = g_mock_lut_refresh_calls;
+    assert(zvp_lut_force_refresh_ex(&ctx, false) == 0);
+    assert(g_mock_lut_refresh_calls == prev_ref_np);
+    assert(g_mock_color_shm.mode == ZVP_COLOR_MODE_ACTIVE);
+    zvp_lut_power_quiesce(&ctx);
+    assert(ctx.power_quiesced && g_mock_color_shm.mode == ZVP_COLOR_MODE_BYPASS);
+    assert(zvp_lut_force_refresh_ex(&ctx, false) == 0);
+    assert(g_mock_color_shm.mode == ZVP_COLOR_MODE_ACTIVE && !ctx.power_quiesced);
+    assert(g_mock_lut_refresh_calls == prev_ref_np);
 
     /* 模拟第三方冲突：VTable B[1] 被未知外部地址占用时应继续安全拒绝 */
     g_mock_live_vt_raw[1] = 0x12345678u;
@@ -2420,12 +2614,16 @@ static void test_color_cal_logic(void)
 
     /* 仅当电源唤醒等显式触发 verify_once 时按需检查并重注 */
     assert(zvp_color_cal_verify_once(&ctx) == 1);
-    assert(ctx.reapply_count == 1u);
+    assert(ctx.reapply_count == 1u && ctx.wake_reapply_count == 1u);
     assert(g_mock_cal_dirty_flag == 1u);
     memcpy(cur_mtx, g_mock_cal_slot0_mtxa, sizeof(cur_mtx));
     assert(s11(cur_mtx[ZVP_CAL_HW_CH_G * 3u + ZVP_CAL_HW_CH_R]) > 0);
     assert(zvp_color_cal_verify_once(&ctx) == 0);
     assert(ctx.reapply_count == 1u);
+    /* #180: 同一会话第二次唤醒即使 Slot0 再次被重置，也不得重复写 VPH */
+    init_mock_factory_slot0();
+    assert(zvp_color_cal_verify_once(&ctx) == -EAGAIN);
+    assert(ctx.reapply_count == 1u && ctx.wake_reapply_count == 1u);
 
     init_mock_factory_slot0();
     zvp_color_cal_ctx_t ctx2;
@@ -3590,7 +3788,7 @@ static void test_full_reset_completeness(void)
     assert(!ctx.hook_installed);
     assert(!ctx.pal_override_active);
     assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 1u);
-    assert(ctx.num_slots == 68u);
+    assert(ctx.num_slots == 69u);
     assert(g_mock_color_shm.magic == 0u);
     for (uint32_t i = 0u; i < ZVP_COLOR_CAP_ACTIVE_SLOTS; i++) {
         uint32_t off_idx = (g_zvp_stock_cap_slot_vas[i] - ZVP_COLOR_VTABLE_A_VA) / 4u;
@@ -5879,6 +6077,132 @@ static void test_lut_p1_orthogonality_and_adaptive_dyn_coef(void)
         wr_le32_test(v2_bundle + sizeof(v2_bundle) - 4u,
                      zvp_lut_crc32(v2_bundle, sizeof(v2_bundle) - 4u));
         assert(zvp_lut_validate_bundle(v2_bundle, sizeof(v2_bundle), NULL, NULL) == -EINVAL);
+    }
+}
+
+static double test_eval_ec_x_at_y(const uint32_t y96[96], const uint8_t exps[9], double y_target_01)
+{
+    double x_phys[96];
+    uint32_t idx = 0u;
+    for (uint32_t s = 0u; s < 9u; s++) {
+        uint32_t n = 1u << exps[s];
+        double step = (double)g_zvp_stock_ec_seg_width[s] / (double)n;
+        for (uint32_t j = 0u; j < n; j++) {
+            x_phys[idx++] = (double)g_zvp_stock_ec_seg_start[s] + step * (double)(j + 1u);
+        }
+    }
+    double yt = y_target_01 * 65500.0;
+    if (yt <= (double)y96[0]) {
+        return ((double)y96[0] > 0.0) ? x_phys[0] * (yt / (double)y96[0]) : 0.0;
+    }
+    for (uint32_t i = 0u; i < 95u; i++) {
+        if (yt <= (double)y96[i + 1u]) {
+            double dy = (double)y96[i + 1u] - (double)y96[i];
+            if (dy <= 1e-9) {
+                return x_phys[i];
+            }
+            return x_phys[i] + (x_phys[i + 1u] - x_phys[i]) * ((yt - (double)y96[i]) / dy);
+        }
+    }
+    return x_phys[95];
+}
+
+static void test_lut_v3_real_presets_and_iy3_guard(void)
+{
+    reset_mock_lut_hw_and_disk();
+    zvp_lut_platform_ops_t ops;
+    init_default_lut_ops(&ops);
+    static zvp_lut_ctx_t ctx;
+    zvp_lut_init(&ctx, &ops);
+    assert(zvp_lut_boot_activate(&ctx) == 0);
+
+    const char *check_ids[] = {
+        "ricoh-gr-pos", "fuji-nc", "arri-neutral", "hasselblad-x2d", "fuji-acros", "zve10m2-se",
+    };
+    const uint32_t n_check = (uint32_t)(sizeof(check_ids) / sizeof(check_ids[0]));
+
+    for (uint32_t c = 0u; c < n_check; c++) {
+        uint32_t sel = 0u;
+        for (uint32_t s = 1u; s < ctx.num_slots; s++) {
+            if (strcmp(ctx.look_ids[s], check_ids[c]) == 0) {
+                sel = s;
+                break;
+            }
+        }
+        assert(sel > 0u);
+
+        zvp_lut_slot_packet_t base_pkt, out_pkt;
+        assert(zvp_lut_get_base_slot_packet(&ctx, sel, &base_pkt));
+
+        /* 1. 验证 (-9,-9,-9) 在实表 sub0/sub1 上均严格单调且有效解锁高光 */
+        zvp_lut_adjust_t a_nnn = { .contrast = -9, .highlights = -9, .shadows = -9, .strength10 = 10u };
+        zvp_lut_apply_adjust_ext_to_packet(&base_pkt, a_nnn, NULL, &out_pkt);
+        for (uint32_t i = 1u; i < 96u; i++) {
+            assert(out_pkt.ec_sub0_y96[i] >= out_pkt.ec_sub0_y96[i - 1u] && out_pkt.ec_sub0_y96[i] <= 65500u);
+            assert(out_pkt.ec_sub1_y96[i] >= out_pkt.ec_sub1_y96[i - 1u] && out_pkt.ec_sub1_y96[i] <= 65500u);
+        }
+
+        if (strcmp(check_ids[c], "ricoh-gr-pos") == 0) {
+            double x90_b1 = test_eval_ec_x_at_y(base_pkt.ec_sub1_y96, base_pkt.ec_sub1_exps, 0.90);
+            double x90_n1 = test_eval_ec_x_at_y(out_pkt.ec_sub1_y96, out_pkt.ec_sub1_exps, 0.90);
+            double x50_b1 = test_eval_ec_x_at_y(base_pkt.ec_sub1_y96, base_pkt.ec_sub1_exps, 0.50);
+            double x50_n1 = test_eval_ec_x_at_y(out_pkt.ec_sub1_y96, out_pkt.ec_sub1_exps, 0.50);
+            double x90_b0 = test_eval_ec_x_at_y(base_pkt.ec_sub0_y96, base_pkt.ec_sub0_exps, 0.90);
+            double x90_n0 = test_eval_ec_x_at_y(out_pkt.ec_sub0_y96, out_pkt.ec_sub0_exps, 0.90);
+            double x50_b0 = test_eval_ec_x_at_y(base_pkt.ec_sub0_y96, base_pkt.ec_sub0_exps, 0.50);
+            double x50_n0 = test_eval_ec_x_at_y(out_pkt.ec_sub0_y96, out_pkt.ec_sub0_exps, 0.50);
+            /* 高光推进 >= +0.8 EV (2^0.8 ≈ 1.741), 中灰压暗 >= -0.50 EV (2^0.50 ≈ 1.414) */
+            assert(x90_n1 >= x90_b1 * 1.741);
+            assert(x90_n0 >= x90_b0 * 1.741);
+            assert(x50_n1 <= x50_b1 * 1.414);
+            assert(x50_n0 <= x50_b0 * 1.414);
+
+            /* 2. 验证 sanitize_lut3d_hw_bounds_and_ec 将 iy=3 正 dY 钳位至 <= 8 */
+            assert(zvp_lut_select_slot(&ctx, sel, false, false) == 0);
+            const zvp_color_bank_t *bk = &g_mock_color_shm.banks[g_mock_color_shm.active_bank & 1u];
+            for (uint32_t icb = 0u; icb < 9u; icb++) {
+                for (uint32_t icr = 0u; icr < 9u; icr++) {
+                    uint16_t idx3 = g_zvp_stock_lut3d_perm[3u * 81u + icb * 9u + icr];
+                    assert(test_sext7(bk->lut3d_hw[idx3] >> 16) <= 8);
+                }
+            }
+
+            /* 3. 验证 highlights=-9 将 iy=3 正 dY 进一步压至 <= 0 */
+            for (uint32_t icb = 0u; icb < 9u; icb++) {
+                for (uint32_t icr = 0u; icr < 9u; icr++) {
+                    uint16_t idx3 = g_zvp_stock_lut3d_perm[3u * 81u + icb * 9u + icr];
+                    assert(test_sext7(out_pkt.grid1620[idx3] >> 16) <= 0);
+                }
+            }
+
+            /* 4. 验证轻度压高光 -1..-3 无鼓包提亮 */
+            const int8_t mild[3] = { -1, -2, -3 };
+            for (uint32_t k = 0u; k < 3u; k++) {
+                zvp_lut_slot_packet_t mp;
+                zvp_lut_adjust_t ma = { .highlights = mild[k], .strength10 = 10u };
+                zvp_lut_apply_adjust_ext_to_packet(&base_pkt, ma, NULL, &mp);
+                for (uint32_t i = 0u; i < 96u; i++) {
+                    assert(mp.ec_sub0_y96[i] <= base_pkt.ec_sub0_y96[i]);
+                    assert(mp.ec_sub1_y96[i] <= base_pkt.ec_sub1_y96[i]);
+                }
+            }
+        }
+
+        /* 5. 验证极端 4 角组合全单调不越界 */
+        const zvp_lut_adjust_t corners[4] = {
+            { .contrast = -9, .highlights = -9, .shadows = -9, .strength10 = 10u },
+            { .contrast = -9, .highlights = -9, .shadows =  9, .strength10 = 10u },
+            { .contrast =  9, .highlights =  9, .shadows = -9, .strength10 = 10u },
+            { .contrast =  9, .highlights = -9, .shadows =  9, .strength10 = 10u },
+        };
+        for (uint32_t k = 0u; k < 4u; k++) {
+            zvp_lut_slot_packet_t cp;
+            zvp_lut_apply_adjust_ext_to_packet(&base_pkt, corners[k], NULL, &cp);
+            for (uint32_t i = 1u; i < 96u; i++) {
+                assert(cp.ec_sub0_y96[i] >= cp.ec_sub0_y96[i - 1u] && cp.ec_sub0_y96[i] <= 65500u);
+                assert(cp.ec_sub1_y96[i] >= cp.ec_sub1_y96[i - 1u] && cp.ec_sub1_y96[i] <= 65500u);
+            }
+        }
     }
 }
 #endif /* ZVP_FEAT_LUT */
@@ -8643,7 +8967,7 @@ static void test_film_bracket_temp_slot_zero_flash_wear(void)
     zvp_lut_ctx_t ctx;
     zvp_lut_init(&ctx, &ops);
     assert(zvp_lut_boot_activate(&ctx) == 0);
-    assert(ctx.num_slots == 68u);
+    assert(ctx.num_slots == 69u);
 
     /* 先持久化选中第 21 款，作为“进入武装前的原始滤镜” */
     assert(zvp_lut_select_slot(&ctx, 21u, true, true) == 0);
@@ -11410,6 +11734,17 @@ static void test_movie_snapshot_persist_and_guard(void)
     assert(!zvp_movie_sync_spec_allowed(false, ZVP_MOVIE_SPEC_HD_24P));
     assert(!zvp_movie_sync_spec_allowed(false, ZVP_MOVIE_SPEC_HD_30P));
 
+    /* OpenGate 自动切原厂 HD 所需的规格推导与 HD 档位判定 */
+    assert(zvp_hires_required_movie_spec(ZVP_HIRES_MODE_OFF, 0u) == ZVP_MOVIE_SPEC_STOCK);
+    assert(zvp_hires_required_movie_spec(ZVP_HIRES_MODE_49K_150M, 0u) == ZVP_MOVIE_SPEC_4K_30P);
+    assert(zvp_hires_required_movie_spec(ZVP_HIRES_MODE_HD_10B_422_150M, 0u) == ZVP_MOVIE_SPEC_HD_30P);
+    assert(zvp_hires_required_movie_spec(ZVP_HIRES_MODE_HD_10B_422_150M, 4u) == ZVP_MOVIE_SPEC_HD_24P);
+    assert(zvp_hires_required_movie_spec(ZVP_HIRES_MODE_HD_10B_422_150M, 5u) == ZVP_MOVIE_SPEC_HD_30P);
+    assert(zvp_movie_format_is_hd(9u, 10u, 0u, false));
+    assert(zvp_movie_format_is_hd(9u, 0u, 0u, true));
+    assert(!zvp_movie_format_is_hd(9u, 11u, 4u, false));
+    assert(!zvp_movie_format_is_hd(9u, 10u, 4u, false));
+
     /* 快照序列化 / 校验 / dirty 重封 */
     uint8_t vals[ZVP_MOVIE_SNAP_MAX_KEYS];
     uint8_t valid[ZVP_MOVIE_SNAP_MAX_KEYS];
@@ -12092,6 +12427,7 @@ int main(void)
     test_lut_strength_blend_coef8_sat_wb_split_v4_migration();
     test_lut_p0_color_engine_upgrades();
     test_lut_p1_orthogonality_and_adaptive_dyn_coef();
+    test_lut_v3_real_presets_and_iy3_guard();
 #endif
 #if ZVP_FEAT_NATIVE_TOUCH
     test_menu_touch_logic();
@@ -12247,6 +12583,23 @@ int main(void)
         assert(strcmp(parsed.sta_ssid, "StudioWiFi") == 0);
         assert(parsed.ftp_auto_push == 1u && parsed.ftp_include_raw == 0u);
 
+        /* 固定 6 位数字 PIN 的 INI 序列化/解析与非法值保护 */
+        zvp_share_config_t pin_ini_cfg;
+        zvp_share_config_set_defaults(&pin_ini_cfg);
+        assert(pin_ini_cfg.http_pin[0] == '\0');
+        snprintf(pin_ini_cfg.http_pin, sizeof(pin_ini_cfg.http_pin), "654321");
+        char pin_ini[512] = { 0 };
+        size_t pin_ini_len = 0u;
+        assert(zvp_share_config_format_ini(&pin_ini_cfg, pin_ini, sizeof(pin_ini), &pin_ini_len) == 0);
+        assert(strstr(pin_ini, "http_pin=654321\n") != NULL);
+        zvp_share_config_t pin_parsed;
+        zvp_share_config_set_defaults(&pin_parsed);
+        assert(zvp_share_config_parse_ini(&pin_parsed, pin_ini, pin_ini_len) == 0);
+        assert(strcmp(pin_parsed.http_pin, "654321") == 0);
+        const char *pin_bad_ini = "http_pin=12ab56\n";
+        assert(zvp_share_config_parse_ini(&pin_parsed, pin_bad_ini, strlen(pin_bad_ini)) == 0);
+        assert(strcmp(pin_parsed.http_pin, "654321") == 0);
+
         /* FTP 过滤与 URL 构造 */
         assert(zvp_share_ftp_should_push_kind(&parsed, ZVP_MEDIA_JPG));
         assert(!zvp_share_ftp_should_push_kind(&parsed, ZVP_MEDIA_ARW));
@@ -12347,6 +12700,126 @@ int main(void)
             assert(sh.media_items == NULL && sh.media_count == 0u && sh.media_capacity == 0u);
         }
 
+        /* HTTP 会话令牌、Cookie/Origin 校验与 /api/config 密码脱敏回归测试 */
+        {
+            /* 初始未启动时 fail-closed */
+            assert(sh.http_token[0] == '\0');
+            assert(!zvp_share_check_http_auth(&sh, "", NULL, NULL));
+
+            assert(sh.cfg.http_pin[0] == '\0');
+            zvp_share_rotate_token(&sh);
+            assert(strlen(sh.http_token) == ZVP_SHARE_TOKEN_LEN);
+            for (size_t ti = 0u; ti < ZVP_SHARE_TOKEN_LEN; ++ti) {
+                assert(sh.http_token[ti] >= '0' && sh.http_token[ti] <= '9');
+            }
+            char tok1[16];
+            snprintf(tok1, sizeof(tok1), "%s", sh.http_token);
+
+            /* URL 二维码自动携带一次性令牌 */
+            char qr_url[128] = { 0 };
+            zvp_share_format_url_qr(&sh, qr_url, sizeof(qr_url));
+            char expect_q[32];
+            snprintf(expect_q, sizeof(expect_q), "/?t=%s", tok1);
+            assert(strstr(qr_url, expect_q) != NULL);
+            assert(strncmp(qr_url, "http://", 7u) == 0);
+            sh.https_on = true;
+            zvp_share_format_url_qr(&sh, qr_url, sizeof(qr_url));
+            assert(strncmp(qr_url, "https://", 8u) == 0);
+            assert(strstr(qr_url, expect_q) != NULL);
+            sh.https_on = false;
+            zvp_share_format_url_qr(&sh, qr_url, sizeof(qr_url));
+            assert(strncmp(qr_url, "http://", 7u) == 0);
+
+            /* 令牌鉴权：Query / Header / Cookie 均支持，错误或前缀不匹配拒绝 */
+            assert(zvp_share_check_http_auth(&sh, tok1, NULL, NULL));
+            assert(zvp_share_check_http_auth(&sh, NULL, tok1, NULL));
+            char ck_ok[64], ck_bad[64];
+            snprintf(ck_ok, sizeof(ck_ok), "foo=1; zvp_tok=%s; bar=2\r\n", tok1);
+            snprintf(ck_bad, sizeof(ck_bad), "my_zvp_tok=%s\r\n", tok1);
+            assert(zvp_share_check_http_auth(&sh, NULL, NULL, ck_ok));
+            assert(!zvp_share_check_http_auth(&sh, NULL, NULL, ck_bad));
+            assert(!zvp_share_check_http_auth(&sh, "000000", NULL, NULL));
+            assert(!zvp_share_check_http_auth(&sh, "abcdef", NULL, NULL));
+
+            /* 固定 6 位数字 PIN：直接作为会话令牌；清空后恢复随机 6 位数字 */
+            snprintf(sh.cfg.http_pin, sizeof(sh.cfg.http_pin), "654321");
+            zvp_share_rotate_token(&sh);
+            assert(strcmp(sh.http_token, "654321") == 0);
+            assert(zvp_share_check_http_auth(&sh, "654321", NULL, NULL));
+            sh.cfg.http_pin[0] = '\0';
+            zvp_share_rotate_token(&sh);
+            assert(strlen(sh.http_token) == ZVP_SHARE_TOKEN_LEN);
+            for (size_t ti = 0u; ti < ZVP_SHARE_TOKEN_LEN; ++ti) {
+                assert(sh.http_token[ti] >= '0' && sh.http_token[ti] <= '9');
+            }
+
+            /* Origin vs Host 防跨站 CSRF 校验 */
+            assert(zvp_share_origin_matches_host(NULL, "192.168.43.1:8080"));
+            assert(zvp_share_origin_matches_host("http://192.168.43.1:8080\r\n", "192.168.43.1:8080\r\n"));
+            assert(zvp_share_origin_matches_host("http://192.168.43.1:80\r\n", "192.168.43.1\r\n"));
+            assert(!zvp_share_origin_matches_host("https://evil.example\r\n", "192.168.43.1:8080\r\n"));
+            assert(!zvp_share_origin_matches_host("null\r\n", "192.168.43.1:8080\r\n"));
+            assert(!zvp_share_origin_matches_host("http://192.168.43.1:8080@evil.example\r\n", "192.168.43.1:8080\r\n"));
+
+            /* GET /api/config 不得回传明文 Wi-Fi/FTP 密码，须输出 *_set 掩码 */
+            snprintf(sh.cfg.ap_pass, sizeof(sh.cfg.ap_pass), "ApSecret99");
+            snprintf(sh.cfg.sta_ssid, sizeof(sh.cfg.sta_ssid), "StudioWiFi");
+            snprintf(sh.cfg.sta_pass, sizeof(sh.cfg.sta_pass), "StaSecret88");
+            snprintf(sh.cfg.ftp_pass, sizeof(sh.cfg.ftp_pass), "FtpSecret77");
+            snprintf(sh.cfg.http_pin, sizeof(sh.cfg.http_pin), "654321");
+            char cfg_json[1024] = { 0 };
+            size_t clen = zvp_share_build_config_json(&sh, cfg_json, sizeof(cfg_json));
+            assert(clen > 0u);
+            assert(strstr(cfg_json, "\"http_pin\":\"654321\"") != NULL);
+            assert(strstr(cfg_json, "ApSecret99") == NULL);
+            assert(strstr(cfg_json, "StaSecret88") == NULL);
+            assert(strstr(cfg_json, "FtpSecret77") == NULL);
+            assert(strstr(cfg_json, "\"ap_pass_set\":1") != NULL);
+            assert(strstr(cfg_json, "\"sta_pass_set\":1") != NULL);
+            assert(strstr(cfg_json, "\"ftp_pass_set\":1") != NULL);
+
+            /* POST /api/config 留空密码（同 SSID）时保留机内原密码，不被误清空 */
+            const char *keep_json =
+                "{\"wifi_mode\":1,\"ap_channel\":36,\"ap_ssid\":\"ZVE10-Share\",\"ap_pass\":\"\","
+                "\"sta_ssid\":\"StudioWiFi\",\"sta_pass\":\"\",\"ftp_pass\":\"\"}";
+            assert(zvp_share_apply_config_json(&sh, keep_json, strlen(keep_json)) == 0);
+            assert(strcmp(sh.cfg.ap_pass, "ApSecret99") == 0);
+            assert(strcmp(sh.cfg.sta_pass, "StaSecret88") == 0);
+            assert(strcmp(sh.cfg.ftp_pass, "FtpSecret77") == 0);
+
+            /* 切换新 STA SSID 且密码留空（开放热点）或显式 ftp_pass_clear:1 时清空旧密码 */
+            const char *chg_json =
+                "{\"sta_ssid\":\"OpenCafe\",\"sta_pass\":\"\",\"ftp_pass\":\"\",\"ftp_pass_clear\":1}";
+            assert(zvp_share_apply_config_json(&sh, chg_json, strlen(chg_json)) == 0);
+            assert(strcmp(sh.cfg.sta_ssid, "OpenCafe") == 0 && sh.cfg.sta_pass[0] == '\0');
+            assert(sh.cfg.ftp_pass[0] == '\0');
+
+            /* 显式提交新非空密码时正常更新 */
+            const char *upd_json =
+                "{\"ap_pass\":\"NewApPass12\",\"sta_pass\":\"NewStaPass\",\"ftp_pass\":\"NewFtpPass\"}";
+            assert(zvp_share_apply_config_json(&sh, upd_json, strlen(upd_json)) == 0);
+            assert(strcmp(sh.cfg.ap_pass, "NewApPass12") == 0);
+            assert(strcmp(sh.cfg.sta_pass, "NewStaPass") == 0);
+            assert(strcmp(sh.cfg.ftp_pass, "NewFtpPass") == 0);
+
+            /* POST /api/config 设置/校验固定 6 位数字 PIN，并立即刷新令牌 */
+            snprintf(sh.http_token, sizeof(sh.http_token), "654321");
+            const char *pin_json = "{\"http_pin\":\"246810\"}";
+            assert(zvp_share_apply_config_json(&sh, pin_json, strlen(pin_json)) == 0);
+            assert(strcmp(sh.cfg.http_pin, "246810") == 0);
+            assert(strcmp(sh.http_token, "246810") == 0);
+            const char *pin_bad = "{\"http_pin\":\"12ab56\"}";
+            assert(zvp_share_apply_config_json(&sh, pin_bad, strlen(pin_bad)) != 0);
+            assert(strcmp(sh.cfg.http_pin, "246810") == 0 && strcmp(sh.http_token, "246810") == 0);
+            const char *pin_auto = "{\"http_pin\":\"\"}";
+            assert(zvp_share_apply_config_json(&sh, pin_auto, strlen(pin_auto)) == 0);
+            assert(sh.cfg.http_pin[0] == '\0');
+            assert(strlen(sh.http_token) == ZVP_SHARE_TOKEN_LEN);
+            for (size_t ti = 0u; ti < ZVP_SHARE_TOKEN_LEN; ++ti) {
+                assert(sh.http_token[ti] >= '0' && sh.http_token[ti] <= '9');
+            }
+        }
+
         /* 休眠静默标记：清空运行态但必须保留用户配置（免闪存重读） */
         sh.desired_enabled = true;
         sh.busy = true;
@@ -12359,7 +12832,7 @@ int main(void)
         sh.cfg.wifi_mode = ZVP_SHARE_WIFI_STA;
         zvp_share_mark_quiesced(&sh);
         assert(sh.state == ZVP_SHARE_OFF && !sh.desired_enabled && !sh.busy);
-        assert(!sh.http_running && !sh.ftp_uploading);
+        assert(!sh.http_running && !sh.ftp_uploading && sh.http_token[0] == '\0');
         assert(sh.active_ip[0] == '\0' && sh.active_ssid[0] == '\0');
         assert(sh.cfg.wifi_mode == ZVP_SHARE_WIFI_STA && strcmp(sh.cfg.sta_ssid, "B10-2306") == 0);
 

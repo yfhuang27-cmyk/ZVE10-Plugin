@@ -1687,8 +1687,12 @@ int zvp_color_cal_step_bright(zvp_color_cal_ctx_t *ctx, int delta, bool persist_
     return zvp_color_cal_select_bright(ctx, (uint8_t)next, true, persist_cfg, now_ms);
 }
 
-bool zvp_color_cal_sync_external_bright(zvp_color_cal_ctx_t *ctx, uint64_t now_ms)
+static bool sync_external_bright_core(zvp_color_cal_ctx_t *ctx, uint64_t now_ms,
+                                      bool allow_vph_write, bool *out_vph_written)
 {
+    if (out_vph_written) {
+        *out_vph_written = false;
+    }
     if (!ctx || ctx->hw_bright_sync_pending) {
         return false;
     }
@@ -1705,12 +1709,20 @@ bool zvp_color_cal_sync_external_bright(zvp_color_cal_ctx_t *ctx, uint64_t now_m
     sync_active_profile_to_ctx(ctx);
     ctx->cfg_dirty = true;
     ctx->cfg_dirty_ms = now_ms;
-    if (cal_is_active_vph(ctx) && ctx->factory_captured) {
+    if (cal_is_active_vph(ctx) && ctx->factory_captured && allow_vph_write) {
         if (apply_internal(ctx, now_ms) == 0) {
             ctx->reapply_count++;
+            if (out_vph_written) {
+                *out_vph_written = true;
+            }
         }
     }
     return true;
+}
+
+bool zvp_color_cal_sync_external_bright(zvp_color_cal_ctx_t *ctx, uint64_t now_ms)
+{
+    return sync_external_bright_core(ctx, now_ms, true, NULL);
 }
 
 int zvp_color_cal_step_param_ex(zvp_color_cal_ctx_t *ctx, zvp_cal_param_t param, int delta,
@@ -1768,17 +1780,31 @@ int zvp_color_cal_verify_once(zvp_color_cal_ctx_t *ctx)
     if (!ctx || !ctx->initialized) {
         return 0;
     }
-    bool bright_switched = zvp_color_cal_sync_external_bright(ctx, ctx->cfg_dirty_ms);
+    /* #180: 唤醒自动校验最多触发一次 VPH 写入；达到上限后只更新亮度档位状态，不再写 VPH */
+    bool allow_vph_write = (ctx->wake_reapply_count < ZVP_CAL_MAX_WAKE_REAPPLY);
+    bool bright_vph_written = false;
+    (void)sync_external_bright_core(ctx, ctx->cfg_dirty_ms, allow_vph_write, &bright_vph_written);
+    if (bright_vph_written) {
+        ctx->wake_reapply_count++;
+    }
     if (!cal_is_active_vph(ctx)) {
         return 0;
     }
-    if (bright_switched && ctx->has_applied) {
+    if (bright_vph_written && ctx->has_applied) {
         return 1;
     }
     if (!ctx->factory_captured || !ctx->has_applied) {
-        int rc = apply_internal(ctx, 0u);
+        if (ctx->wake_reapply_count >= ZVP_CAL_MAX_WAKE_REAPPLY) {
+            return -EAGAIN;
+        }
+        int rc = apply_internal_ex(ctx, false, 0u);
         if (rc == 0) {
+            /* 唤醒恢复只写 Slot0，不再重写 16 份源模板，也不安排 settle 二次写 (#180) */
+            ctx->settle_pending = false;
+            ctx->settle_due_ms = 0u;
+            ctx->src_sync_pending = false;
             ctx->reapply_count++;
+            ctx->wake_reapply_count++;
             return 1;
         }
         return rc;
@@ -1799,9 +1825,12 @@ int zvp_color_cal_verify_once(zvp_color_cal_ctx_t *ctx)
     if (slot0_matches_any_expected(ctx, cur_mtx, cur_ch0_pt1)) {
         return 0;
     }
-    if (ctx->src_patched) {
-        sync_source_templates(ctx, true);
+    /* #180: 2.03 同一会话第 2 次唤醒再次写 VPH Slot0/dirty 会触发「系统出错」断电；
+     * 每次开机只允许唤醒重刷一次，后续唤醒只做只读校验不下发。 */
+    if (ctx->wake_reapply_count >= ZVP_CAL_MAX_WAKE_REAPPLY) {
+        return -EAGAIN;
     }
+    /* 唤醒热路径不再重写 16 份源模板（源模板在冷启动阶段已固化），仅恢复 Slot0 */
     zvp_cal_hw_payload_t target;
     zvp_cal_hw_payload_t base_pay;
     resolve_active_base_payload(ctx, &base_pay);
@@ -1810,6 +1839,7 @@ int zvp_color_cal_verify_once(zvp_color_cal_ctx_t *ctx)
     if (rc == 0) {
         ctx->applied_slot0 = target;
         ctx->reapply_count++;
+        ctx->wake_reapply_count++;
         return 1;
     }
     return rc;
@@ -2020,6 +2050,7 @@ int zvp_color_cal_shutdown_reset(zvp_color_cal_ctx_t *ctx, bool delete_cfg)
     ctx->src_sync_pending = false;
     ctx->last_retry_ms = 0u;
     ctx->reapply_count = 0u;
+    ctx->wake_reapply_count = 0u;
     cancel_boot_reapply(ctx);
     reset_all_profiles(ctx);
     snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s",

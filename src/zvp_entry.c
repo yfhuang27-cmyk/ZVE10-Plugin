@@ -1582,6 +1582,22 @@ static void load_prefs_and_apply(void)
                            cfg.hires_mode < (uint8_t)ZVP_HIRES_MODE_COUNT);
         zvp_opengate_mode_t og_mode = zvp_opengate_sanitize_mode(cfg.opengate_mode);
         bool want_og = (og_mode != ZVP_OPENGATE_MODE_OFF);
+        bool og_restore_blocked = false;
+        if (want_og) {
+            /* #175/#181：恢复 OpenGate 前先把机身原厂录像规格切到 HD，
+             * 避免上次硬复位/手动改回 4K 后在 4K 管线上直接套用 OpenGate 位点。 */
+            zvp_movie_spec_t want_spec = zvp_hires_required_movie_spec(cfg.hires_mode,
+                                                                       (uint8_t)og_mode);
+            int mrc = zvp_bridge_sync_movie_rec_preset(want_spec);
+            g_rt.movie_sync_rc = mrc;
+            if (mrc != 0) {
+                zvp_logf("[opengate] restore skipped: HD sync rc=%d (want hires=%u og=%u)",
+                         mrc, (unsigned)cfg.hires_mode, (unsigned)og_mode);
+                want_hires = false;
+                want_og = false;
+                og_restore_blocked = true;
+            }
+        }
         if (want_hires || want_og) {
             /* 写入硬件位点前先将试运行标志 fsync 落盘，防止硬复位进入死循环 (Issue #47) */
             g_rt.hires_trial_armed = true;
@@ -1601,7 +1617,7 @@ static void load_prefs_and_apply(void)
             int ogrc = zvp_opengate_set_mode(&g_rt.opengate, og_mode);
             zvp_logf("[opengate] restore prefs -> mode=%u rc=%d msg=%s",
                      (unsigned)og_mode, ogrc, g_rt.opengate.status_msg);
-        } else if (cfg.opengate_mode != (uint8_t)ZVP_OPENGATE_MODE_OFF) {
+        } else if (!og_restore_blocked && cfg.opengate_mode != (uint8_t)ZVP_OPENGATE_MODE_OFF) {
             g_rt.opengate.mode = ZVP_OPENGATE_MODE_OFF;
             zvp_logf("[opengate] legacy/invalid prefs mode=%u -> reset to OFF",
                      (unsigned)cfg.opengate_mode);
@@ -1752,7 +1768,7 @@ static void load_prefs_and_apply(void)
 }
 
 #if ZVP_FEAT_PALETTE
-int zvp_runtime_sync_palette(uint64_t now_ms, bool force)
+int zvp_runtime_sync_palette_ex(uint64_t now_ms, bool force, bool refresh_ui_preview)
 {
 #if ZVP_FEAT_FILM_BRACKET
     /* 胶片包围临时切槽期间：当前 SHM/硬件参数由包围状态机接管，
@@ -1777,7 +1793,7 @@ int zvp_runtime_sync_palette(uint64_t now_ms, bool force)
 
     int rc = 0;
     if (zvp_palette_is_neutral(&g_rt.palette)) {
-        rc = zvp_lut_apply_palette_override(&g_rt.lut, NULL, true);
+        rc = zvp_lut_apply_palette_override(&g_rt.lut, NULL, refresh_ui_preview);
     } else {
         zvp_lut_slot_packet_t base_pkt;
         zvp_lut_slot_packet_t adj_pkt;
@@ -1790,7 +1806,7 @@ int zvp_runtime_sync_palette(uint64_t now_ms, bool force)
                                                &adj_pkt);
         }
         zvp_palette_compose_packet(&g_rt.palette, has_base ? &adj_pkt : NULL, &comp_pkt);
-        rc = zvp_lut_apply_palette_override(&g_rt.lut, &comp_pkt, true);
+        rc = zvp_lut_apply_palette_override(&g_rt.lut, &comp_pkt, refresh_ui_preview);
     }
 
     if (rc == 0) {
@@ -1810,6 +1826,11 @@ int zvp_runtime_sync_palette(uint64_t now_ms, bool force)
         g_rt.palette.last_apply_ms = now_ms;
     }
     return rc;
+}
+
+int zvp_runtime_sync_palette(uint64_t now_ms, bool force)
+{
+    return zvp_runtime_sync_palette_ex(now_ms, force, true);
 }
 #endif /* ZVP_FEAT_PALETTE */
 
@@ -5525,6 +5546,10 @@ static void notify_power_suspend_state(bool entering)
         return;
     }
     if (entering) {
+#if ZVP_FEAT_LUT
+        /* 休眠/关机前立即把色彩 SHM 切到 BYPASS 并归还原厂 EC 目录，避免 RTOS 色彩 thunk 在管线拆除窗口继续改写参数 (#192) */
+        zvp_lut_power_quiesce(&g_rt.lut);
+#endif
 #if ZVP_FEAT_CRAW
         /* 休眠/OFF 前立即非阻塞停录 W0 DMA 并卸载 LIRO VTable 兜底，避免浅休眠残留导致镜头不收回或唤醒黑屏 */
         if (g_rt.craw.liro_installed) {
@@ -5609,7 +5634,14 @@ int _ZN5MprIf7SuspendEb(void *self, bool param)
             __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
         }
     }
-    notify_power_suspend_state(true);
-    quiesce_share_on_suspend("MprIf::Suspend");
-    return fn ? fn(self, param) : 0;
+    /* param=true 进入挂起，false 为恢复：不能再无条件按进入休眠处理 */
+    if (param) {
+        notify_power_suspend_state(true);
+        quiesce_share_on_suspend("MprIf::Suspend");
+    }
+    int rc = fn ? fn(self, param) : 0;
+    if (!param) {
+        notify_power_suspend_state(false);
+    }
+    return rc;
 }

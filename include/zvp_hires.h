@@ -223,6 +223,12 @@ typedef enum {
  */
 zvp_movie_spec_t zvp_hires_required_movie_spec(uint8_t hires_mode, uint8_t og_mode);
 
+/**
+ * @brief 判定录像 Backup 字段是否处于 XAVC S 1080p HD 档位（不区分 NTSC/PAL 帧率表）。
+ *        用于选择 OpenGate 前确认机身已切到原厂 HD，避免在 4K 管线上套用 OpenGate 位点。
+ */
+bool zvp_movie_format_is_hd(uint8_t fmt_main, uint8_t fmt_spec, uint8_t sz, bool is_mr);
+
 /* ============================================================================
  * 录像录制规格 Backup 快照（Issue #115 持久化回滚）
  *

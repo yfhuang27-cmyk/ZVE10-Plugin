@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="__ZVP_HTML_LANG__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>__T:auth.doctitle__</title>
+<style>
+:root{--bg:#0e1015;--card:#181c24;--line:#2a3140;--fg:#eef1f6;--sub:#939db2;--ac:#ff6b2c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);min-height:100vh;display:flex;
+  align-items:center;justify-content:center;padding:20px;
+  padding-bottom:calc(20px + env(safe-area-inset-bottom));
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.box{background:var(--card);border:1px solid var(--line);border-radius:14px;
+  padding:24px;max-width:340px;width:100%}
+h1{margin:0 0 8px;font-size:18px;color:var(--ac)}
+p{margin:0 0 16px;font-size:13px;color:var(--sub);line-height:1.5}
+input{width:100%;background:#0f131a;color:var(--fg);border:1px solid #2e3647;
+  border-radius:8px;padding:10px 12px;font-size:16px;letter-spacing:2px;margin-bottom:12px}
+input:focus{outline:none;border-color:var(--ac)}
+button{width:100%;background:var(--ac);color:#fff;border:none;border-radius:8px;
+  padding:11px;font-size:14px;font-weight:600;cursor:pointer}
+button:active{opacity:.85}
+</style>
+</head>
+<body>
+<form class="box" method="GET" action="/">
+  <h1>__T:auth.title__</h1>
+  <p>__T:auth.hint__</p>
+  <input name="t" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6"
+         autocomplete="off" autocapitalize="off"
+         spellcheck="false" placeholder="__T:auth.placeholder__" required>
+  <button type="submit">__T:auth.submit__</button>
+</form>
+</body>
+</html>

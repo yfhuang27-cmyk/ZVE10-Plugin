@@ -856,6 +856,11 @@ zvp_movie_spec_t zvp_hires_required_movie_spec(uint8_t hires_mode, uint8_t og_mo
     return ZVP_MOVIE_SPEC_STOCK;
 }
 
+bool zvp_movie_format_is_hd(uint8_t fmt_main, uint8_t fmt_spec, uint8_t sz, bool is_mr)
+{
+    return fmt_main == 9u && sz == 0u && (is_mr || fmt_spec == 10u);
+}
+
 /* ============================================================================
  * 录像录制规格 Backup 快照序列化 / 校验（Issue #115）
  * ========================================================================== */

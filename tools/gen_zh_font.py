@@ -155,7 +155,10 @@ def _iter_source_files(root: str) -> list[str]:
     ):
         for p in glob.glob(pat, recursive=True):
             base = os.path.basename(p)
-            if base.startswith("zvp_font_") or base == "zvp_i18n.h":
+            # zvp_share_web.h holds the browser-rendered share page: its strings are
+            # drawn by the phone, never by LVGL, so they must not pull extra glyphs
+            # (Thai, kana, CJK of other locales) into the on-camera font subsets.
+            if base.startswith("zvp_font_") or base in ("zvp_i18n.h", "zvp_share_web.h"):
                 continue
             paths.append(p)
     return sorted(set(paths))

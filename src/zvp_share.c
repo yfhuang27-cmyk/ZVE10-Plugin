@@ -4,6 +4,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 static const uint8_t s_share_channels[ZVP_SHARE_CHANNEL_COUNT] = {
     149u, 153u, 157u, 161u, 165u, 36u, 40u, 44u, 48u,
@@ -223,6 +227,15 @@ void zvp_share_sort_media_desc(zvp_share_media_item_t *items, uint32_t count)
     qsort(items, count, sizeof(items[0]), cmp_media_desc);
 }
 
+static bool pin_is_six_digits(const char *s)
+{
+    if (!s) return false;
+    for (size_t i = 0u; i < ZVP_SHARE_TOKEN_LEN; ++i) {
+        if (s[i] < '0' || s[i] > '9') return false;
+    }
+    return s[ZVP_SHARE_TOKEN_LEN] == '\0';
+}
+
 void zvp_share_config_set_defaults(zvp_share_config_t *cfg)
 {
     if (!cfg) return;
@@ -236,6 +249,7 @@ void zvp_share_config_set_defaults(zvp_share_config_t *cfg)
     cfg->ftp_wm_style = ZVP_FTP_WM_OFF;
     cfg->ftp_live_video = 0u;
     cfg->http_port = ZVP_SHARE_DEFAULT_HTTP_PORT;
+    cfg->http_pin[0] = '\0';
     snprintf(cfg->ap_ssid, sizeof(cfg->ap_ssid), "ZVE10-Share");
     snprintf(cfg->ap_pass, sizeof(cfg->ap_pass), "12345678");
     snprintf(cfg->ftp_remote_dir, sizeof(cfg->ftp_remote_dir), "/DCIM");
@@ -292,6 +306,12 @@ int zvp_share_config_parse_ini(zvp_share_config_t *cfg, const char *ini_text, si
             int port = atoi(val);
             if (port >= 1024 && port <= 65535) {
                 tmp.http_port = (uint16_t)port;
+            }
+        } else if (strcmp(key, "http_pin") == 0 || strcmp(key, "pin") == 0) {
+            if (val[0] == '\0') {
+                tmp.http_pin[0] = '\0';
+            } else if (pin_is_six_digits(val)) {
+                copy_sanitized_line(tmp.http_pin, sizeof(tmp.http_pin), val);
             }
         } else if (strcmp(key, "ap_ssid") == 0) {
             if (val[0]) copy_sanitized_line(tmp.ap_ssid, sizeof(tmp.ap_ssid), val);
@@ -359,6 +379,7 @@ int zvp_share_config_format_ini(const zvp_share_config_t *cfg, char *out_buf, si
         "sta_ssid=%s\n"
         "sta_pass=%s\n"
         "http_port=%u\n"
+        "http_pin=%s\n"
         "ftp_enabled=%u\n"
         "ftp_auto_push=%u\n"
         "ftp_include_raw=%u\n"
@@ -376,6 +397,7 @@ int zvp_share_config_format_ini(const zvp_share_config_t *cfg, char *out_buf, si
         cfg->sta_ssid,
         cfg->sta_pass,
         (unsigned)cfg->http_port,
+        cfg->http_pin,
         (unsigned)cfg->ftp_enabled,
         (unsigned)cfg->ftp_auto_push,
         (unsigned)cfg->ftp_include_raw,
@@ -494,6 +516,8 @@ void zvp_share_complete_async(zvp_share_ctx_t *ctx, bool enable, int rc,
             ctx->ops.http_stop();
         }
         ctx->http_running = false;
+        ctx->https_on = false;
+        ctx->http_token[0] = '\0';
         ctx->ftp_uploading = false;
         ctx->ftp_queued = 0u;
         ctx->ftp_cur_file[0] = '\0';
@@ -528,6 +552,8 @@ void zvp_share_complete_async(zvp_share_ctx_t *ctx, bool enable, int rc,
             ctx->ops.http_stop();
         }
         ctx->http_running = false;
+        ctx->https_on = false;
+        ctx->http_token[0] = '\0';
         ctx->desired_enabled = false;
         ctx->active_ip[0] = '\0';
         ctx->active_ssid[0] = '\0';
@@ -546,6 +572,7 @@ void zvp_share_complete_async(zvp_share_ctx_t *ctx, bool enable, int rc,
     snprintf(ctx->active_ip, sizeof(ctx->active_ip), "%s", (ip && ip[0]) ? ip : "192.168.43.1");
     snprintf(ctx->active_ssid, sizeof(ctx->active_ssid), "%s", (ssid && ssid[0]) ? ssid : ctx->cfg.ap_ssid);
 
+    zvp_share_rotate_token(ctx);
     if (ctx->ops.http_start) {
         uint16_t port = ctx->cfg.http_port ? ctx->cfg.http_port : ZVP_SHARE_DEFAULT_HTTP_PORT;
         ctx->http_running = (ctx->ops.http_start(ctx, port) == 0);
@@ -653,6 +680,8 @@ int zvp_share_full_reset(zvp_share_ctx_t *ctx)
         ctx->ops.http_stop();
     }
     ctx->http_running = false;
+    ctx->https_on = false;
+    ctx->http_token[0] = '\0';
     ctx->ftp_uploading = false;
     ctx->ftp_queued = 0u;
     ctx->ftp_sent_ok = 0u;
@@ -687,6 +716,8 @@ void zvp_share_mark_quiesced(zvp_share_ctx_t *ctx)
     ctx->busy = false;
     ctx->state = ZVP_SHARE_OFF;
     ctx->http_running = false;
+    ctx->https_on = false;
+    ctx->http_token[0] = '\0';
     ctx->http_active_reqs = 0u;
     ctx->http_last_kbps = 0u;
     ctx->ftp_uploading = false;
@@ -744,12 +775,186 @@ void zvp_share_format_wifi_qr(const zvp_share_ctx_t *ctx, char *out_buf, size_t 
     }
 }
 
+void zvp_share_rotate_token(zvp_share_ctx_t *ctx)
+{
+    if (!ctx) return;
+    /* A fixed 6-digit PIN from share.ini stays in effect across every share session. */
+    if (pin_is_six_digits(ctx->cfg.http_pin)) {
+        memcpy(ctx->http_token, ctx->cfg.http_pin, ZVP_SHARE_TOKEN_LEN + 1u);
+        return;
+    }
+    static uint32_t s_seq = 0x5A563130u;
+    uint32_t rnd = 0u;
+    bool got_urand = false;
+#if !defined(_WIN32)
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd >= 0) {
+        ssize_t n = read(fd, &rnd, sizeof(rnd));
+        close(fd);
+        if (n == (ssize_t)sizeof(rnd)) {
+            got_urand = true;
+        }
+    }
+#endif
+    uint64_t now = share_now_ms(ctx);
+    uint32_t seq = ++s_seq;
+    if (!got_urand) {
+        uintptr_t p = (uintptr_t)ctx;
+        rnd = (uint32_t)(now ^ (now >> 17) ^ (uint64_t)p ^ ((uint64_t)seq * 2654435761u));
+        rnd ^= rnd >> 16;
+        rnd *= 0x7FEB352Du;
+        rnd ^= rnd >> 15;
+        rnd *= 0x846CA68Bu;
+        rnd ^= rnd >> 16;
+    } else {
+        rnd ^= (uint32_t)(now ^ ((uint64_t)seq * 0x9E3779B9u));
+    }
+    snprintf(ctx->http_token, sizeof(ctx->http_token), "%06u", (unsigned)(rnd % 1000000u));
+}
+
+bool zvp_share_token_matches(const zvp_share_ctx_t *ctx, const char *candidate)
+{
+    if (!ctx || !candidate) return false;
+    size_t elen = strlen(ctx->http_token);
+    if (elen != ZVP_SHARE_TOKEN_LEN) return false;
+    size_t clen = strlen(candidate);
+    if (clen != elen) return false;
+    volatile uint8_t diff = 0u;
+    for (size_t i = 0u; i < elen; ++i) {
+        diff |= (uint8_t)(ctx->http_token[i] ^ candidate[i]);
+    }
+    return diff == 0u;
+}
+
+bool zvp_share_extract_cookie_param(const char *cookie_hdr, const char *key,
+                                    char *out, size_t cap)
+{
+    if (!cookie_hdr || !key || !key[0] || !out || cap == 0u) return false;
+    size_t klen = strlen(key);
+    const char *p = cookie_hdr;
+    while (*p && *p != '\r' && *p != '\n') {
+        while (*p == ' ' || *p == '\t' || *p == ';') p++;
+        if (!*p || *p == '\r' || *p == '\n') break;
+        const char *seg_end = p;
+        while (*seg_end && *seg_end != ';' && *seg_end != '\r' && *seg_end != '\n') {
+            seg_end++;
+        }
+        if ((size_t)(seg_end - p) > klen && strncmp(p, key, klen) == 0 && p[klen] == '=') {
+            const char *v = p + klen + 1u;
+            const char *ve = seg_end;
+            while (ve > v && (ve[-1] == ' ' || ve[-1] == '\t')) ve--;
+            size_t vlen = (size_t)(ve - v);
+            if (vlen >= cap) vlen = cap - 1u;
+            memcpy(out, v, vlen);
+            out[vlen] = '\0';
+            return true;
+        }
+        p = seg_end;
+    }
+    out[0] = '\0';
+    return false;
+}
+
+bool zvp_share_check_http_auth(const zvp_share_ctx_t *ctx,
+                               const char *query_token,
+                               const char *hdr_token,
+                               const char *cookie_hdr)
+{
+    if (!ctx || ctx->http_token[0] == '\0') return false;
+    if (query_token && query_token[0] && zvp_share_token_matches(ctx, query_token)) {
+        return true;
+    }
+    if (hdr_token && hdr_token[0] && zvp_share_token_matches(ctx, hdr_token)) {
+        return true;
+    }
+    if (cookie_hdr && cookie_hdr[0]) {
+        char ctok[24] = { 0 };
+        if (zvp_share_extract_cookie_param(cookie_hdr, "zvp_tok", ctok, sizeof(ctok)) &&
+            zvp_share_token_matches(ctx, ctok)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static size_t hdr_line_len(const char *s)
+{
+    size_t n = 0u;
+    while (s[n] && s[n] != '\r' && s[n] != '\n') n++;
+    while (n > 0u && (s[n - 1u] == ' ' || s[n - 1u] == '\t')) n--;
+    return n;
+}
+
+bool zvp_share_origin_matches_host(const char *origin_hdr, const char *host_hdr)
+{
+    if (!origin_hdr) return true;
+    while (*origin_hdr == ' ' || *origin_hdr == '\t') origin_hdr++;
+    size_t olen = hdr_line_len(origin_hdr);
+    if (olen == 0u) return true;
+    if (!host_hdr) return false;
+    while (*host_hdr == ' ' || *host_hdr == '\t') host_hdr++;
+    size_t hlen = hdr_line_len(host_hdr);
+    if (hlen == 0u) return false;
+
+    const char *p = origin_hdr;
+    const char *oend = origin_hdr + olen;
+    bool is_http = false;
+    bool is_https = false;
+    if (olen > 7u &&
+        tolower((unsigned char)p[0]) == 'h' && tolower((unsigned char)p[1]) == 't' &&
+        tolower((unsigned char)p[2]) == 't' && tolower((unsigned char)p[3]) == 'p' &&
+        p[4] == ':' && p[5] == '/' && p[6] == '/') {
+        p += 7u;
+        is_http = true;
+    } else if (olen > 8u &&
+               tolower((unsigned char)p[0]) == 'h' && tolower((unsigned char)p[1]) == 't' &&
+               tolower((unsigned char)p[2]) == 't' && tolower((unsigned char)p[3]) == 'p' &&
+               tolower((unsigned char)p[4]) == 's' && p[5] == ':' && p[6] == '/' && p[7] == '/') {
+        p += 8u;
+        is_https = true;
+    } else {
+        return false;
+    }
+
+    const char *aend = p;
+    while (aend < oend && *aend != '/' && *aend != '?' && *aend != '#') {
+        if (*aend == '@' || (unsigned char)*aend <= 0x20u) return false;
+        aend++;
+    }
+    size_t alen = (size_t)(aend - p);
+    if (alen == 0u) return false;
+
+    if (is_http && alen > 3u && memcmp(p + alen - 3u, ":80", 3u) == 0) {
+        alen -= 3u;
+    } else if (is_https && alen > 4u && memcmp(p + alen - 4u, ":443", 4u) == 0) {
+        alen -= 4u;
+    }
+    size_t norm_hlen = hlen;
+    if (is_http && norm_hlen > 3u && memcmp(host_hdr + norm_hlen - 3u, ":80", 3u) == 0) {
+        norm_hlen -= 3u;
+    } else if (is_https && norm_hlen > 4u && memcmp(host_hdr + norm_hlen - 4u, ":443", 4u) == 0) {
+        norm_hlen -= 4u;
+    }
+    if (alen != norm_hlen) return false;
+    for (size_t i = 0u; i < alen; ++i) {
+        if (tolower((unsigned char)p[i]) != tolower((unsigned char)host_hdr[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void zvp_share_format_url_qr(const zvp_share_ctx_t *ctx, char *out_buf, size_t cap)
 {
     if (!out_buf || cap == 0u) return;
     const char *ip = (ctx && ctx->active_ip[0]) ? ctx->active_ip : "192.168.43.1";
     uint16_t port = (ctx && ctx->cfg.http_port) ? ctx->cfg.http_port : ZVP_SHARE_DEFAULT_HTTP_PORT;
-    snprintf(out_buf, cap, "http://%s:%u/", ip, (unsigned)port);
+    const char *sch = (ctx && ctx->https_on) ? "https" : "http";
+    if (ctx && ctx->http_token[0]) {
+        snprintf(out_buf, cap, "%s://%s:%u/?t=%s", sch, ip, (unsigned)port, ctx->http_token);
+    } else {
+        snprintf(out_buf, cap, "%s://%s:%u/", sch, ip, (unsigned)port);
+    }
 }
 
 static uint16_t rd_u16(const uint8_t *p, bool le)
@@ -1122,25 +1327,24 @@ size_t zvp_share_build_config_json(const zvp_share_ctx_t *ctx, char *out_buf, si
         out_buf, cap,
         "{\"wifi_mode\":%u,\"ap_channel\":%u,\"http_port\":%u,"
         "\"ftp_enabled\":%u,\"ftp_auto_push\":%u,\"ftp_include_raw\":%u,"
-        "\"ftp_dest\":%u,\"ftp_wm_style\":%u,\"ftp_live_video\":%u,\"ap_ssid\":",
+        "\"ftp_dest\":%u,\"ftp_wm_style\":%u,\"ftp_live_video\":%u,"
+        "\"ap_pass_set\":%u,\"sta_pass_set\":%u,\"ftp_pass_set\":%u,\"ap_ssid\":",
         (unsigned)c->wifi_mode, (unsigned)c->ap_channel, (unsigned)c->http_port,
         (unsigned)c->ftp_enabled, (unsigned)c->ftp_auto_push, (unsigned)c->ftp_include_raw,
-        (unsigned)c->ftp_dest, (unsigned)c->ftp_wm_style, (unsigned)c->ftp_live_video);
+        (unsigned)c->ftp_dest, (unsigned)c->ftp_wm_style, (unsigned)c->ftp_live_video,
+        c->ap_pass[0] ? 1u : 0u, c->sta_pass[0] ? 1u : 0u, c->ftp_pass[0] ? 1u : 0u);
     pos = append_json_str(out_buf, cap, pos, c->ap_ssid);
-    pos += (size_t)snprintf(out_buf + pos, cap - pos, ",\"ap_pass\":");
-    pos = append_json_str(out_buf, cap, pos, c->ap_pass);
-    pos += (size_t)snprintf(out_buf + pos, cap - pos, ",\"sta_ssid\":");
+    /* 绝不通过 HTTP 接口明文回传 Wi-Fi / FTP 密码 */
+    pos += (size_t)snprintf(out_buf + pos, cap - pos, ",\"ap_pass\":\"\",\"sta_ssid\":");
     pos = append_json_str(out_buf, cap, pos, c->sta_ssid);
-    pos += (size_t)snprintf(out_buf + pos, cap - pos, ",\"sta_pass\":");
-    pos = append_json_str(out_buf, cap, pos, c->sta_pass);
-    pos += (size_t)snprintf(out_buf + pos, cap - pos, ",\"ftp_url\":");
+    pos += (size_t)snprintf(out_buf + pos, cap - pos, ",\"sta_pass\":\"\",\"ftp_url\":");
     pos = append_json_str(out_buf, cap, pos, c->ftp_url);
     pos += (size_t)snprintf(out_buf + pos, cap - pos, ",\"ftp_user\":");
     pos = append_json_str(out_buf, cap, pos, c->ftp_user);
-    pos += (size_t)snprintf(out_buf + pos, cap - pos, ",\"ftp_pass\":");
-    pos = append_json_str(out_buf, cap, pos, c->ftp_pass);
-    pos += (size_t)snprintf(out_buf + pos, cap - pos, ",\"ftp_remote_dir\":");
+    pos += (size_t)snprintf(out_buf + pos, cap - pos, ",\"ftp_pass\":\"\",\"ftp_remote_dir\":");
     pos = append_json_str(out_buf, cap, pos, c->ftp_remote_dir);
+    pos += (size_t)snprintf(out_buf + pos, cap - pos, ",\"http_pin\":");
+    pos = append_json_str(out_buf, cap, pos, c->http_pin);
     if (pos + 2u < cap) {
         out_buf[pos++] = '}';
         out_buf[pos] = '\0';
@@ -1225,11 +1429,22 @@ int zvp_share_apply_config_json(zvp_share_ctx_t *ctx, const char *json, size_t l
     if (extract_json_str_field(json, len, "ap_pass", sval, sizeof(sval)) && strlen(sval) >= 8u) {
         copy_sanitized_line(tmp.ap_pass, sizeof(tmp.ap_pass), sval);
     }
+    bool sta_ssid_changed = false;
     if (extract_json_str_field(json, len, "sta_ssid", sval, sizeof(sval))) {
-        copy_sanitized_line(tmp.sta_ssid, sizeof(tmp.sta_ssid), sval);
+        char next_ssid[sizeof(tmp.sta_ssid)];
+        copy_sanitized_line(next_ssid, sizeof(next_ssid), sval);
+        sta_ssid_changed = (strcmp(next_ssid, tmp.sta_ssid) != 0);
+        snprintf(tmp.sta_ssid, sizeof(tmp.sta_ssid), "%s", next_ssid);
     }
+    bool sta_pass_clear = (extract_json_int_field(json, len, "sta_pass_clear", &iv) && iv != 0);
     if (extract_json_str_field(json, len, "sta_pass", sval, sizeof(sval))) {
-        copy_sanitized_line(tmp.sta_pass, sizeof(tmp.sta_pass), sval);
+        if (sval[0]) {
+            copy_sanitized_line(tmp.sta_pass, sizeof(tmp.sta_pass), sval);
+        } else if (sta_pass_clear || sta_ssid_changed) {
+            tmp.sta_pass[0] = '\0';
+        }
+    } else if (sta_pass_clear) {
+        tmp.sta_pass[0] = '\0';
     }
     if (extract_json_str_field(json, len, "ftp_url", sval, sizeof(sval))) {
         copy_sanitized_line(tmp.ftp_url, sizeof(tmp.ftp_url), sval);
@@ -1237,16 +1452,36 @@ int zvp_share_apply_config_json(zvp_share_ctx_t *ctx, const char *json, size_t l
     if (extract_json_str_field(json, len, "ftp_user", sval, sizeof(sval))) {
         copy_sanitized_line(tmp.ftp_user, sizeof(tmp.ftp_user), sval);
     }
+    bool ftp_pass_clear = (extract_json_int_field(json, len, "ftp_pass_clear", &iv) && iv != 0);
     if (extract_json_str_field(json, len, "ftp_pass", sval, sizeof(sval))) {
-        copy_sanitized_line(tmp.ftp_pass, sizeof(tmp.ftp_pass), sval);
+        if (sval[0]) {
+            copy_sanitized_line(tmp.ftp_pass, sizeof(tmp.ftp_pass), sval);
+        } else if (ftp_pass_clear) {
+            tmp.ftp_pass[0] = '\0';
+        }
+    } else if (ftp_pass_clear) {
+        tmp.ftp_pass[0] = '\0';
     }
     if (extract_json_str_field(json, len, "ftp_remote_dir", sval, sizeof(sval))) {
         copy_sanitized_line(tmp.ftp_remote_dir, sizeof(tmp.ftp_remote_dir), sval);
     }
+    if (extract_json_str_field(json, len, "http_pin", sval, sizeof(sval))) {
+        if (sval[0] == '\0') {
+            tmp.http_pin[0] = '\0';
+        } else if (pin_is_six_digits(sval)) {
+            memcpy(tmp.http_pin, sval, ZVP_SHARE_TOKEN_LEN + 1u);
+        } else {
+            return -1;
+        }
+    }
 
+    bool pin_changed = (strcmp(tmp.http_pin, ctx->cfg.http_pin) != 0);
     ctx->cfg = tmp;
     ctx->config_dirty = true;
     (void)zvp_share_save_config(ctx);
+    if (pin_changed && (ctx->http_running || ctx->http_token[0] != '\0')) {
+        zvp_share_rotate_token(ctx);
+    }
     return 0;
 }
 

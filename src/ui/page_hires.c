@@ -312,12 +312,31 @@ static void trigger_hires_disable_all(zvp_runtime_t *rt, const char *src)
 static void trigger_hires_select_mode(zvp_runtime_t *rt, zvp_hires_mode_t mode, const char *src)
 {
     if (!rt || (uint32_t)mode >= ZVP_HIRES_MODE_COUNT) return;
-    if (hires_binning_active(rt)) {
+    zvp_hires_mode_t prev_hr = rt->hires.mode;
+    zvp_opengate_mode_t prev_og = rt->opengate.mode;
+    zvp_movie_spec_t want_spec = zvp_hires_required_movie_spec((uint8_t)mode,
+                                                               ZVP_OPENGATE_MODE_OFF);
+    zvp_movie_spec_t prev_spec = zvp_hires_required_movie_spec((uint8_t)prev_hr,
+                                                               (uint8_t)prev_og);
+    bool prev_active = (prev_hr > ZVP_HIRES_MODE_OFF ||
+                        prev_og != ZVP_OPENGATE_MODE_OFF);
+    bool prev_off_for_sync = false;
+    if (prev_active && prev_spec != want_spec) {
+        if (prev_hr > ZVP_HIRES_MODE_OFF) {
+            (void)zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_OFF);
+        }
+        if (prev_og != ZVP_OPENGATE_MODE_OFF) {
+            (void)zvp_opengate_set_mode(&rt->opengate, ZVP_OPENGATE_MODE_OFF);
+        }
+        prev_off_for_sync = true;
+    } else if (prev_og != ZVP_OPENGATE_MODE_OFF) {
         (void)zvp_opengate_set_mode(&rt->opengate, ZVP_OPENGATE_MODE_OFF);
+        prev_off_for_sync = true;
     }
+    /* 先尝试把机身切到目标原厂规格（超采/HD）；PAL 手动规格时允许继续套用并保留警告 */
+    rt->movie_sync_rc = zvp_bridge_sync_movie_rec_preset(want_spec);
     int rc = zvp_hires_set_mode(&rt->hires, mode);
     if (rc == 0) {
-        ui_sync_camera_movie_spec(rt);
         if (mode != ZVP_HIRES_MODE_OFF) {
             zvp_runtime_arm_hires_trial(zvp_monotonic_ms());
         } else {
@@ -325,10 +344,28 @@ static void trigger_hires_select_mode(zvp_runtime_t *rt, zvp_hires_mode_t mode, 
             rt->hires_trial_armed_ms = 0u;
             zvp_runtime_save_prefs();
         }
+    } else if (prev_off_for_sync) {
+        if (prev_hr > ZVP_HIRES_MODE_OFF) (void)zvp_hires_set_mode(&rt->hires, prev_hr);
+        if (prev_og != ZVP_OPENGATE_MODE_OFF) (void)zvp_opengate_set_mode(&rt->opengate, prev_og);
+        (void)zvp_bridge_sync_movie_rec_preset(prev_spec);
     }
     zvp_logf("[hires] select(%s) -> target=%u active=%u rc=%d m_sync=%d",
-             src ? src : "?", (unsigned)mode, (unsigned)rt->hires.mode, rc, (int)rt->movie_sync_rc);
+             src ? src : "?", (unsigned)mode, (unsigned)rt->hires.mode, rc,
+             (int)rt->movie_sync_rc);
     zvp_ui_refresh(&rt->ui);
+}
+
+static void set_opengate_sync_fail_status(int rc)
+{
+    snprintf(s_img.status_override, sizeof(s_img.status_override),
+             ZVP_TR("OpenGate 需原厂 HD (rc=%d)",
+                    "OpenGate needs stock HD (rc=%d)",
+                    "OpenGate cần chuẩn HD gốc (rc=%d)",
+                    "OpenGate: stock HD (rc=%d)",
+                    "OpenGate ต้องใช้ HD เดิม (rc=%d)",
+                    "OpenGate perlu HD bawaan (rc=%d)",
+                    "OpenGate 需原廠 HD (rc=%d)"),
+             rc);
 }
 
 static void trigger_binning_combo_apply(zvp_runtime_t *rt, uint8_t fps,
@@ -336,24 +373,86 @@ static void trigger_binning_combo_apply(zvp_runtime_t *rt, uint8_t fps,
 {
     if (!rt || (uint32_t)target_hd >= ZVP_HIRES_MODE_COUNT) return;
     zvp_hires_mode_t prev_hr = rt->hires.mode;
+    zvp_opengate_mode_t prev_og = rt->opengate.mode;
     zvp_opengate_mode_t og_target = (fps == 0u)
                                         ? ZVP_OPENGATE_MODE_OG32_24P
                                         : ZVP_OPENGATE_MODE_OG32_30P;
+    zvp_movie_spec_t want_spec = zvp_hires_required_movie_spec((uint8_t)target_hd,
+                                                               (uint8_t)og_target);
+    zvp_movie_spec_t prev_spec = zvp_hires_required_movie_spec((uint8_t)prev_hr,
+                                                               (uint8_t)prev_og);
+    bool prev_active = (prev_hr > ZVP_HIRES_MODE_OFF ||
+                        prev_og != ZVP_OPENGATE_MODE_OFF);
+    bool prev_off_for_sync = false;
+    if (prev_active && prev_spec != want_spec) {
+        /* 跨规格切换（如 4.9K/4K -> OpenGate/HD，或 24p <-> 25/30p）前先退回原厂内存，
+         * 避免旧硬件位点在机身切换录制规格的窗口内残留。 */
+        if (prev_hr > ZVP_HIRES_MODE_OFF) {
+            (void)zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_OFF);
+        }
+        if (prev_og != ZVP_OPENGATE_MODE_OFF) {
+            (void)zvp_opengate_set_mode(&rt->opengate, ZVP_OPENGATE_MODE_OFF);
+        }
+        prev_off_for_sync = true;
+    }
+
+    /* #175/#181: 选择 OpenGate 前先把机身原厂录制规格自动切到 XAVC S HD，
+     * 再写 OpenGate/hires 硬件位点；无法切 HD（4K/PAL/录影中）时拒绝启用。 */
+    int sync_rc = zvp_bridge_sync_movie_rec_preset(want_spec);
+    rt->movie_sync_rc = sync_rc;
+    if (sync_rc != 0) {
+        if (prev_off_for_sync) {
+            if (prev_hr > ZVP_HIRES_MODE_OFF) (void)zvp_hires_set_mode(&rt->hires, prev_hr);
+            if (prev_og != ZVP_OPENGATE_MODE_OFF) (void)zvp_opengate_set_mode(&rt->opengate, prev_og);
+        }
+        if (prev_active) {
+            (void)zvp_bridge_sync_movie_rec_preset(prev_spec);
+        }
+        set_opengate_sync_fail_status(sync_rc);
+        zvp_logf("[opengate] blocked(%s): HD sync rc=%d target_hd=%u og=%u spec=%u",
+                 src ? src : "?", sync_rc, (unsigned)target_hd,
+                 (unsigned)og_target, (unsigned)want_spec);
+        zvp_ui_refresh(&rt->ui);
+        return;
+    }
+
     int hrc = zvp_hires_set_mode(&rt->hires, target_hd);
     if (hrc != 0) {
+        if (prev_hr > ZVP_HIRES_MODE_OFF) {
+            (void)zvp_hires_set_mode(&rt->hires, prev_hr);
+        } else {
+            (void)zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_OFF);
+        }
+        if (prev_og != ZVP_OPENGATE_MODE_OFF) {
+            (void)zvp_opengate_set_mode(&rt->opengate, prev_og);
+        }
+        (void)zvp_bridge_sync_movie_rec_preset(prev_spec);
+        zvp_logf("[opengate] hires fail(%s): target=%u rc=%d msg=%s",
+                 src ? src : "?", (unsigned)target_hd, hrc, rt->hires.status_msg);
         zvp_ui_refresh(&rt->ui);
         return;
     }
     if (zvp_opengate_set_mode(&rt->opengate, og_target) != 0) {
-        (void)zvp_hires_set_mode(&rt->hires, prev_hr);
+        if (prev_hr > ZVP_HIRES_MODE_OFF) {
+            (void)zvp_hires_set_mode(&rt->hires, prev_hr);
+        } else {
+            (void)zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_OFF);
+        }
+        if (prev_off_for_sync && prev_og != ZVP_OPENGATE_MODE_OFF) {
+            (void)zvp_opengate_set_mode(&rt->opengate, prev_og);
+        }
+        (void)zvp_bridge_sync_movie_rec_preset(prev_spec);
+        zvp_logf("[opengate] apply fail(%s): og=%u last_err=%d msg=%s",
+                 src ? src : "?", (unsigned)og_target,
+                 (int)rt->opengate.last_err, rt->opengate.status_msg);
         zvp_ui_refresh(&rt->ui);
         return;
     }
-    ui_sync_camera_movie_spec(rt);
+    rt->movie_sync_rc = 0;
     zvp_runtime_arm_hires_trial(zvp_monotonic_ms());
-    zvp_logf("[opengate] select(%s) -> og=%u hires=%u tkhd_hook=%d", src ? src : "?",
-             (unsigned)rt->opengate.mode, (unsigned)rt->hires.mode,
-             rt->opengate.tkhd_hook_installed ? 1 : 0);
+    zvp_logf("[opengate] select(%s) -> og=%u hires=%u spec=%u tkhd_hook=%d",
+             src ? src : "?", (unsigned)rt->opengate.mode, (unsigned)rt->hires.mode,
+             (unsigned)want_spec, rt->opengate.tkhd_hook_installed ? 1 : 0);
     zvp_ui_refresh(&rt->ui);
 }
 
@@ -1079,20 +1178,29 @@ static void er_sync_shm_geom(zvp_runtime_t *rt, uint8_t res)
         wh, sizeof(wh));
 }
 
-static void er_apply_og_for_res(zvp_runtime_t *rt, uint8_t res, bool armed)
+static bool er_apply_og_for_res(zvp_runtime_t *rt, uint8_t res, bool armed)
 {
-    if (!rt) return;
+    if (!rt) return false;
     if (armed && (res == 1u || res == 2u)) {
         zvp_opengate_mode_t want_og = (res == 2u)
                                           ? ZVP_OPENGATE_MODE_BINNING_24P
                                           : ZVP_OPENGATE_MODE_BINNING_30P;
-        if (rt->opengate.mode != want_og) {
-            if (zvp_opengate_set_mode(&rt->opengate, want_og) == 0) {
-                s_img.er_og_owned = true;
-            }
-        }
         zvp_movie_spec_t want_spec = (res == 2u) ? ZVP_MOVIE_SPEC_HD_24P : ZVP_MOVIE_SPEC_HD_30P;
+        /* #175/#181：外录 OpenGate 同样先确保机身切到原厂 HD，再写 OpenGate 位点 */
         s_img.er_sync_rc = zvp_bridge_sync_movie_rec_preset(want_spec);
+        if (s_img.er_sync_rc != 0) {
+            zvp_logf("[extrec] OpenGate blocked: HD sync rc=%d res=%u",
+                     (int)s_img.er_sync_rc, (unsigned)res);
+            return false;
+        }
+        if (rt->opengate.mode != want_og) {
+            if (zvp_opengate_set_mode(&rt->opengate, want_og) != 0) {
+                s_img.er_sync_rc = -EIO;
+                return false;
+            }
+            s_img.er_og_owned = true;
+        }
+        return true;
     } else if (s_img.er_og_owned) {
         if (zvp_opengate_set_mode(&rt->opengate, ZVP_OPENGATE_MODE_OFF) == 0) {
             s_img.er_og_owned = false;
@@ -1103,6 +1211,7 @@ static void er_apply_og_for_res(zvp_runtime_t *rt, uint8_t res, bool armed)
     } else if (armed && res == 0u) {
         s_img.er_sync_rc = zvp_bridge_sync_movie_rec_preset(ZVP_MOVIE_SPEC_HD_30P);
     }
+    return true;
 }
 
 static void er_apply_res(zvp_runtime_t *rt, uint8_t res)
@@ -1113,11 +1222,15 @@ static void er_apply_res(zvp_runtime_t *rt, uint8_t res)
     if (rt->craw.shm_snap.rec_state != 0u) {
         return;
     }
+    uint8_t prev_res = s_img.er_res;
     s_img.er_res = res;
     bool cur_on = (rt->craw.mode == ZVP_CRAW_LIRO_RAW_W0);
     if (cur_on) {
-        er_apply_og_for_res(rt, res, true);
-        er_sync_shm_geom(rt, res);
+        if (er_apply_og_for_res(rt, res, true)) {
+            er_sync_shm_geom(rt, res);
+        } else {
+            s_img.er_res = prev_res;
+        }
     } else {
         zvp_movie_spec_t want_spec = (res == 2u) ? ZVP_MOVIE_SPEC_HD_24P : ZVP_MOVIE_SPEC_HD_30P;
         s_img.er_sync_rc = zvp_bridge_sync_movie_rec_preset(want_spec);
@@ -1143,7 +1256,12 @@ static void er_toggle_armed(zvp_runtime_t *rt, const char *src)
     if (!rt) return;
     bool cur_on = (rt->craw.mode == ZVP_CRAW_LIRO_RAW_W0);
     if (!cur_on) {
-        er_apply_og_for_res(rt, s_img.er_res, true);
+        if (!er_apply_og_for_res(rt, s_img.er_res, true)) {
+            zvp_logf("[extrec] toggle(%s) blocked: OpenGate HD sync failed (res=%u)",
+                     src ? src : "?", (unsigned)s_img.er_res);
+            zvp_ui_refresh(&rt->ui);
+            return;
+        }
         int rc = zvp_craw_set_mode(&rt->craw, ZVP_CRAW_LIRO_RAW_W0);
         if (rc == 0) {
             er_sync_shm_geom(rt, s_img.er_res);

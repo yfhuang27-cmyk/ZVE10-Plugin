@@ -26,11 +26,11 @@ on:
           - th
           - id
       feat_lut:
-        description: "[滤镜] 色彩滤镜引擎与左滑抽屉 (含 V2 56 款内置滤镜)"
+        description: "[滤镜] 色彩滤镜引擎与左滑抽屉 (含 V3 70 款内置滤镜)"
         type: boolean
         default: true
       feat_lut_legacy_v1:
-        description: "[滤镜] 内置 V1 旧版 56 款滤镜包 (依赖 LUT，约占 146 KB)"
+        description: "[滤镜] 内置 V1Fuji 11 款富士滤镜包 (依赖 LUT，约占 29 KB)"
         type: boolean
         default: true
       feat_color_cal:

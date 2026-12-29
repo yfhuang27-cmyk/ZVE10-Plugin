@@ -668,8 +668,19 @@ static void share_open_qr_modal(zvp_ui_t *ui, const zvp_runtime_t *rt)
     (void)lv_qrcode_update(qu, u, strlen(u));
     s_sh.qr_url = qu;
 
-    lv_obj_t *lu = zvp_ui_make_label(m, u, &zvp_font_zh18, ZVP_COLOR_EDIT_GREEN);
-    lv_obj_set_pos(lu, 336, 256);
+    char url_disp[96] = { 0 };
+    const char *disp_ip = rt->share.active_ip[0] ? rt->share.active_ip : "192.168.43.1";
+    uint16_t disp_port = rt->share.cfg.http_port ? rt->share.cfg.http_port : ZVP_SHARE_DEFAULT_HTTP_PORT;
+    /* 跟二维码保持同一个 scheme，否则屏幕写 http 而扫出来是 https，用户会以为出错 */
+    const char *disp_sch = rt->share.https_on ? "https" : "http";
+    if (rt->share.http_token[0]) {
+        snprintf(url_disp, sizeof(url_disp), "%s://%s:%u\nPIN: %s", disp_sch,
+                 disp_ip, (unsigned)disp_port, rt->share.http_token);
+    } else {
+        snprintf(url_disp, sizeof(url_disp), "%s://%s:%u", disp_sch, disp_ip, (unsigned)disp_port);
+    }
+    lv_obj_t *lu = zvp_ui_make_label(m, url_disp, &zvp_font_zh18, ZVP_COLOR_EDIT_GREEN);
+    lv_obj_set_pos(lu, 336, 250);
     lv_obj_set_width(lu, 268);
     lv_obj_set_style_text_align(lu, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(lu, LV_LABEL_LONG_CLIP);

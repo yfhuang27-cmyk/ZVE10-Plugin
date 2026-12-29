@@ -15,7 +15,7 @@ Tanpa merusak sistem bawaan · Menu transparan minimalis · Bisa kembali ke bawa
 
 | Kategori | Fitur | Status | Ringkasan |
 | :---: | :--- | :---: | :--- |
-| **Overlay** | **Laci Filter (Geser Kiri)** | ✅ | Paket film bawaan ganda V2 & V1 (56 look), 9 kontrol langsung, impor panas `.zplook` dari SD & [ZVP-Share Hub](https://nolan2628.github.io/ZVP-Share/) |
+| **Overlay** | **Laci Filter (Geser Kiri)** | ✅ | Paket film bawaan ganda: V3 (70 look, termasuk VLog 11 & NC+/VLV+/AST+) dan V1Fuji (11 look Fuji), 9 kontrol langsung, impor panas `.zplook` dari SD & [ZVP-Share Hub](https://nolan2628.github.io/ZVP-Share/) |
 | **Layar** | **Panduan Pose Potret** | ✅ | Overlay garis bersih tanpa bilah melayang (tengah 16:9, sentuh/rana tembus penuh), sub-halaman C1 dengan paket `.zppose`, galeri `2×3`, 5 sudut, cermin, rotasi gravitasi otomatis, ganti pose via tuas W/T & pudar 15% saat atur parameter |
 | **Layar** | **Kalibrasi LCD / Masker Rasio** | ✅ | Kalibrasi layar LCD belakang saja (tidak mengubah file foto/video); 12 preset rasio & garis sepertiga |
 | **Layar** | **LUT Monitor / Palet Warna / Kotak AF** | ✅ | Konversi LUT Log/HLG, tahan `Fn` untuk palet warna/WB 2D langsung ke hasil, dan kotak fokus saat putar ulang foto tunggal |

@@ -1102,3 +1102,95 @@ def test_p1_r_cross_and_stage3_safety_gate_bounds() -> None:
     else:
         assert "dyn_chroma" not in recipe_ext
         assert wb_rep["weighted_mean_stage3"] == wb_rep["weighted_mean_p1"]
+
+
+def test_v3_sub0_isoluminant_and_scene_linear_log_and_mono_modes(tmp_path: Path) -> None:
+    """验证 V3 核心升级：sub0 等亮度恒等、true_mono 零色度、tinted_mono 无串色、Scene-Linear Log 与 iy=3 护栏。"""
+    calib = json.loads(CALIB_JSON.read_text(encoding="utf-8"))
+    sr = calib["stock_reference"]
+
+    # 1. sub0 等亮度派生在原厂 STOCK 上零误差
+    y0_re, y1_re = trainer.enforce_monotone_sub0_sub1(
+        np.array(sr["ec_sub1_y96"], dtype=np.float64), calib
+    )
+    assert y1_re == sr["ec_sub1_y96"]
+    assert max(abs(a - b) for a, b in zip(y0_re, sr["ec_sub0_y96"])) == 0
+
+    # 2. DCP ForwardMatrix 差异化（相同 LookTable/ToneCurve、不同 ForwardMatrix 输出显著不同）
+    def _write_fm_dcp(path: Path, fm_diag: tuple[float, float, float]) -> None:
+        # 最小 LE DCP 含 ProfileName, CM2, FM2, ToneCurve, LookDims, LookData, LookEnc
+        name = b"FMTest\x00"
+        cm2_vals = [0.7, -0.2, 0.0, -0.4, 1.2, 0.2, -0.05, 0.1, 0.6]
+        fm2_vals = [fm_diag[0], 0.1, 0.0, 0.2, fm_diag[1], 0.0, 0.0, 0.0, fm_diag[2]]
+        def _pack_srats(vals: list[float]) -> bytes:
+            out = []
+            for v in vals:
+                out.extend([int(round(v * 10000)), 10000])
+            return struct.pack("<18i", *out)
+        cm2_b = _pack_srats(cm2_vals)
+        fm2_b = _pack_srats(fm2_vals)
+        tc_b = struct.pack("<6f", 0.0, 0.0, 0.5, 0.72, 1.0, 1.0)
+        ifd_off = 8
+        n_tags = 4
+        ds = ifd_off + 2 + n_tags * 12 + 4
+        o_name = ds
+        o_cm2 = o_name + len(name)
+        o_fm2 = o_cm2 + len(cm2_b)
+        o_tc = o_fm2 + len(fm2_b)
+        entries = [
+            (50722, 10, 9, o_cm2),
+            (50936, 2, len(name), o_name),
+            (50940, 11, 6, o_tc),
+            (50965, 10, 9, o_fm2),
+        ]
+        hdr = bytearray(b"II" + struct.pack("<HI", 42, ifd_off) + struct.pack("<H", n_tags))
+        for t, tp, nv, vo in entries:
+            hdr += struct.pack("<HHII", t, tp, nv, vo)
+        hdr += struct.pack("<I", 0)
+        path.write_bytes(bytes(hdr) + name + cm2_b + fm2_b + tc_b)
+
+    dcp_a = tmp_path / "fm_a.dcp"
+    dcp_b = tmp_path / "fm_b.dcp"
+    _write_fm_dcp(dcp_a, (0.75, 0.70, 0.80))
+    _write_fm_dcp(dcp_b, (0.95, 0.65, 0.95))
+    pp_probe = np.array([[0.6, 0.2, 0.2], [0.2, 0.6, 0.2], [0.2, 0.2, 0.6]], dtype=np.float64)
+    out_a = trainer.render_dcp_srgb(pp_probe, trainer.parse_dcp_profile(dcp_a), use_forward_matrix=True)
+    out_b = trainer.render_dcp_srgb(pp_probe, trainer.parse_dcp_profile(dcp_b), use_forward_matrix=True)
+    assert float(np.mean(np.abs(out_a - out_b))) > 0.02
+
+    # 3. true_mono 零色度 & tinted_mono 白点干净无串色 & iy=3/中性轴 dY 护栏
+    src, is_gray = trainer._generate_sample_palette()
+    lum = (0.299 * src[:, 0] + 0.587 * src[:, 1] + 0.114 * src[:, 2])[:, None]
+    tgt_bw = np.repeat(lum, 3, axis=1).astype(np.float32)
+    rec_bw, pred_bw = trainer.train_look(
+        src_np=src, tgt_np=tgt_bw, is_gray_np=is_gray, calib_data=calib, name="TrueMonoTest",
+        source_meta={"type": "unit_test"}, steps_stage1=60, steps_stage2_coef=1, steps_stage2_joint=60,
+        mono_mode="true_mono", tail_mode="flat_4096", lut_iy3_max_dy=4.0, lut_neutral_dy_max=2.0,
+    )
+    assert rec_bw["photo"]["coef8"] == [0] * 8
+    assert rec_bw["live"]["coef8"] == [0] * 8
+    assert all(trip == [0, 0, 0] for trip in rec_bw["lut3d"]["grid_deltas"])
+    assert float(np.max(np.abs(pred_bw[:, 0] - pred_bw[:, 2]))) < 1e-4
+
+    tgt_sepia = np.clip(np.hstack([lum * 1.08, lum * 1.0, lum * 0.86]), 0.0, 1.0).astype(np.float32)
+    rec_se, _ = trainer.train_look(
+        src_np=src, tgt_np=tgt_sepia, is_gray_np=is_gray, calib_data=calib, name="TintedMonoTest",
+        source_meta={"type": "unit_test"}, steps_stage1=60, steps_stage2_coef=1, steps_stage2_joint=80,
+        mono_mode="tinted_mono", tail_mode="flat_4096", lut_iy3_max_dy=4.0, lut_neutral_dy_max=2.0,
+    )
+    assert rec_se["photo"]["coef8"] == [0] * 8
+    lut_se = np.array(rec_se["lut3d"]["grid_deltas"], dtype=np.int32).reshape(5, 9, 9, 3)
+    assert np.all(lut_se[4, :, :, 1:] == 0)
+    assert np.all(lut_se[:, :, :, 0] == 0)
+    assert float(np.max(np.abs(lut_se[1:3, 4, 4, 1:]))) >= 2.0
+
+    # 4. Scene-Linear Log 采样覆盖 [0..8192] 与 18% 灰对齐
+    cube_p = tmp_path / "log_unit.cube"
+    _write_synthetic_cube(cube_p, n=9)
+    x_in_log, src_log, tgt_log, g_log, _t, ev_hw = trainer.build_scene_linear_log_samples(
+        cube_p, "vlog", calib, ev_shift=0.35, max_lin=4.5
+    )
+    assert float(np.max(x_in_log)) > 7800.0
+    assert 300.0 <= 0.18 * 4096.0 * (2.0 ** ev_hw) <= 400.0
+    assert len(src_log) == len(tgt_log) and int(np.sum(g_log)) >= 64
+

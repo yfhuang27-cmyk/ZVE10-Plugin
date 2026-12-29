@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -314,58 +315,19 @@ def run_qc_report() -> tuple[bool, list[dict[str, Any]]]:
 
 
 def pack_bundles() -> None:
-    # 1. Standalone 11-look expansion pack
-    addon_entries = [
-        {
-            "json": JSON_OUT_DIR / f"{spec['id']}.json",
-            "id": spec["id"],
-            "name": spec["name"],
-            "short": spec["short"],
-        }
-        for spec in VLOG_ALCHEMY_SPECS
-    ]
-    addon_bytes = pz.pack_zplook_bundle(addon_entries, version=pz.ZPLOOK_VERSION_V2)
-    addon_path = REPO_ROOT / "assets" / "lut" / "zvp_vlog_alchemy_11.zplook"
-    addon_path.write_bytes(addon_bytes)
-    print(f"Standalone expansion bundle written: {addon_path} ({len(addon_bytes)} B, 11 looks)")
-
-    # 2. Combined V2 built-in bundle (56 existing + 11 V-Log-Alchemy = 67 looks)
-    import retrain_v2_fixed as rv2
-
-    combined_entries: list[dict[str, Any]] = []
-    for spec in rv2.SPECS_56:
-        lid = spec["id"]
-        jp = DEFAULT_V2_JSON_DIR / f"{lid}.json"
-        if not jp.exists():
-            raise FileNotFoundError(f"缺少 V2 基础 JSON: {jp}")
-        combined_entries.append(
-            {
-                "json": jp,
-                "id": lid,
-                "name": spec["name"],
-                "short": spec["short"],
-            }
-        )
-    combined_entries.extend(addon_entries)
-
-    combined_bytes = pz.pack_zplook_bundle(combined_entries, version=pz.ZPLOOK_VERSION_V2)
-    default_path = REPO_ROOT / "assets" / "lut" / "zvp_default.zplook"
-    v2_path = REPO_ROOT / "build-looks" / "v2.zplook"
-    default_path.write_bytes(combined_bytes)
-    v2_path.write_bytes(combined_bytes)
+    """V-Log-Alchemy 11 款已并入 V3 主包（assets/lut/zvp_default.zplook），不再生成独立包。
+    将 build-looks/vlog_alchemy 下的 11 个 JSON 同步到 build-looks/v3/json，便于 V3 重新打包。"""
+    dst = REPO_ROOT / "build-looks" / "v3" / "json"
+    dst.mkdir(parents=True, exist_ok=True)
+    for spec in VLOG_ALCHEMY_SPECS:
+        src = JSON_OUT_DIR / f"{spec['id']}.json"
+        if not src.exists():
+            raise FileNotFoundError(f"缺少 V-Log-Alchemy JSON: {src}")
+        shutil.copy2(src, dst / f"{spec['id']}.json")
     print(
-        f"Combined V2 built-in bundle written: {default_path} & {v2_path} "
-        f"({len(combined_bytes)} B, {len(combined_entries)} looks)"
+        f"Synced {len(VLOG_ALCHEMY_SPECS)} V-Log-Alchemy looks -> {dst} "
+        "(已并入 V3 主包，不再生成独立 zvp_vlog_alchemy_11.zplook；请通过 tools/retrain_v3_all.py 刷新 V3 资产)"
     )
-
-    legacy_v1 = REPO_ROOT / "assets" / "lut" / "zvp_v1.zplook"
-    builtins_h = REPO_ROOT / "include" / "zvp_zplook_builtins.h"
-    pz.write_builtins_header(
-        default_bytes=combined_bytes,
-        out_h=builtins_h,
-        legacy_v1_bytes=legacy_v1.read_bytes(),
-    )
-    print(f"Built-in C header regenerated: {builtins_h}")
 
 
 def main() -> int:
@@ -389,13 +351,6 @@ def main() -> int:
     if not ok:
         print("[WARN] 部分滤镜未通过 QC 门禁，暂不自动覆写 V2 内置包；请先检查 qc_report.md！")
         return 2
-
-    if pz.ZPLOOK_MAX_LOOKS < 67:
-        print(
-            f"[INFO] 跳过 V2 67-look 打包，因 tools/pack_zplook.py ZPLOOK_MAX_LOOKS={pz.ZPLOOK_MAX_LOOKS} < 67。"
-            " 请先更新 ZVP_LUT_VISIBLE_LOOKS / ZPLOOK_MAX_LOOKS 后执行 --pack-only。"
-        )
-        return 0
 
     pack_bundles()
     return 0

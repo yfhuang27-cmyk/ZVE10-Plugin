@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="__ZVP_HTML_LANG__" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="format-detection" content="telephone=no">
+<title>ZV-E10 Share</title>
+<style>/*__ZVP_CSS__*/</style>
+</head>
+<body>
+
+<header class="hd">
+  <div class="hd-main">
+    <div class="brand">ZV-E10 <span>Share</span></div>
+    <div class="hd-act">
+      <button class="icn" id="btn-theme" data-tt="theme.toggle" onclick="Z.cycleTheme()"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></button>
+    </div>
+  </div>
+  <div class="tabs">
+    <button class="tab on" id="t-gal" data-t="tab.gallery" onclick="Z.swTab(0)"></button>
+    <button class="tab" id="t-cfg" data-t="tab.settings" onclick="Z.swTab(1)"></button>
+  </div>
+  <div class="statline" id="statline"></div>
+</header>
+
+<main id="v-gal">
+  <div class="barwrap">
+    <div class="bar"><div class="chips" id="kind-chips">
+      <button class="chip on" id="c-all" onclick="Z.setF('all',this)"><b data-t="filter.all"></b><i class="cnt" id="n-all"></i></button>
+      <button class="chip" id="c-jpg" onclick="Z.setF('jpg',this)"><b>JPG</b><i class="cnt" id="n-jpg"></i></button>
+      <button class="chip" id="c-arw" onclick="Z.setF('arw',this)"><b>ARW</b><i class="cnt" id="n-arw"></i></button>
+      <button class="chip" id="c-mp4" onclick="Z.setF('mp4',this)"><b>MP4</b><i class="cnt" id="n-mp4"></i></button>
+      <button class="chip" id="c-sd" onclick="Z.openSdMode(this)"><b data-t="filter.sd"></b></button>
+    </div>
+    </div>
+    <div class="bar-fix">
+      <button class="btn sm ico" id="btn-refresh" data-tt="bar.refresh" onclick="Z.refreshCur()"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-.7 4.2"/><path d="M20 4.5V11h-6"/></svg><span class="lbl" data-t="bar.refresh"></span></button>
+      <button class="btn sm ico" id="btn-all" data-tt="bar.selectAll" onclick="Z.toggleAll()"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M7.8 12.2l2.8 2.8 5.6-5.6"/></svg><span class="lbl" data-t="bar.selectAll"></span></button>
+    </div>
+  </div>
+
+  <div id="v-grid-wrap">
+    <div class="barwrap sub">
+      <div class="subbar">
+        <select class="sel-in" id="date-sel" onchange="Z.setDate(this.value)"></select>
+        <button class="chip on sm" id="btn-grp" data-t="group.byDate" onclick="Z.toggleGrp()"></button>
+      </div>
+      <div class="bar-fix">
+        <div class="dens" id="dens">
+          <button class="dn" data-d="l" onclick="Z.setDens('l')"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="3.0" y="3.0" width="18.0" height="18.0" rx="1.2" fill="currentColor"/></svg></button>
+          <button class="dn on" data-d="m" onclick="Z.setDens('m')"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="1.6" y="1.6" width="8.8" height="8.8" rx="1.2" fill="currentColor"/><rect x="13.6" y="1.6" width="8.8" height="8.8" rx="1.2" fill="currentColor"/><rect x="1.6" y="13.6" width="8.8" height="8.8" rx="1.2" fill="currentColor"/><rect x="13.6" y="13.6" width="8.8" height="8.8" rx="1.2" fill="currentColor"/></svg></button>
+          <button class="dn" data-d="s" onclick="Z.setDens('s')"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="1.0" y="1.0" width="6.0" height="6.0" rx="1.2" fill="currentColor"/><rect x="9.0" y="1.0" width="6.0" height="6.0" rx="1.2" fill="currentColor"/><rect x="17.0" y="1.0" width="6.0" height="6.0" rx="1.2" fill="currentColor"/><rect x="1.0" y="9.0" width="6.0" height="6.0" rx="1.2" fill="currentColor"/><rect x="9.0" y="9.0" width="6.0" height="6.0" rx="1.2" fill="currentColor"/><rect x="17.0" y="9.0" width="6.0" height="6.0" rx="1.2" fill="currentColor"/><rect x="1.0" y="17.0" width="6.0" height="6.0" rx="1.2" fill="currentColor"/><rect x="9.0" y="17.0" width="6.0" height="6.0" rx="1.2" fill="currentColor"/><rect x="17.0" y="17.0" width="6.0" height="6.0" rx="1.2" fill="currentColor"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <div id="gal-body"></div>
+    <div class="more-wrap"><button class="btn" id="btn-more" onclick="Z.loadMore()" style="display:none"></button></div>
+    <div class="endline" id="endline" style="display:none" data-t="grid.end"></div>
+  </div>
+
+  <div id="v-fs" style="display:none">
+    <div class="fsbar">
+      <button class="btn sm" id="fs-up" data-t="fs.up" onclick="Z.fsUp()"></button>
+      <div class="chips" id="fs-drives"></div>
+      <div class="fspath" id="fs-path">A:/</div>
+    </div>
+    <div class="fslist" id="fs-list"></div>
+  </div>
+</main>
+
+<section id="v-cfg" class="panel">
+  <div class="card">
+    <h3 data-t="cfg.wifi.title"></h3>
+    <div class="row"><label data-t="cfg.wifi.mode"></label>
+      <select id="wifi_mode">
+        <option value="0" data-t="cfg.wifi.ap"></option>
+        <option value="1" data-t="cfg.wifi.sta"></option>
+      </select></div>
+    <div class="row"><label data-t="cfg.ap.ssid"></label><input id="ap_ssid" autocapitalize="off" autocomplete="off"></div>
+    <div class="row"><label data-t="cfg.ap.pass"></label>
+      <div class="pw"><input id="ap_pass" type="password" autocapitalize="off" autocomplete="off"><button class="eye" onclick="Z.eye('ap_pass',this)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M1.6 12S5.3 5.6 12 5.6 22.4 12 22.4 12 18.7 18.4 12 18.4 1.6 12 1.6 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3.1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button></div></div>
+    <div class="row"><label data-t="cfg.ap.channel"></label>
+      <select id="ap_channel">
+        <option value="149">Ch.149 &middot; 5GHz</option><option value="153">Ch.153 &middot; 5GHz</option>
+        <option value="157">Ch.157 &middot; 5GHz</option><option value="161">Ch.161 &middot; 5GHz</option>
+        <option value="165">Ch.165 &middot; 5GHz</option><option value="36">Ch.36 &middot; 5GHz</option>
+        <option value="40">Ch.40 &middot; 5GHz</option><option value="44">Ch.44 &middot; 5GHz</option>
+        <option value="48">Ch.48 &middot; 5GHz</option><option value="6">Ch.6 &middot; 2.4GHz</option>
+        <option value="1">Ch.1 &middot; 2.4GHz</option><option value="11">Ch.11 &middot; 2.4GHz</option>
+      </select></div>
+    <div class="row"><label data-t="cfg.sta.ssid"></label><input id="sta_ssid" data-tp="cfg.sta.ssid.ph" autocapitalize="off" autocomplete="off"></div>
+    <div class="row"><label data-t="cfg.sta.pass"></label>
+      <div class="pw"><input id="sta_pass" type="password" data-tp="cfg.sta.pass.ph" autocapitalize="off" autocomplete="off"><button class="eye" onclick="Z.eye('sta_pass',this)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M1.6 12S5.3 5.6 12 5.6 22.4 12 22.4 12 18.7 18.4 12 18.4 1.6 12 1.6 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3.1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button></div></div>
+    <div class="row"><label data-t="cfg.pin.label"></label><input id="http_pin" inputmode="numeric" maxlength="6" pattern="[0-9]*" data-tp="cfg.pin.ph" autocapitalize="off" autocomplete="off"></div>
+    <div class="hint" data-t="cfg.pin.hint"></div>
+  </div>
+
+  <div class="card">
+    <h3 data-t="cfg.ftp.title"></h3>
+    <div class="sw"><span data-t="cfg.ftp.enable"></span><input type="checkbox" id="ftp_enabled"></div>
+    <div class="sw"><span data-t="cfg.ftp.auto"></span><input type="checkbox" id="ftp_auto_push"></div>
+    <div class="sw"><span data-t="cfg.ftp.raw"></span><input type="checkbox" id="ftp_include_raw"></div>
+    <div class="row"><label data-t="cfg.ftp.url"></label>
+      <div class="inline"><input id="ftp_url" placeholder="ftp://192.168.x.x:2121" autocapitalize="off" autocomplete="off">
+        <button class="btn sm" type="button" data-t="cfg.ftp.fillIp" onclick="Z.fillMyIp()"></button></div></div>
+    <div class="row"><label data-t="cfg.ftp.user"></label><input id="ftp_user" autocapitalize="off" autocomplete="off"></div>
+    <div class="row"><label data-t="cfg.ftp.pass"></label>
+      <div class="pw"><input id="ftp_pass" type="password" autocapitalize="off" autocomplete="off"><button class="eye" onclick="Z.eye('ftp_pass',this)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M1.6 12S5.3 5.6 12 5.6 22.4 12 22.4 12 18.7 18.4 12 18.4 1.6 12 1.6 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3.1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button></div></div>
+    <div class="row"><label data-t="cfg.ftp.dir"></label><input id="ftp_remote_dir" placeholder="/DCIM" autocapitalize="off" autocomplete="off"></div>
+    <div class="ftp-st" id="ftp-st"></div>
+    <button class="btn wide" data-t="cfg.ftp.pushNow" onclick="Z.pushPending()"></button>
+  </div>
+
+  <div class="cfg-foot">
+    <button class="btn pri" data-t="cfg.save" onclick="Z.saveCfg(false)"></button>
+    <button class="btn ok" data-t="cfg.saveApply" onclick="Z.saveCfg(true)"></button>
+  </div>
+</section>
+
+<div class="dock" id="dock">
+  <span id="sel-cnt"></span>
+  <div class="dock-act">
+    <button class="btn sm" data-t="sel.cancel" onclick="Z.clearSel()"></button>
+    <button class="btn sm ok" data-t="sel.push" onclick="Z.pushSel()"></button>
+    <button class="btn sm pri" data-t="sel.download" onclick="Z.dlSel()"></button>
+  </div>
+</div>
+
+<div class="modal" id="mod" onclick="if(event.target===this)Z.closeMod()">
+  <button class="nav prev" id="mod-prev" onclick="Z.modStep(-1)">&#10094;</button>
+  <button class="nav next" id="mod-next" onclick="Z.modStep(1)">&#10095;</button>
+  <div class="mod-stage" id="mod-stage">
+    <img id="mod-img" alt="">
+    <video id="mod-vid" controls playsinline preload="metadata" style="display:none"></video>
+  </div>
+  <div class="mbar">
+    <div class="mod-name" id="mod-name"></div>
+    <div class="mod-act">
+      <a class="btn sm" id="mod-dl" download data-t="lb.download"></a>
+      <button class="btn sm" data-t="lb.close" onclick="Z.closeMod()"></button>
+    </div>
+  </div>
+</div>
+
+<div class="modal choice" id="dl-choice" onclick="if(event.target===this)Z.closeDlChoice()">
+  <div class="choice-box">
+    <div class="choice-ttl" data-t="dl.title"></div>
+    <div class="choice-sub" id="dl-sub"></div>
+    <button class="btn wide pri" id="dl-zip" data-t="dl.zip" onclick="Z.chooseDl('zip')"></button>
+    <button class="btn wide" id="dl-each" data-t="dl.each" onclick="Z.chooseDl('each')"></button>
+    <button class="btn wide" id="dl-cancel" data-t="dl.cancel" onclick="Z.closeDlChoice()"></button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="busy" id="busy"><div class="spin"></div><div id="busy-txt"></div></div>
+
+<script>/*__ZVP_I18N__*/</script>
+<script>/*__ZVP_JS__*/</script>
+</body>
+</html>

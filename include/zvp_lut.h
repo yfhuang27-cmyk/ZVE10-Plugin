@@ -37,7 +37,7 @@ extern "C" {
 #define ZVP_LUT_CFG_VERSION_V4    4u
 #define ZVP_LUT_CFG_VERSION_V3    3u
 #define ZVP_LUT_CFG_FLAG_LEGACY_V1 0x01u
-#define ZVP_LUT_CFG_FLAG_V3        0x02u
+#define ZVP_LUT_CFG_FLAG_LEGACY_V2 0x02u
 #define ZVP_LUT_STRENGTH_MIN      1u          /* 10% */
 #define ZVP_LUT_STRENGTH_DEFAULT  10u         /* 100% */
 #define ZVP_LUT_STRENGTH_MAX      20u         /* 200% */
@@ -54,11 +54,12 @@ extern "C" {
 #define ZVP_LUT_DIR_PATH          "/setting/zvp"
 #define ZVP_LUT_BUNDLE_PATH       "/setting/zvp/zvp_looks.zplook"
 #define ZVP_LUT_CFG_PATH          "/setting/zvp/zvp_color.cfg"
-#define ZVP_LUT_EMBED_DEFAULT_PATH   "__EMBEDDED__"
-#define ZVP_LUT_EMBED_V3_PATH        "__EMBEDDED_V3__"
-#define ZVP_LUT_EMBED_LEGACY_V1_PATH "__EMBEDDED_LEGACY_V1__"
-#define ZVP_LUT_EMBED_FUJI12_PATH    "__EMBEDDED_FUJI12__"
-#define ZVP_LUT_EMBED_ARRI10_PATH    "__EMBEDDED_ARRI10__"
+#define ZVP_LUT_EMBED_DEFAULT_PATH    "__EMBEDDED__"
+#define ZVP_LUT_EMBED_LEGACY_V1_PATH  "__EMBEDDED_LEGACY_V1__"
+#define ZVP_LUT_EMBED_LEGACY_V2_PATH  "__EMBEDDED_LEGACY_V2__"
+#define ZVP_LUT_EMBED_FUJI_SLOG3_PATH "__EMBEDDED_FUJI_SLOG3__"
+#define ZVP_LUT_EMBED_FUJI12_PATH     "__EMBEDDED_FUJI12__"
+#define ZVP_LUT_EMBED_ARRI10_PATH     "__EMBEDDED_ARRI10__"
 
 #define ZVP_LUT_SD_MAX_ITEMS      16u
 #define ZVP_LUT_SD_NAME_LEN       64u
@@ -224,10 +225,12 @@ typedef struct zvp_lut_platform_ops {
     size_t      hook_blob_len;
     const void *default_bundle_data;
     size_t      default_bundle_len;
-    const void *v3_bundle_data;
-    size_t      v3_bundle_len;
     const void *legacy_v1_bundle_data;
     size_t      legacy_v1_bundle_len;
+    const void *legacy_v2_bundle_data;
+    size_t      legacy_v2_bundle_len;
+    const void *fuji_slog3_bundle_data;
+    size_t      fuji_slog3_bundle_len;
     const void *fuji12_bundle_data;
     size_t      fuji12_bundle_len;
     const void *arri10_bundle_data;
@@ -241,7 +244,7 @@ typedef struct zvp_lut_ctx {
     bool     initialized;
     bool     bundle_ready;
     bool     bundle_from_embedded;
-    uint8_t  active_embed_kind; /* 0=外置, 1=内置V2默认, 2=内置富士12, 3=内置阿莱10, 4=内置V1经典, 5=内置V3新版 */
+    uint8_t  active_embed_kind; /* 0=外置, 1=内置V3默认, 2=内置富士12, 3=内置阿莱10, 4=内置V1Fuji, 5=旧V2(已移除), 6=旧富士SL3(已移除) */
     bool     hook_installed;
     bool     cfg_dirty;
 
@@ -263,6 +266,8 @@ typedef struct zvp_lut_ctx {
     int8_t   native_sharpness;
     /* 唤醒静默窗口内暂缓 viewUnified2 原生预览调用（get_stock/submit），仅写 SHM 不碰原厂视图管线 */
     bool     preview_hold;
+    /* 休眠/关机前已把 SHM 切到 BYPASS（唤醒恢复时清除） */
+    bool     power_quiesced;
 
     char                 look_ids[ZVP_LUT_NUM_SLOTS][ZVP_LUT_ID_BYTES];
     char                 look_names[ZVP_LUT_NUM_SLOTS][ZVP_LUT_NAME_BYTES];
@@ -331,12 +336,16 @@ int  zvp_lut_ensure_kernel_ready(zvp_lut_ctx_t *ctx);
 int  zvp_lut_probe_kernel_intact(zvp_lut_ctx_t *ctx, bool *out_intact);
 /* 轻量重武装 LiveView 3D LUT 刷新计数与 uc_SRAM 掩码（不重建 SHM、不变更 generation、不闪屏） */
 int  zvp_lut_rearm_live_lut3d(zvp_lut_ctx_t *ctx);
-/* 仅触发一次原生取景预览参数刷新（用于唤醒后 viewUnified2 延迟就绪时有界重试） */
+/* 仅触发一次原生取景预览参数刷新（显式用户操作/延迟刷新使用） */
 int  zvp_lut_refresh_preview_only(zvp_lut_ctx_t *ctx);
 int  zvp_lut_select_slot(zvp_lut_ctx_t *ctx, uint32_t sel, bool persist_cfg, bool refresh_ui_preview);
 int  zvp_lut_step_slot(zvp_lut_ctx_t *ctx, int delta, bool persist_cfg);
 int  zvp_lut_toggle_enable(zvp_lut_ctx_t *ctx, uint32_t *io_last_nonzero_sel, bool persist_cfg);
 int  zvp_lut_force_refresh(zvp_lut_ctx_t *ctx);
+/* 唤醒恢复专用：refresh_preview=false 时只恢复 SHM/硬件效果，不调用 viewUnified2 原生预览 (#193) */
+int  zvp_lut_force_refresh_ex(zvp_lut_ctx_t *ctx, bool refresh_preview);
+/* 休眠/关机前静默：SHM 切 BYPASS、归还 EC 目录并清 YAP/DCV 效果，绝不调用原生预览 (#192) */
+void zvp_lut_power_quiesce(zvp_lut_ctx_t *ctx);
 int  zvp_lut_reset_current_adjust(zvp_lut_ctx_t *ctx, bool persist_cfg);
 bool zvp_lut_slot_is_modified(const zvp_lut_ctx_t *ctx, uint32_t sel);
 bool zvp_lut_is_favorite(const zvp_lut_ctx_t *ctx, uint32_t slot);

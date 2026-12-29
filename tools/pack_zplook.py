@@ -307,6 +307,8 @@ def write_builtins_header(
     out_h: Path | None = None,
     arri10_bytes: bytes | None = None,
     legacy_v1_bytes: bytes | None = None,
+    legacy_v2_bytes: bytes | None = None,
+    fuji_slog3_bytes: bytes | None = None,
 ) -> None:
     if out_h is None:
         raise ValueError("out_h 不能为空")
@@ -326,6 +328,10 @@ def write_builtins_header(
         parts.extend(["", format_c_array("g_zvp_zplook_arri10_blob", arri10_bytes)])
     if legacy_v1_bytes is not None:
         parts.extend(["", format_c_array("g_zvp_zplook_legacy_v1_blob", legacy_v1_bytes)])
+    if legacy_v2_bytes is not None:
+        parts.extend(["", format_c_array("g_zvp_zplook_legacy_v2_blob", legacy_v2_bytes)])
+    if fuji_slog3_bytes is not None:
+        parts.extend(["", format_c_array("g_zvp_zplook_fuji_slog3_blob", fuji_slog3_bytes)])
     parts.extend(["", "#endif /* ZVP_ZPLOOK_BUILTINS_H */", ""])
     out_h.parent.mkdir(parents=True, exist_ok=True)
     out_h.write_text("\n".join(parts), encoding="utf-8", newline="\n")
@@ -350,11 +356,13 @@ def main() -> int:
         help="ZPLOOK 格式版本（auto=含 dyn_chroma 或迁移条目时自动用 v2）",
     )
 
-    p_hdr = sub.add_parser("builtins-header", help="根据默认 .zplook 生成 C 头文件（可选附加富士/阿莱/V1经典版）")
+    p_hdr = sub.add_parser("builtins-header", help="根据 V3 默认 .zplook 与 V1Fuji 生成 C 头文件（旧可选参数保留兼容，默认不再内置 V2/SLog3）")
     p_hdr.add_argument("--default", type=Path, required=True)
     p_hdr.add_argument("--fuji12", type=Path, default=None)
     p_hdr.add_argument("--arri10", type=Path, default=None)
     p_hdr.add_argument("--legacy-v1", type=Path, default=None)
+    p_hdr.add_argument("--legacy-v2", type=Path, default=None)
+    p_hdr.add_argument("--fuji-slog3", type=Path, default=None)
     p_hdr.add_argument("--out", type=Path, required=True)
 
     args = parser.parse_args()
@@ -381,16 +389,22 @@ def main() -> int:
         f_bytes = args.fuji12.read_bytes() if args.fuji12 else None
         a_bytes = args.arri10.read_bytes() if args.arri10 else None
         v1_bytes = args.legacy_v1.read_bytes() if args.legacy_v1 else None
+        v2_bytes = args.legacy_v2.read_bytes() if args.legacy_v2 else None
+        fs_bytes = args.fuji_slog3.read_bytes() if args.fuji_slog3 else None
         write_builtins_header(
             d_bytes,
             f_bytes,
             out_h=args.out,
             arri10_bytes=a_bytes,
             legacy_v1_bytes=v1_bytes,
+            legacy_v2_bytes=v2_bytes,
+            fuji_slog3_bytes=fs_bytes,
         )
         print(
             f"OK generated C builtins header: {args.out} "
-            f"(def={len(d_bytes)}B, legacy_v1={len(v1_bytes) if v1_bytes else 0}B, "
+            f"(def={len(d_bytes)}B, legacy_v2={len(v2_bytes) if v2_bytes else 0}B, "
+            f"legacy_v1={len(v1_bytes) if v1_bytes else 0}B, "
+            f"fuji_slog3={len(fs_bytes) if fs_bytes else 0}B, "
             f"fuji12={len(f_bytes) if f_bytes else 0}B, arri10={len(a_bytes) if a_bytes else 0}B)"
         )
         return 0

@@ -1,4 +1,5 @@
 #include <string.h>
+#include <errno.h>
 #include "zvp_module.h"
 #include "zvp_runtime.h"
 #if ZVP_FEAT_PB_FOCUS
@@ -22,6 +23,9 @@
  * 统一模块生命周期注册表 k_modules[] (zvp_module_t)
  * ========================================================================== */
 
+/* 唤醒后额外等待原厂 VPH/viewUnified2 稳定的时间，错开原生调用与颜色写入 (#180/#192/#193) */
+#define ZVP_WAKE_EXTRA_SETTLE_MS 1200u
+
 #if ZVP_FEAT_LUT
 static void process_lut_resume_and_watchdog(zvp_runtime_t *rt, uint64_t now)
 {
@@ -43,6 +47,8 @@ static void process_lut_resume_and_watchdog(zvp_runtime_t *rt, uint64_t now)
     if (!lut_expected) {
         rt->lut_resume_pending = false;
         rt->lut_resume_retry_left = 0u;
+        rt->lut_boot_preview_left = 0u;
+        rt->lut_boot_preview_next_ms = 0u;
         if (rt->lut.hook_installed &&
             (rt->last_lut_probe_ms == 0u || now < rt->last_lut_probe_ms ||
              (now - rt->last_lut_probe_ms) >= 500u)) {
@@ -53,7 +59,6 @@ static void process_lut_resume_and_watchdog(zvp_runtime_t *rt, uint64_t now)
         return;
     }
 
-    static uint64_t s_next_preview_retry_ms = 0u;
     bool need_restore = rt->lut_resume_pending;
     if (!need_restore &&
         (rt->last_lut_probe_ms == 0u || now < rt->last_lut_probe_ms ||
@@ -86,38 +91,37 @@ static void process_lut_resume_and_watchdog(zvp_runtime_t *rt, uint64_t now)
                 rt->lut.applied_grain = 0u;
             }
             zvp_palette_mark_dirty(&rt->palette);
-            rc = zvp_runtime_sync_palette(now, true);
+            /* 唤醒恢复禁止调用 viewUnified2 原生预览 (#193)，调色盘同样只写 SHM */
+            rc = zvp_runtime_sync_palette_ex(now, true, !was_resume_ev);
         } else {
-            rc = zvp_lut_force_refresh(&rt->lut);
+            rc = zvp_lut_force_refresh_ex(&rt->lut, !was_resume_ev);
         }
 #else
-        rc = zvp_lut_force_refresh(&rt->lut);
+        rc = zvp_lut_force_refresh_ex(&rt->lut, !was_resume_ev);
 #endif
 
         bool kernel_ok = rt->lut.hook_installed && (rt->lut.last_apply_rc == 0);
         if (was_resume_ev) {
-            zvp_logf("[wake] lut restore end rc=%d kernel_ok=%d preview=%d",
-                     rc, kernel_ok ? 1 : 0, rt->lut.last_preview.rc);
+            zvp_logf("[wake] lut restore end rc=%d kernel_ok=%d preview=deferred",
+                     rc, kernel_ok ? 1 : 0);
         }
         if (kernel_ok) {
             rt->lut_resume_pending = false;
-            if (rt->lut.last_preview.rc == 0) {
-                rt->lut_resume_retry_left = 0u;
-                s_next_preview_retry_ms = 0u;
+            rt->lut_resume_retry_left = 0u;
+            if (was_resume_ev) {
+                zvp_logf("[lut] 唤醒自愈恢复 slot=%u (%s) pal=%d hook=%d preview=deferred",
+                         (unsigned)rt->lut.active_sel,
+                         rt->lut.look_names[rt->lut.active_sel],
+                         pal_active ? 1 : 0,
+                         rt->lut.hook_installed ? 1 : 0);
             } else {
-                /* 唤醒后 viewUnified2.so 重建可能尚未就绪：静默窗口内仅挂起，窗口结束后再低频退避重试 */
-                if (rt->lut_resume_retry_left == 0u) {
-                    rt->lut_resume_retry_left = 6u;
-                }
-                s_next_preview_retry_ms = rt->lut.preview_hold ? 0u : (now + 1500u);
+                zvp_logf("[lut] 巡检自愈恢复 slot=%u (%s) pal=%d hook=%d preview=%d",
+                         (unsigned)rt->lut.active_sel,
+                         rt->lut.look_names[rt->lut.active_sel],
+                         pal_active ? 1 : 0,
+                         rt->lut.hook_installed ? 1 : 0,
+                         rt->lut.last_preview.rc);
             }
-            zvp_logf("[lut] %s自愈恢复 slot=%u (%s) pal=%d hook=%d preview=%d",
-                     was_resume_ev ? "唤醒" : "巡检",
-                     (unsigned)rt->lut.active_sel,
-                     rt->lut.look_names[rt->lut.active_sel],
-                     pal_active ? 1 : 0,
-                     rt->lut.hook_installed ? 1 : 0,
-                     rt->lut.last_preview.rc);
         } else {
             static uint64_t s_last_lut_rst_err_ms = 0u;
             if (s_last_lut_rst_err_ms == 0u || now < s_last_lut_rst_err_ms ||
@@ -140,25 +144,26 @@ static void process_lut_resume_and_watchdog(zvp_runtime_t *rt, uint64_t now)
         return;
     }
 
-    /* 静默窗口内不消耗重试次数；窗口结束后以 1500ms 间隔低频重试，失败耗尽即放弃（保持 SHM 滤镜生效） */
-    if (rt->lut_resume_retry_left > 0u && !rt->lut.preview_hold &&
-        (s_next_preview_retry_ms == 0u || now >= s_next_preview_retry_ms)) {
-        rt->last_lut_restore_ms = now;
-        bool in_wake = (rt->wake_quiet_until_ms != 0u &&
-                        now < rt->wake_quiet_until_ms + 12000u);
-        if (in_wake) {
-            zvp_logf("[wake] preview retry begin left=%u", (unsigned)rt->lut_resume_retry_left);
-        }
-        int prc = zvp_lut_refresh_preview_only(&rt->lut);
-        if (in_wake) {
-            zvp_logf("[wake] preview retry end rc=%d", prc);
-        }
-        if (prc == 0) {
-            rt->lut_resume_retry_left = 0u;
-            s_next_preview_retry_ms = 0u;
-        } else {
-            rt->lut_resume_retry_left--;
-            s_next_preview_retry_ms = (rt->lut_resume_retry_left > 0u) ? (now + 1500u) : 0u;
+    /* #192/#193: 唤醒恢复绝不重试原生预览（get_stock/submit），viewUnified2 在唤醒后未就绪时
+     * 反复调用不会成功，只会把 UI 线程拖死并导致黑屏。
+     * 冷启动时 viewUnified2 约 15~20s 才就绪：仅对本次开机保留有界延迟重试，且遇到真实休眠
+     * 唤醒立即清零，避免退化回唤醒重试风暴。 */
+    if (rt->lut_boot_preview_left > 0u && !rt->lut.preview_hold) {
+        if (rt->lut_boot_preview_next_ms == 0u) {
+            rt->lut_boot_preview_next_ms = now + 1500u;
+        } else if (now >= rt->lut_boot_preview_next_ms) {
+            rt->last_lut_restore_ms = now;
+            int prc = zvp_lut_refresh_preview_only(&rt->lut);
+            zvp_logf("[lut] boot preview delayed retry rc=%d left=%u",
+                     prc, (unsigned)rt->lut_boot_preview_left);
+            if (prc == 0) {
+                rt->lut_boot_preview_left = 0u;
+                rt->lut_boot_preview_next_ms = 0u;
+            } else {
+                rt->lut_boot_preview_left--;
+                rt->lut_boot_preview_next_ms =
+                    (rt->lut_boot_preview_left > 0u) ? (now + 1500u) : 0u;
+            }
         }
     }
 }
@@ -187,9 +192,54 @@ static void mod_hires_shutdown(zvp_runtime_t *rt)
     zvp_hires_uninstall_writer_hook(&rt->hires);
 }
 
+static bool mod_hires_tick(zvp_runtime_t *rt, uint64_t now_ms,
+                           bool *out_need_ui_refresh, bool *out_need_overlay_sync)
+{
+    if (!rt || !rt->plugin_active || !rt->boot_evaluated ||
+        zvp_runtime_is_power_quiescing()) {
+        return false;
+    }
+    if (rt->wake_quiet_until_ms != 0u &&
+        now_ms < rt->wake_quiet_until_ms + ZVP_WAKE_EXTRA_SETTLE_MS) {
+        return false;
+    }
+    bool active = (rt->hires.mode != ZVP_HIRES_MODE_OFF) ||
+                  (rt->opengate.mode != ZVP_OPENGATE_MODE_OFF);
+    if (!active) {
+        return false;
+    }
+    static uint64_t s_last_guard_ms = 0u;
+    if (s_last_guard_ms != 0u && now_ms >= s_last_guard_ms &&
+        (now_ms - s_last_guard_ms) < 100u) {
+        return false;
+    }
+    s_last_guard_ms = now_ms;
+
+    int inc = zvp_bridge_movie_spec_incompatible((uint8_t)rt->hires.mode,
+                                                 (uint8_t)rt->opengate.mode);
+    if (inc <= 0) {
+        return false;
+    }
+    /* 用户在机身原厂菜单手动改成 4K/不兼容档位：立即把 OpenGate/hires 硬件位点还原，
+     * 保留用户刚选的原厂规格，避免 4K 管线套用 OpenGate 位点导致花屏/硬复位。 */
+    int hrc = zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_OFF);
+    int orc = zvp_opengate_set_mode(&rt->opengate, ZVP_OPENGATE_MODE_OFF);
+    zvp_bridge_drop_movie_rec_snapshot();
+    rt->hires_trial_armed = false;
+    rt->hires_trial_armed_ms = 0u;
+    rt->movie_sync_rc = 0;
+    zvp_runtime_save_prefs();
+    zvp_logf("[opengate] guard off: external movie spec changed (hr_rc=%d og_rc=%d) -> hires=0 og=0",
+             hrc, orc);
+    if (out_need_ui_refresh) *out_need_ui_refresh = true;
+    if (out_need_overlay_sync) *out_need_overlay_sync = true;
+    return false;
+}
+
 static const zvp_module_t k_mod_hires = {
     .name          = "hires",
     .init          = mod_hires_init,
+    .tick          = mod_hires_tick,
     .reset_factory = mod_hires_reset_factory,
     .shutdown      = mod_hires_shutdown,
 };
@@ -1024,12 +1074,15 @@ static int mod_lut_boot_activate(zvp_runtime_t *rt)
 {
     int lut_boot_rc = zvp_lut_boot_activate(&rt->lut);
     rt->lut_last_nonzero_sel = (rt->lut.active_sel > 0u) ? rt->lut.active_sel : 1u;
+    rt->lut_boot_preview_left = 0u;
+    rt->lut_boot_preview_next_ms = 0u;
+    if (rt->lut.active_sel > 0u && rt->lut.last_preview.rc != 0) {
+        /* 冷启动早期 viewUnified2 尚未就绪：开机内延迟补刷一次预览（不代表唤醒重试） */
+        rt->lut_boot_preview_left = 6u;
+    }
 #if ZVP_FEAT_PALETTE
     rt->pal_last_base_sel = rt->lut.active_sel;
 #endif
-    if (rt->lut.active_sel > 0u && rt->lut.last_preview.rc != 0) {
-        rt->lut_resume_retry_left = 8u;
-    }
     zvp_logf("[lut] boot activate rc=%d slots=%u active_sel=%u hook=%d preview=%d",
              lut_boot_rc, (unsigned)rt->lut.num_slots,
              (unsigned)rt->lut.active_sel,
@@ -1147,12 +1200,17 @@ static bool mod_lut_needs_fast_tick(const zvp_runtime_t *rt, uint64_t now_ms)
 
 static void mod_lut_resume(zvp_runtime_t *rt, const char *reason)
 {
-    (void)reason;
 #if ZVP_FEAT_PALETTE
     bool pal_active = !zvp_palette_is_neutral(&rt->palette);
 #else
     bool pal_active = false;
 #endif
+    bool is_boottime = (reason && strcmp(reason, "boottime") == 0);
+    if (!is_boottime) {
+        /* 真实休眠/息屏唤醒：取消任何开机预览延迟重试，唤醒路径严禁重试原生预览 (#193) */
+        rt->lut_boot_preview_left = 0u;
+        rt->lut_boot_preview_next_ms = 0u;
+    }
     if (rt->lut.active_sel > 0u || pal_active) {
         rt->lut_resume_pending = true;
         rt->lut_resume_retry_left = 6u;
@@ -1166,6 +1224,8 @@ static int mod_lut_reset_factory(zvp_runtime_t *rt)
     rt->lut_resume_pending = false;
     rt->lut_rearm_pending = false;
     rt->lut_resume_retry_left = 0u;
+    rt->lut_boot_preview_left = 0u;
+    rt->lut_boot_preview_next_ms = 0u;
     rt->lut.preview_hold = false;
     rt->last_lut_probe_ms = 0u;
     rt->last_lut_restore_ms = 0u;
@@ -1178,6 +1238,12 @@ static int mod_lut_reset_factory(zvp_runtime_t *rt)
     return zvp_lut_full_reset(&rt->lut);
 }
 
+static void mod_lut_power_quiesce(zvp_runtime_t *rt)
+{
+    if (!rt) return;
+    zvp_lut_power_quiesce(&rt->lut);
+}
+
 static const zvp_module_t k_mod_lut = {
     .name            = "lut",
     .init            = mod_lut_init,
@@ -1185,6 +1251,7 @@ static const zvp_module_t k_mod_lut = {
     .tick            = mod_lut_tick,
     .needs_fast_tick = mod_lut_needs_fast_tick,
     .on_resume       = mod_lut_resume,
+    .on_power_quiesce = mod_lut_power_quiesce,
     .reset_factory   = mod_lut_reset_factory,
 };
 #endif /* ZVP_FEAT_LUT */
@@ -1222,12 +1289,12 @@ static bool mod_color_cal_tick(zvp_runtime_t *rt, uint64_t now_ms,
     if (zvp_runtime_is_power_quiescing()) {
         return false;
     }
-    /* 唤醒静默窗口内跳过原生亮度 Model 查询与 VPH /dev/mem 补刷，结束后再错峰 300ms 恢复 (Issue #152) */
+    /* 唤醒静默窗口内跳过原生亮度 Model 查询与 VPH /dev/mem 补刷，结束后再错峰 1200ms 恢复 (#152/#180) */
     if (rt->wake_quiet_until_ms != 0u && now_ms < rt->wake_quiet_until_ms) {
         return false;
     }
     if (rt->cal_resume_pending &&
-        (rt->wake_quiet_until_ms == 0u || now_ms >= rt->wake_quiet_until_ms + 300u)) {
+        (rt->wake_quiet_until_ms == 0u || now_ms >= rt->wake_quiet_until_ms + ZVP_WAKE_EXTRA_SETTLE_MS)) {
         char reason_buf[24];
         snprintf(reason_buf, sizeof(reason_buf), "%s",
                  rt->cal_resume_reason[0] ? rt->cal_resume_reason : "?");
@@ -1235,15 +1302,20 @@ static bool mod_color_cal_tick(zvp_runtime_t *rt, uint64_t now_ms,
         rt->cal_resume_reason[0] = '\0';
         zvp_logf("[wake] cal restore begin (%s)", reason_buf);
         int vrc = zvp_color_cal_verify_once(&rt->color_cal);
-        zvp_logf("[wake] cal restore end rc=%d reapply=%u src=%u",
+        zvp_logf("[wake] cal restore end rc=%d reapply=%u wake_reapply=%u src=%u",
                  vrc,
                  (unsigned)rt->color_cal.reapply_count,
+                 (unsigned)rt->color_cal.wake_reapply_count,
                  (unsigned)rt->color_cal.src_active_count);
         if (vrc > 0) {
-            zvp_logf("[cal] 休眠/息屏唤醒(%s)检测到重置，已重刷源模板 (#%u src=%u)",
+            zvp_logf("[cal] 休眠/息屏唤醒(%s)检测到重置，已重刷 Slot0 (#%u wake=%u src=%u)",
                      reason_buf,
                      (unsigned)rt->color_cal.reapply_count,
+                     (unsigned)rt->color_cal.wake_reapply_count,
                      (unsigned)rt->color_cal.src_active_count);
+        } else if (vrc == -EAGAIN && rt->color_cal.wake_reapply_count > 0u) {
+            zvp_logf("[cal] 唤醒重刷已达上限，本次仅校验不下发 (wake=%u)",
+                     (unsigned)rt->color_cal.wake_reapply_count);
         }
     }
     uint32_t prev_cal_reapply = rt->color_cal.reapply_count;
@@ -1409,8 +1481,8 @@ static bool mod_rec_lock_tick(zvp_runtime_t *rt, uint64_t now_ms,
     if (zvp_runtime_is_power_quiescing()) {
         return false;
     }
-    /* 唤醒静默窗口内暂缓 rec_lock 轮询，避免唤醒瞬间敲打 viewUnified2.so 原厂 WB 读取 (Issue #152) */
-    if (rt->wake_quiet_until_ms != 0u && now_ms < rt->wake_quiet_until_ms) {
+    /* 唤醒静默窗口 + 额外 settle 内暂缓 rec_lock 轮询，避免敲打尚未就绪的 viewUnified2 WB 读取 (#152/#180) */
+    if (rt->wake_quiet_until_ms != 0u && now_ms < rt->wake_quiet_until_ms + ZVP_WAKE_EXTRA_SETTLE_MS) {
         return false;
     }
     bool overlay_dirty = false;
@@ -1436,7 +1508,7 @@ static bool mod_rec_lock_tick(zvp_runtime_t *rt, uint64_t now_ms,
 
 static bool mod_rec_lock_needs_fast_tick(const zvp_runtime_t *rt, uint64_t now_ms)
 {
-    if (rt->wake_quiet_until_ms != 0u && now_ms < rt->wake_quiet_until_ms) {
+    if (rt->wake_quiet_until_ms != 0u && now_ms < rt->wake_quiet_until_ms + ZVP_WAKE_EXTRA_SETTLE_MS) {
         return false;
     }
     uint32_t cur_seq = __atomic_load_n(&rt->input.awb_lock_toggle_seq, __ATOMIC_ACQUIRE);
@@ -1486,12 +1558,23 @@ static int usb_rec_set_og_cb(void *user, uint8_t og_preset)
     zvp_opengate_mode_t want_og = (og_preset == 2u) ? ZVP_OPENGATE_MODE_BINNING_24P
                                 : (og_preset == 1u) ? ZVP_OPENGATE_MODE_BINNING_30P
                                                     : ZVP_OPENGATE_MODE_OFF;
+    if (want_og != ZVP_OPENGATE_MODE_OFF) {
+        /* #175/#181：启用 OpenGate 前先确保机身切到原厂 HD 录制规格 */
+        zvp_movie_spec_t want_spec = (want_og == ZVP_OPENGATE_MODE_BINNING_24P)
+                                         ? ZVP_MOVIE_SPEC_HD_24P : ZVP_MOVIE_SPEC_HD_30P;
+        int mrc = zvp_bridge_sync_movie_rec_preset(want_spec);
+        if (mrc != 0) {
+            zvp_logf("[usb_rec] OpenGate blocked: HD sync rc=%d og_preset=%u",
+                     mrc, (unsigned)og_preset);
+            return mrc;
+        }
+    }
     int rc = 0;
     if (rt->opengate.mode != want_og) {
         rc = zvp_opengate_set_mode(&rt->opengate, want_og);
     }
-    if (rc == 0) {
-        zvp_movie_spec_t want_spec = (og_preset == 2u) ? ZVP_MOVIE_SPEC_HD_24P : ZVP_MOVIE_SPEC_HD_30P;
+    if (rc == 0 && want_og == ZVP_OPENGATE_MODE_OFF) {
+        zvp_movie_spec_t want_spec = ZVP_MOVIE_SPEC_HD_30P;
         (void)zvp_bridge_sync_movie_rec_preset(want_spec);
     }
     return rc;

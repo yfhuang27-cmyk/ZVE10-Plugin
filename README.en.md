@@ -31,7 +31,7 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
 
 | Area | Feature | Status | Summary |
 | :---: | :--- | :---: | :--- |
-| **Overlay** | **Swipe-Right Filter Drawer** | ✅ | Dual card-free built-in 56-look film packs (V2 & V1), 9-axis live tuning, SD `.zplook` hot-import & [ZVP-Share Hub](https://nolan2628.github.io/ZVP-Share/) |
+| **Overlay** | **Swipe-Right Filter Drawer** | ✅ | Dual card-free built-in packs: V3 (70 looks incl. VLog 11 & NC+/VLV+/AST+) & V1Fuji (11 Fuji looks), 9-axis live tuning, SD `.zplook` hot-import & [ZVP-Share Hub](https://nolan2628.github.io/ZVP-Share/) |
 | **Display** | **Portrait Pose Line-Art Guide** | ✅ | Zero-overlay clean live-view guide (centered in 16:9 above the stock bar, full shutter/touch pass-through); dedicated C1 setup page with `.zppose` packs, `2×3` gallery, 5 angles, mirror & Start button; supports auto gravity rotation, temporary W/T rocker cycling (1.2s top pill toast) & 15% auto-fade while adjusting params (instant restore on S1 half-press), plus [ZVP-Share Poses](https://nolan2628.github.io/ZVP-Share/) |
 | **Display** | **LCD Calibration / Aspect Mask** | ✅ | Rear-LCD-only transparent calibration workbench (zero effect on recorded files); 12 aspect masks & rule-of-thirds guides |
 | **Display** | **Monitor LUT / Color Pad / AF Box** | ✅ | Log/HLG Monitor LUT restore, long-press `Fn` 2D Color/WB pad baked SOOC, and single-photo playback focus box |

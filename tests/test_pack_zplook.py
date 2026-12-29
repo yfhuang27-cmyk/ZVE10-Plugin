@@ -118,44 +118,56 @@ def test_builtin_zplook_assets_valid() -> None:
     magic, ver, cnt, entry_sz, _ = struct.unpack_from("<8sIIII", blob, 0)
     assert magic == b"ZPLOOK01"
     assert ver == 2
-    assert cnt == 67
+    assert cnt == 70
     assert entry_sz == 2656
-    assert len(blob) == 24 + 67 * 2656 + 4
+    assert len(blob) == 24 + 70 * 2656 + 4
     assert struct.unpack_from("<I", blob, len(blob) - 4)[0] == (zlib.crc32(blob[:-4]) & 0xFFFFFFFF)
+    def_ids = []
     for i in range(cnt):
         e = blob[24 + i * 2656 : 24 + (i + 1) * 2656]
         ext_flags = struct.unpack_from("<I", e, 2600)[0]
         assert ext_flags in (0, 1)
         assert struct.unpack_from("<I", e, 2652)[0] == (zlib.crc32(e[:2652]) & 0xFFFFFFFF)
+        def_ids.append(e[:32].split(b"\x00", 1)[0].decode("utf-8"))
 
-    addon_path = ROOT_DIR / "assets/lut/zvp_vlog_alchemy_11.zplook"
-    assert addon_path.exists(), f"缺少 V-Log-Alchemy 扩展包: {addon_path}"
-    addon_blob = addon_path.read_bytes()
-    a_magic, a_ver, a_cnt, a_esz, _ = struct.unpack_from("<8sIIII", addon_blob, 0)
-    assert a_magic == b"ZPLOOK01"
-    assert a_ver == 2
-    assert a_cnt == 11
-    assert a_esz == 2656
-    assert len(addon_blob) == 24 + 11 * 2656 + 4
-    assert struct.unpack_from("<I", addon_blob, len(addon_blob) - 4)[0] == (zlib.crc32(addon_blob[:-4]) & 0xFFFFFFFF)
-    for i in range(a_cnt):
-        e = addon_blob[24 + i * 2656 : 24 + (i + 1) * 2656]
-        assert struct.unpack_from("<I", e, 2600)[0] in (0, 1)
-        assert struct.unpack_from("<I", e, 2652)[0] == (zlib.crc32(e[:2652]) & 0xFFFFFFFF)
+    # 新增的 rawfuji 来源富士滤镜：NC+ / VLV+ / AST+（位于富士组末尾）
+    for idx, expected in ((23, ("fuji-nc-plus", "NC+", "NC+")), (24, ("fuji-velvia-plus", "VLV+", "VLV+")), (25, ("fuji-astia-plus", "AST+", "AST+"))):
+        e = blob[24 + idx * 2656 : 24 + (idx + 1) * 2656]
+        assert e[:32].split(b"\x00", 1)[0].decode("utf-8") == expected[0]
+        assert e[32:96].split(b"\x00", 1)[0].decode("utf-8") == expected[1]
+        assert e[96:104].split(b"\x00", 1)[0].decode("utf-8") == expected[2]
 
-    v1_path = ROOT_DIR / "assets/lut/zvp_v1.zplook"
-    assert v1_path.exists(), f"缺少经典内置资源: {v1_path}"
+    # V-Log-Alchemy 11 款已并入 V3，不再作为独立包存在
+    vlog_ids = [
+        "leica-classic", "leica-natural", "red-ipp2-soft", "red-filmbias", "red-bleach",
+        "red-offset", "red-achromic", "cineon-2383", "cineon-3513", "fuji-acros", "nikon-nlog709",
+    ]
+    assert def_ids[-11:] == vlog_ids
+    assert not (ROOT_DIR / "assets/lut/zvp_vlog_alchemy_11.zplook").exists()
+
+    # V1 已精简为仅含 11 款富士滤镜的 V1Fuji 包
+    assert not (ROOT_DIR / "assets/lut/zvp_v1.zplook").exists()
+    v1_path = ROOT_DIR / "assets/lut/zvp_v1fuji.zplook"
+    assert v1_path.exists(), f"缺少 V1Fuji 内置资源: {v1_path}"
     v1_blob = v1_path.read_bytes()
     v1_magic, v1_ver, v1_cnt, v1_esz, _ = struct.unpack_from("<8sIIII", v1_blob, 0)
     assert v1_magic == b"ZPLOOK01"
     assert v1_ver == 1
-    assert v1_cnt == 56
+    assert v1_cnt == 11
     assert v1_esz == 2604
-    assert len(v1_blob) == 24 + 56 * 2604 + 4
+    assert len(v1_blob) == 24 + 11 * 2604 + 4
     assert struct.unpack_from("<I", v1_blob, len(v1_blob) - 4)[0] == (zlib.crc32(v1_blob[:-4]) & 0xFFFFFFFF)
     for i in range(v1_cnt):
         e = v1_blob[24 + i * 2604 : 24 + (i + 1) * 2604]
+        assert e[:32].split(b"\x00", 1)[0].decode("utf-8").startswith("fuji-")
         assert struct.unpack_from("<I", e, 2600)[0] == (zlib.crc32(e[:2600]) & 0xFFFFFFFF)
+
+    # 内置头文件只包含 V3(default) 与 V1Fuji(legacy_v1 槽位)，不再包含 V2 / SLog3 独立 blob
+    h_text = (ROOT_DIR / "include/zvp_zplook_builtins.h").read_text(encoding="utf-8")
+    assert f"#define G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE {len(blob)}u" in h_text
+    assert f"#define G_ZVP_ZPLOOK_LEGACY_V1_BLOB_SIZE {len(v1_blob)}u" in h_text
+    assert "g_zvp_zplook_legacy_v2_blob" not in h_text
+    assert "g_zvp_zplook_fuji_slog3_blob" not in h_text
 
 
 def test_reject_invalid_recipes_and_specs(tmp_path: Path) -> None:

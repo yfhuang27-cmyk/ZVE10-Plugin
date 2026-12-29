@@ -9,6 +9,8 @@
 extern "C" {
 #endif
 
+#define ZVP_CAL_MAX_WAKE_REAPPLY 1u /* 同一开机会话内唤醒最多重刷 1 次（#180） */
+
 /* ============================================================================
  * Sony ZV-E10 VPH 面板硬件校色引擎协议定义 (基于真机 DRAM 与 av-cam.bin 实证)
  * - 纯 RAM 活跃工作槽位注入，绝不写入 Backup Flash
@@ -235,6 +237,7 @@ typedef struct zvp_color_cal_ctx {
     zvp_cal_hw_payload_t src_applied[ZVP_CAL_VPH_SRC_COUNT];
 
     uint32_t reapply_count;
+    uint32_t wake_reapply_count; /* 本次开机会话内唤醒重刷次数（#180 上限 1 次） */
     uint8_t  boot_reapply_stage;    /* 0=未安排/已完成, 1..3=冷启动多阶段补刷待执行阶段 */
     uint64_t boot_reapply_due_ms;   /* 下次冷启动补刷触发时间 */
     int      last_apply_rc;

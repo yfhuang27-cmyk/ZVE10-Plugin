@@ -12,6 +12,8 @@ build-arm-tw/
 build-release/
 build-tmp-*/
 build-looks/
+build-shots/
+build-shots-*/
 captures/
 dist/
 CMakeFiles/

@@ -254,7 +254,9 @@ static int lut_plat_refresh_preview(int8_t req_sharpness,
     }
 
     int32_t style = 0, box = 0, contrast = 0, saturation = 0, stock_sharp = 0;
+    uint64_t get_t0 = zvp_monotonic_ms();
     int rc = fn_get(0u, 0u, &style, &box, &contrast, &saturation, &stock_sharp, 0, 0);
+    uint64_t get_ms = zvp_monotonic_ms() - get_t0;
     local.style = style;
     local.box = box;
     local.contrast = contrast;
@@ -269,7 +271,8 @@ static int lut_plat_refresh_preview(int8_t req_sharpness,
 
     if (rc != 0 || (uint32_t)style > 19u || !zvp_lut_sharpness_valid(stock_sharp)) {
         local.rc = (rc != 0) ? rc : -EINVAL;
-        s_fail_hold_until_ms = call_now + 1000u;
+        /* 失败后 3s 内不再敲打原厂视图管线，避免唤醒/异常态高频重入 (#152/#193) */
+        s_fail_hold_until_ms = call_now + 3000u;
         if (local.rc != s_last_err_rc || log_now < s_last_err_log_ms ||
             (log_now - s_last_err_log_ms) >= 2000u) {
             s_last_err_rc = local.rc;
@@ -294,8 +297,18 @@ static int lut_plat_refresh_preview(int8_t req_sharpness,
     if (eff_sharp > ZVP_LUT_SHARPNESS_MAX) eff_sharp = ZVP_LUT_SHARPNESS_MAX;
     local.applied_sharpness = eff_sharp;
 
+    uint64_t sub_t0 = zvp_monotonic_ms();
     int src = fn_submit(0u, 0u, style, box, contrast, saturation, eff_sharp);
+    uint64_t sub_ms = zvp_monotonic_ms() - sub_t0;
     local.rc = src;
+    if (get_ms + sub_ms >= 120u) {
+        static uint64_t s_last_slow_ms = 0u;
+        if (s_last_slow_ms == 0u || log_now < s_last_slow_ms || (log_now - s_last_slow_ms) >= 2000u) {
+            s_last_slow_ms = log_now;
+            zvp_logf("[lut] preview native slow get=%llums submit=%llums rc=%d",
+                     (unsigned long long)get_ms, (unsigned long long)sub_ms, src);
+        }
+    }
     if (src != s_last_ok_rc || log_now < s_last_ok_log_ms ||
         (log_now - s_last_ok_log_ms) >= 2000u) {
         s_last_ok_rc = src;
@@ -688,13 +701,9 @@ int zvp_bridge_init_lut_ops(zvp_lut_platform_ops_t *out_lut_ops)
     out_lut_ops->hook_blob_len       = ZVP_COLOR_BLOB_SIZE;
     out_lut_ops->default_bundle_data   = g_zvp_zplook_default_blob;
     out_lut_ops->default_bundle_len    = G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE;
-#if ZVP_FEAT_LUT_V3
-    out_lut_ops->v3_bundle_data        = g_zvp_zplook_v3_blob;
-    out_lut_ops->v3_bundle_len         = G_ZVP_ZPLOOK_V3_BLOB_SIZE;
-#endif
 #if ZVP_FEAT_LUT_LEGACY_V1
     out_lut_ops->legacy_v1_bundle_data = g_zvp_zplook_legacy_v1_blob;
-    out_lut_ops->legacy_v1_bundle_len  = G_ZVP_ZPLOOK_LEGACY_V1_BLOB_SIZE;
+    out_lut_ops->legacy_v1_bundle_len  = G_ZVP_ZPLOOK_LEGACY_V1_BLOB_SIZE; /* V1Fuji 11 款富士滤镜 */
 #endif
     out_lut_ops->remove_file         = zvp_hal_remove_file;
     out_lut_ops->apply_yap_grain     = lut_plat_apply_yap_grain;
@@ -1033,6 +1042,21 @@ static bool movie_already_at_spec(zvp_movie_spec_t spec, bool is_mr)
     return false;
 }
 
+/* 仅读取当前机身录像 Backup 字段判断是否已处于 XAVC S HD 档位：
+ * PAL 制式无已验证帧率表不能自动写入，但若用户已手动切到 HD 25p，仍应放行 OpenGate。 */
+static bool movie_current_is_hd(bool is_mr)
+{
+    uint8_t fmt = 0u, sz = 0u, sp52 = 0u;
+    if (!movie_read_u8(ZVP_BKID_MV_FMT_MAIN, false, &fmt) ||
+        !movie_read_u8(ZVP_BKID_MV_SZ, false, &sz)) {
+        return false;
+    }
+    if (!is_mr && !movie_read_u8(ZVP_BKID_MV_FMT_SPEC, true, &sp52)) {
+        return false;
+    }
+    return zvp_movie_format_is_hd(fmt, sp52, sz, is_mr);
+}
+
 int zvp_bridge_sync_movie_rec_preset(zvp_movie_spec_t spec)
 {
     if (spec == ZVP_MOVIE_SPEC_STOCK) {
@@ -1060,6 +1084,14 @@ int zvp_bridge_sync_movie_rec_preset(zvp_movie_spec_t spec)
     if (movie_already_at_spec(spec, is_mr)) {
         zvp_logf("[movie_sync] already matched spec=%u (%s, mr=%d)",
                  (unsigned)spec, is_ntsc ? "NTSC" : "PAL", is_mr ? 1 : 0);
+        return 0;
+    }
+    /* PAL 无法安全自动写帧率表，但当前已手动切到原厂 HD 档位时直接放行 OpenGate/HD 模式，
+     * 不写任何 Backup 键，避免再被 PAL 保护误拦截。 */
+    if ((spec == ZVP_MOVIE_SPEC_HD_24P || spec == ZVP_MOVIE_SPEC_HD_30P) &&
+        !is_ntsc && movie_current_is_hd(is_mr)) {
+        zvp_logf("[movie_sync] PAL already HD: keep current HD (target=%u, mr=%d)",
+                 (unsigned)spec, is_mr ? 1 : 0);
         return 0;
     }
     /* Issue #115：PAL 无经过实机验证的 Backup 表，拒绝把 NTSC 帧率组合写入 PAL 机身 */
@@ -1201,6 +1233,63 @@ int zvp_bridge_movie_rec_recover_boot(void)
         return rrc;
     }
     return 1;
+}
+
+/* 运行时守卫：OpenGate/hires 生效期间，若用户在原厂菜单里把机身录像规格改成不兼容档位
+ * （例如 OpenGate 下改回 4K），返回 1 供 UI tick 立即关闭插件硬件位点，避免花屏/硬复位。 */
+int zvp_bridge_movie_spec_incompatible(uint8_t hires_mode, uint8_t og_mode)
+{
+    zvp_movie_spec_t need = zvp_hires_required_movie_spec(hires_mode, og_mode);
+    if (need == ZVP_MOVIE_SPEC_STOCK) {
+        return 0;
+    }
+    if (zvp_hal_is_movie_recording()) {
+        return 0; /* 录像中不做规格切换判定，避免干扰正常录制 */
+    }
+    bool is_mr = zvp_hal_is_mr_mode();
+    uint8_t fmt = 0u, sz = 0u, sp52 = 0u;
+    if (!movie_read_u8(ZVP_BKID_MV_FMT_MAIN, false, &fmt) ||
+        !movie_read_u8(ZVP_BKID_MV_SZ, false, &sz)) {
+        return 0; /* 读取失败无法判定，保守放行 */
+    }
+    if (!is_mr && !movie_read_u8(ZVP_BKID_MV_FMT_SPEC, true, &sp52)) {
+        return 0;
+    }
+    if (fmt != 9u) {
+        return 1; /* 非 XAVC S（如切到 MP4/AVCHD 等）与 OpenGate/hires 不兼容 */
+    }
+    bool is_hd = zvp_movie_format_is_hd(fmt, sp52, sz, is_mr);
+    uint8_t tv_sys = 0u;
+    bool tv_ok = movie_read_u8(ZVP_BKID_MV_TV_SYS, true, &tv_sys);
+    bool is_ntsc = (tv_ok && tv_sys == 1u);
+    if (need == ZVP_MOVIE_SPEC_HD_24P || need == ZVP_MOVIE_SPEC_HD_30P) {
+        if (!is_hd) {
+            return 1; /* 例如 OpenGate 生效时手动切回 4K */
+        }
+        if (is_ntsc && !movie_already_at_spec(need, is_mr)) {
+            return 1; /* NTSC 下帧率/档位偏移也会破坏 OpenGate 时序 */
+        }
+        return 0; /* PAL 手动 HD 仅按分辨率允许 */
+    }
+    if (need == ZVP_MOVIE_SPEC_4K_30P) {
+        bool is_4k = !is_hd && (sz != 0u || (!is_mr && sp52 == 11u));
+        if (!is_4k) {
+            return 1;
+        }
+        if (is_ntsc && !movie_already_at_spec(need, is_mr)) {
+            return 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+void zvp_bridge_drop_movie_rec_snapshot(void)
+{
+    (void)zvp_hal_remove_file(ZVP_MOVIE_SNAP_PATH);
+    memset(&s_movie_snap, 0, sizeof(s_movie_snap));
+    s_movie_snap_loaded = false;
+    zvp_logf("[movie_sync] dropped movie snapshot after external spec change");
 }
 
 int zvp_bridge_init_opengate_ops(zvp_opengate_platform_ops_t *out_ops)

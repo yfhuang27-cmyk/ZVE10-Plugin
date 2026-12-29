@@ -216,13 +216,17 @@ static uint8_t detect_embed_kind(const zvp_lut_ctx_t *ctx, const uint8_t *bytes,
         memcmp(ctx->ops.arri10_bundle_data, bytes, size) == 0) {
         return 3u;
     }
-    if (ctx->ops.v3_bundle_data && ctx->ops.v3_bundle_len == size &&
-        memcmp(ctx->ops.v3_bundle_data, bytes, size) == 0) {
-        return 5u;
-    }
     if (ctx->ops.legacy_v1_bundle_data && ctx->ops.legacy_v1_bundle_len == size &&
         memcmp(ctx->ops.legacy_v1_bundle_data, bytes, size) == 0) {
         return 4u;
+    }
+    if (ctx->ops.legacy_v2_bundle_data && ctx->ops.legacy_v2_bundle_len == size &&
+        memcmp(ctx->ops.legacy_v2_bundle_data, bytes, size) == 0) {
+        return 5u;
+    }
+    if (ctx->ops.fuji_slog3_bundle_data && ctx->ops.fuji_slog3_bundle_len == size &&
+        memcmp(ctx->ops.fuji_slog3_bundle_data, bytes, size) == 0) {
+        return 6u;
     }
     return 0u;
 }
@@ -863,7 +867,7 @@ static int save_cfg_to_disk(zvp_lut_ctx_t *ctx)
         memcpy(cfg->favorite_ids[f], ctx->favorite_ids[f], ZVP_LUT_ID_BYTES);
     }
     cfg->fav_reserved[0] = (ctx->active_embed_kind == 4u) ? (uint8_t)ZVP_LUT_CFG_FLAG_LEGACY_V1 :
-                           (ctx->active_embed_kind == 5u) ? (uint8_t)ZVP_LUT_CFG_FLAG_V3 : 0u;
+                           ((ctx->active_embed_kind == 5u) ? (uint8_t)ZVP_LUT_CFG_FLAG_LEGACY_V2 : 0u);
     cfg->crc32 = zvp_lut_crc32(cfg, sizeof(*cfg) - sizeof(cfg->crc32));
 
     int rc = ctx->ops.atomic_write_file(ZVP_LUT_DIR_PATH, ZVP_LUT_CFG_PATH, cfg, sizeof(*cfg));
@@ -1082,6 +1086,33 @@ static int32_t desat_lut3d_axis(int16_t c_axis, int32_t cur_delta, double pull)
     return clamp_i32(next_delta, -64, 63);
 }
 
+static void apply_iy3_luma_clamp_to_lut3d(zvp_lut_slot_packet_t *pkt, int8_t highlights)
+{
+    if (!pkt || highlights >= 0 || (pkt->ch_mask & ZVP_COLOR_CH_LUT3D) == 0u) {
+        return;
+    }
+    double keep = 1.0 - clamp_d(-(double)highlights / 9.0, 0.0, 1.0);
+    for (uint32_t icb = 0u; icb < 9u; icb++) {
+        for (uint32_t icr = 0u; icr < 9u; icr++) {
+            uint16_t hw_idx = g_zvp_stock_lut3d_perm[3u * 81u + icb * 9u + icr];
+            if (hw_idx >= ZVP_COLOR_LUT3D_ENTRIES) {
+                continue;
+            }
+            uint32_t w = pkt->grid1620[hw_idx];
+            int32_t dy = (int32_t)sign_ext7(w >> 16);
+            if (dy > 0) {
+                int32_t new_dy = round_i32((double)dy * keep);
+                if (new_dy < 0) new_dy = 0;
+                if (new_dy != dy) {
+                    int32_t dcb = (int32_t)sign_ext7(w >> 8);
+                    int32_t dcr = (int32_t)sign_ext7(w);
+                    pkt->grid1620[hw_idx] = pack_lut3d_word(new_dy, dcb, dcr);
+                }
+            }
+        }
+    }
+}
+
 static void apply_highlight_desat_to_lut3d(zvp_lut_slot_packet_t *pkt, int8_t highlights)
 {
     if (!pkt || highlights >= 0) {
@@ -1229,35 +1260,65 @@ static void apply_tone_curve_adj(uint32_t y96[96], const uint8_t exps[9], zvp_lu
         y_work[i] = y_orig[i];
     }
 
-    /* 压高光时解锁 x ∈ (4096, 8192] 隐藏余量：基于物理输入坐标 x_i 实施 Filmic Shoulder 软滚落 */
+    double h_neg_amt = (adj.highlights < 0) ? clamp_d(-(double)adj.highlights / 9.0, 0.0, 1.0) : 0.0;
+
+    /* 压高光时解锁 x ∈ (4096, 8192] 隐藏余量：基于物理输入坐标 x_i 实施 Filmic Shoulder 软滚落。
+     * 同时识别平顶与渐近高光尾部（如 V2 ricoh-gr-pos），避免 k_sat==95 短路整段余量解锁。 */
     if (adj.highlights < 0) {
-        double h_amt = clamp_d(-(double)adj.highlights / 9.0, 0.0, 1.0);
         uint32_t k_sat = 95u;
         double y_top = (double)y96[95];
+        double y_thr = y_top - 120.0;
+        if (y_thr < y_top * 0.996) {
+            y_thr = y_top * 0.996;
+        }
+        if (y_thr > 65250.0) {
+            y_thr = 65250.0;
+        }
         for (uint32_t i = 0u; i < 95u; i++) {
-            if (y96[i] >= 65450u || (y_top > 32768.0 && y96[i] == y96[95])) {
+            if (y96[i] >= 65450u || (y_top > 32768.0 && (y96[i] == y96[95] || (double)y96[i] >= y_thr))) {
                 k_sat = i;
                 break;
+            }
+        }
+        if (x_phys[k_sat] > 4096.0) {
+            for (uint32_t i = 0u; i < 95u; i++) {
+                if (x_phys[i] >= 4096.0) {
+                    if (y_orig[i] >= 0.90) {
+                        k_sat = i;
+                    }
+                    break;
+                }
             }
         }
         double x_sat = x_phys[k_sat];
         if (x_sat < 8192.0 - 1.0) {
             double x_knee = x_sat * 0.25;
-            double x_end = x_sat + (8192.0 - x_sat) * h_amt;
+            double x_end = x_sat + (8192.0 - x_sat) * h_neg_amt;
             double span_in = x_sat - x_knee;
             double span_out = x_end - x_knee;
             if (span_in > 1.0 && span_out > span_in) {
+                double tail_gap = (y_orig[95] > y_orig[k_sat]) ? (y_orig[95] - y_orig[k_sat]) : 0.0;
                 for (uint32_t i = 0u; i < 96u; i++) {
                     double xi = x_phys[i];
                     if (xi > x_knee) {
                         double s = (xi - x_knee) / span_out;
                         if (s >= 1.0) {
-                            y_work[i] = y_orig[k_sat];
+                            y_work[i] = y_orig[i];
                         } else {
                             double alpha = span_out / span_in;
                             double g = (alpha * s) / (1.0 + (alpha - 1.0) * s);
                             double x_src = x_knee + span_in * g;
-                            y_work[i] = eval_ec_curve_at_x(x_phys, y_orig, x_src);
+                            double y_src = eval_ec_curve_at_x(x_phys, y_orig, x_src);
+                            if (tail_gap > 0.0) {
+                                y_src += tail_gap * (s * s * s);
+                                if (y_src > y_orig[95]) {
+                                    y_src = y_orig[95];
+                                }
+                            }
+                            if (y_src > y_orig[i]) {
+                                y_src = y_orig[i];
+                            }
+                            y_work[i] = y_src;
                         }
                     }
                 }
@@ -1272,16 +1333,24 @@ static void apply_tone_curve_adj(uint32_t y96[96], const uint8_t exps[9], zvp_lu
             double s_curve = v * v * (3.0 - 2.0 * v);
             v = clamp_d(v + (s_curve - v) * c_w * 1.4, 0.0, 1.0);
         } else if (adj.contrast < 0) {
-            /* 负对比度叠加端区保护包络 4v(1-v)：黑/白位斜率锚定 1.0 防暗部起雾，中灰(0.5)斜率与正向连续对称 */
+            /* 负对比度改为非对称端区保护：黑位 v->0 严格锚定 1.0 防暗部起雾；
+             * 白位在 highlights>=0 时温和护肩，叠拉 highlights<0 时自动释放高光下拉。 */
             double s_curve = v * v * (3.0 - 2.0 * v);
-            double toe_shoulder_env = 4.0 * v * (1.0 - v);
-            v = clamp_d(v + (s_curve - v) * toe_shoulder_env * c_w * 1.4, 0.0, 1.0);
+            double omv = 1.0 - v;
+            double toe_env = 1.0 - omv * omv * omv;
+            double sh_keep = (1.0 - h_neg_amt) * 0.84;
+            double v2 = v * v;
+            double asym_env = toe_env * (1.0 - sh_keep * v2 * v2);
+            v = clamp_d(v + (s_curve - v) * asym_env * c_w * 1.4, 0.0, 1.0);
         }
         if (adj.highlights != 0) {
-            v = clamp_d(v + (u * u) * (1.0 - u) * h_w, 0.0, 1.0);
+            double u2 = u * u;
+            v = clamp_d(v + (1.6 * u2 * u2 * (1.0 - u)) * h_w, 0.0, 1.0);
         }
         if (adj.shadows != 0) {
-            v = clamp_d(v + ((1.0 - u) * (1.0 - u)) * u * d_w, 0.0, 1.0);
+            double om = 1.0 - u;
+            double om2 = om * om;
+            v = clamp_d(v + (1.5 * om2 * om2 * u) * d_w, 0.0, 1.0);
         }
         if (adj.fade > 0u) {
             v = fade_lift + v * (1.0 - fade_lift);
@@ -1414,8 +1483,11 @@ void zvp_lut_apply_adjust_ext_to_packet(const zvp_lut_slot_packet_t *src_pkt,
         apply_sat_to_coef8(out_pkt, sat_mul, !bake_lut3d);
     }
 
-    if (!is_mono && adj.highlights < 0) {
-        apply_highlight_desat_to_lut3d(out_pkt, adj.highlights);
+    if (adj.highlights < 0) {
+        if (!is_mono) {
+            apply_highlight_desat_to_lut3d(out_pkt, adj.highlights);
+        }
+        apply_iy3_luma_clamp_to_lut3d(out_pkt, adj.highlights);
     }
 
     if (ext && (ext->wb_ba != 0 || ext->wb_gm != 0)) {
@@ -1580,6 +1652,17 @@ static void sanitize_lut3d_hw_bounds_and_ec(zvp_color_bank_t *bank)
                     int32_t dcb = (int32_t)sign_ext7(w >> 8);
                     int32_t dcr = (int32_t)sign_ext7(w);
                     lut3d_hw[idx0] = pack_lut3d_word(-2, dcb, dcr);
+                }
+            }
+            /* Issue #167: iy=3 (Y=192) 高光彩色节点正 dY 上限钳位，防止下游把高光重新抬爆 */
+            uint16_t idx3 = g_zvp_stock_lut3d_perm[3u * 81u + icb * 9u + icr];
+            if (idx3 < ZVP_COLOR_LUT3D_ENTRIES) {
+                uint32_t w = lut3d_hw[idx3];
+                int32_t dy = (int32_t)sign_ext7(w >> 16);
+                if (dy > 8) {
+                    int32_t dcb = (int32_t)sign_ext7(w >> 8);
+                    int32_t dcr = (int32_t)sign_ext7(w);
+                    lut3d_hw[idx3] = pack_lut3d_word(8, dcb, dcr);
                 }
             }
             uint16_t idx4 = g_zvp_stock_lut3d_perm[4u * 81u + icb * 9u + icr];
@@ -1796,6 +1879,7 @@ static int apply_kernel_selection(zvp_lut_ctx_t *ctx, uint32_t sel)
     if (rc == 0) {
         ctx->pal_override_active = false;
         ctx->kernel_catalog_digest = ctx->bundle_digest;
+        ctx->power_quiesced = false;
         uint8_t tg = (sel == 0u) ? 0u : ctx->grain[sel];
         uint8_t ts = (sel == 0u) ? 0u : ctx->soft[sel];
         (void)sync_hw_effects(ctx, tg, ts, false);
@@ -1810,8 +1894,8 @@ static void refresh_preview_if_needed(zvp_lut_ctx_t *ctx, uint32_t sel)
     }
     zvp_lut_preview_info_t info;
     memset(&info, 0, sizeof(info));
-    if (ctx->preview_hold) {
-        /* 唤醒静默期：原厂视图管线可能尚未重建完成，暂缓原生调用，由上层在窗口结束后补刷 */
+    if (ctx->preview_hold || ctx->power_quiesced) {
+        /* 唤醒静默期/休眠静默期：原厂视图管线可能尚未就绪，暂缓原生调用 */
         info.rc = -EAGAIN;
         ctx->last_preview = info;
         return;
@@ -1869,6 +1953,20 @@ static bool disk_cfg_requests_legacy_v1(const zvp_lut_ctx_t *ctx)
     return res;
 }
 
+static bool disk_cfg_requests_legacy_v2(const zvp_lut_ctx_t *ctx)
+{
+    if (!ctx || !ctx->ops.legacy_v2_bundle_data || ctx->ops.legacy_v2_bundle_len == 0u) {
+        return false;
+    }
+    zvp_lut_cfg_disk_t *cfg = (zvp_lut_cfg_disk_t *)calloc(1u, sizeof(zvp_lut_cfg_disk_t));
+    if (!cfg) {
+        return false;
+    }
+    bool res = read_cfg_from_disk(ctx, cfg) && ((cfg->fav_reserved[0] & ZVP_LUT_CFG_FLAG_LEGACY_V2) != 0u);
+    free(cfg);
+    return res;
+}
+
 int zvp_lut_load_bundle_and_cfg(zvp_lut_ctx_t *ctx)
 {
     if (!ctx || !ctx->initialized) {
@@ -1879,6 +1977,12 @@ int zvp_lut_load_bundle_and_cfg(zvp_lut_ctx_t *ctx)
     size_t got = 0u;
     const void *refresh_data = ctx->ops.default_bundle_data;
     size_t refresh_len = ctx->ops.default_bundle_len;
+    /* 若用户此前显式选择内置 V1Fuji，则刷新/回退同样保留 V1Fuji 包 */
+    if (disk_cfg_requests_legacy_v1(ctx) &&
+        ctx->ops.legacy_v1_bundle_data && ctx->ops.legacy_v1_bundle_len > 0u) {
+        refresh_data = ctx->ops.legacy_v1_bundle_data;
+        refresh_len = ctx->ops.legacy_v1_bundle_len;
+    }
     if (ctx->ops.read_file &&
         ctx->ops.read_file(ZVP_LUT_BUNDLE_PATH, ctx->bundle_bytes, sizeof(ctx->bundle_bytes), &got) == 0) {
         if (parse_bundle_into_ctx(ctx, ctx->bundle_bytes, got) == 0) {
@@ -1886,9 +1990,21 @@ int zvp_lut_load_bundle_and_cfg(zvp_lut_ctx_t *ctx)
             /* 若闪存保留的是上一版内置滤镜包，开机自动刷新为 S-Log3 闭环重训新版，避免用户自定义包误伤 */
             uint64_t bundle_fnv = fnv1a_64_bytes(ctx->bundle_bytes, got);
             if (got == 145852u && bundle_fnv == 0x13BCA01BC3974E57ULL) {
-                if (!disk_cfg_requests_legacy_v1(ctx)) {
+                /* 旧版 56 款 V1 包已精简为 V1Fuji 11 款富士包：自动刷新（保留 V1Fuji 选择或升级至 V3） */
+                stale_builtin = true;
+            } else if (got == 177980u && bundle_fnv == 0x807E2FC8CF731892ULL) {
+                if (!disk_cfg_requests_legacy_v2(ctx)) {
                     stale_builtin = true;
                 }
+            } else if (got == 185948u && bundle_fnv == 0xB5E572153163EE3FULL) {
+                /* 旧版 70 款内置默认包（含 NC+/VLV+/AST+）：自动升级至 F-Log2 BAL 版 67 款 */
+                stale_builtin = true;
+            } else if (ctx->num_slots == 71u &&
+                       strcmp(ctx->look_ids[24], "fuji-nc-plus") == 0 &&
+                       strcmp(ctx->look_ids[25], "fuji-velvia-plus") == 0 &&
+                       strcmp(ctx->look_ids[26], "fuji-astia-plus") == 0) {
+                /* 含 3 款 + 变体的旧 70 款包（即使微调过参数）同样自动升级至新 67 款 */
+                stale_builtin = true;
             } else if (got == 31276u && bundle_fnv == 0xF6108F75A1C3DBD7ULL) {
                 stale_builtin = true;
                 if (ctx->ops.fuji12_bundle_data && ctx->ops.fuji12_bundle_len > 0u) {
@@ -1921,6 +2037,40 @@ int zvp_lut_load_bundle_and_cfg(zvp_lut_ctx_t *ctx)
                 ((got == 148764u && bundle_fnv == 0x9837847010BB10C0ULL) ||
                  (strcmp(ctx->look_ids[1], "zve10m2-st") == 0 && ctx->num_slots == 57u &&
                   strcmp(ctx->look_ids[56], "hasselblad-hncsf") == 0))) {
+                stale_builtin = true;
+            }
+            if (!stale_builtin &&
+                ctx->num_slots == 68u &&
+                bundle_fnv != 0xA48AAED40F241177ULL &&
+                strcmp(ctx->look_ids[1], "zve10m2-st") == 0 &&
+                strcmp(ctx->look_ids[21], "fuji-nc") == 0 &&
+                strcmp(ctx->look_ids[67], "nikon-nlog709") == 0) {
+                /* 旧版 67 款默认包（3 款哈苏版）：自动升级至 68 款（新增 THNCS 与 V1-HNCS+） */
+                stale_builtin = true;
+            }
+            if (!stale_builtin &&
+                ctx->num_slots == 69u &&
+                strcmp(ctx->look_ids[1], "zve10m2-st") == 0 &&
+                strcmp(ctx->look_ids[67], "fuji-acros") == 0 &&
+                strcmp(ctx->look_ids[68], "nikon-nlog709") == 0) {
+                /* 上一版跨段 68 款默认包（acros 在 idx 67、leica-m8 在 idx 43）：自动升级至品牌连续版 */
+                stale_builtin = true;
+            }
+            if (!stale_builtin &&
+                ctx->num_slots == 69u &&
+                strcmp(ctx->look_ids[1], "zve10m2-st") == 0 &&
+                strcmp(ctx->look_ids[57], "leica-m8") != 0 &&
+                strcmp(ctx->look_ids[57], "leica-classic") == 0) {
+                /* 上一版 leica-classic 在 idx 57（M8 在 idx 43）的跨段 68 款默认包 */
+                stale_builtin = true;
+            }
+            if (!stale_builtin &&
+                ctx->num_slots == 69u &&
+                bundle_fnv != 0xBEE810F6FD8F590BULL &&
+                strcmp(ctx->look_ids[1], "zve10m2-st") == 0 &&
+                strcmp(ctx->look_ids[57], "leica-m8") == 0 &&
+                strcmp(ctx->look_ids[24], "fuji-acros") == 0) {
+                /* 同布局但哈希非本版的其它 68 款默认包：自动升级至本版 */
                 stale_builtin = true;
             }
             if (!stale_builtin) {
@@ -2354,7 +2504,7 @@ int zvp_lut_toggle_enable(zvp_lut_ctx_t *ctx, uint32_t *io_last_nonzero_sel, boo
     return zvp_lut_select_slot(ctx, target, persist_cfg, true);
 }
 
-int zvp_lut_force_refresh(zvp_lut_ctx_t *ctx)
+int zvp_lut_force_refresh_ex(zvp_lut_ctx_t *ctx, bool refresh_preview)
 {
     if (!ctx || !ctx->initialized) {
         return -EINVAL;
@@ -2381,10 +2531,45 @@ int zvp_lut_force_refresh(zvp_lut_ctx_t *ctx)
     } else if (ctx->hook_installed) {
         (void)apply_kernel_selection(ctx, 0u);
     }
+    ctx->power_quiesced = false;
+    if (!refresh_preview) {
+        /* 唤醒期 viewUnified2.so 可能仍在重建，get_stock/submit 失败会把 UI 线程拖进
+         * 无效重试并导致唤醒黑屏 (#193)。这里只恢复 SHM/内核，预览延后到显式操作。 */
+        snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s",
+                 ZVP_TR("内核已恢复（预览暂缓）", "Kernel restored (preview deferred)", "Đã khôi phục nhân (hoãn xem thử)", "カーネル復元（プレビュー保留）", "คืนค่าเคอร์เนลแล้ว (เลื่อนพรีวิว)", "Inti dipulihkan (pratinjau ditunda)", "內核已恢復（預覽暫緩）"));
+        return 0;
+    }
     refresh_preview_if_needed(ctx, ctx->active_sel);
     snprintf(ctx->last_msg, sizeof(ctx->last_msg), ZVP_TR("刷新预览完成 rc=%d (style=%d)", "Preview updated rc=%d (style=%d)", "Đã xem thử %d (kiểu=%d)", "プレビュー更新 rc=%d (style=%d)", "อัปเดตพรีวิว rc=%d (style=%d)", "Pratinjau ok rc=%d (style=%d)", "重新整理預覽完成 rc=%d (style=%d)"),
              ctx->last_preview.rc, ctx->last_preview.style);
     return ctx->last_preview.rc;
+}
+
+int zvp_lut_force_refresh(zvp_lut_ctx_t *ctx)
+{
+    return zvp_lut_force_refresh_ex(ctx, true);
+}
+
+void zvp_lut_power_quiesce(zvp_lut_ctx_t *ctx)
+{
+    if (!ctx || !ctx->initialized || ctx->power_quiesced) {
+        return;
+    }
+    bool filter_active = (ctx->active_sel > 0u) || ctx->pal_override_active;
+    if (!filter_active && ctx->applied_grain == 0u && ctx->applied_soft == 0u) {
+        /* 当前无生效滤镜/调色盘/颗粒效果，无需在挂起路径做多余物理写 */
+        return;
+    }
+    if (filter_active && ctx->hook_installed && ctx->ops.phys_write) {
+        /* 休眠/关机前把 SHM 切 BYPASS 并归还 EC 目录，避免 RTOS 色彩 thunk 在管线拆除窗口
+         * 继续改写 coord/matrix/EC；全程只做物理写，不调用 viewUnified2 原生预览。 */
+        (void)publish_packet_to_shm(ctx, NULL, false);
+        (void)restore_stock_ec_dir_slots(ctx);
+    }
+    if (ctx->applied_grain != 0u || ctx->applied_soft != 0u) {
+        (void)sync_hw_effects(ctx, 0u, 0u, false);
+    }
+    ctx->power_quiesced = true;
 }
 
 int zvp_lut_refresh_preview_only(zvp_lut_ctx_t *ctx)
@@ -2865,6 +3050,7 @@ int zvp_lut_full_reset(zvp_lut_ctx_t *ctx)
     ctx->cfg_dirty = false;
     ctx->pal_override_active = false;
     ctx->kernel_catalog_digest = 0u;
+    ctx->power_quiesced = false;
 
     if (ctx->ops.remove_file) {
         (void)ctx->ops.remove_file(ZVP_LUT_CFG_PATH);
@@ -2944,11 +3130,13 @@ int zvp_lut_scan_sd_bundles(zvp_lut_ctx_t *ctx,
     }
     memset(out_items, 0, sizeof(zvp_lut_sd_item_t) * max_items);
 
-    bool has_v3 = (ctx->ops.v3_bundle_data && ctx->ops.v3_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
+    bool has_legacy_v2 = (ctx->ops.legacy_v2_bundle_data && ctx->ops.legacy_v2_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
     bool has_legacy_v1 = (ctx->ops.legacy_v1_bundle_data && ctx->ops.legacy_v1_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
+    bool has_fuji_slog3 = (ctx->ops.fuji_slog3_bundle_data && ctx->ops.fuji_slog3_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
     bool has_fuji12 = (ctx->ops.fuji12_bundle_data && ctx->ops.fuji12_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
     bool has_arri10 = (ctx->ops.arri10_bundle_data && ctx->ops.arri10_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
-    uint32_t reserve = 1u + (has_v3 ? 1u : 0u) + (has_legacy_v1 ? 1u : 0u) + (has_fuji12 ? 1u : 0u) + (has_arri10 ? 1u : 0u);
+    uint32_t reserve = 1u + (has_legacy_v2 ? 1u : 0u) + (has_legacy_v1 ? 1u : 0u) +
+                       (has_fuji_slog3 ? 1u : 0u) + (has_fuji12 ? 1u : 0u) + (has_arri10 ? 1u : 0u);
     uint32_t sd_cnt = 0u;
     uint32_t cap_for_sd = (max_items > reserve) ? (max_items - reserve) : 0u;
     int scan_rc = 0;
@@ -2967,18 +3155,23 @@ int zvp_lut_scan_sd_bundles(zvp_lut_ctx_t *ctx,
     }
 
     uint32_t total = sd_cnt;
-    if (has_v3) {
-        append_embedded_item(ctx, out_items, max_items, &total,
-                             ctx->ops.v3_bundle_data, ctx->ops.v3_bundle_len,
-                             ZVP_TR("内置 V3", "Built V3", "Gói V3", "内蔵 V3", "ในตัว V3", "Bawaan V3", "內建 V3"), ZVP_LUT_EMBED_V3_PATH, 5u);
-    }
     append_embedded_item(ctx, out_items, max_items, &total,
                          ctx->ops.default_bundle_data, ctx->ops.default_bundle_len,
-                         ZVP_TR("内置 V2", "Built V2", "Gói V2", "内蔵 V2", "ในตัว V2", "Bawaan V2", "內建 V2"), ZVP_LUT_EMBED_DEFAULT_PATH, 1u);
+                         ZVP_TR("内置 V3", "Built V3", "Gói V3", "内蔵 V3", "ในตัว V3", "Bawaan V3", "內建 V3"), ZVP_LUT_EMBED_DEFAULT_PATH, 1u);
+    if (has_legacy_v2) {
+        append_embedded_item(ctx, out_items, max_items, &total,
+                             ctx->ops.legacy_v2_bundle_data, ctx->ops.legacy_v2_bundle_len,
+                             ZVP_TR("内置 V2", "Built V2", "Gói V2", "内蔵 V2", "ในตัว V2", "Bawaan V2", "內建 V2"), ZVP_LUT_EMBED_LEGACY_V2_PATH, 5u);
+    }
     if (has_legacy_v1) {
         append_embedded_item(ctx, out_items, max_items, &total,
                              ctx->ops.legacy_v1_bundle_data, ctx->ops.legacy_v1_bundle_len,
-                             ZVP_TR("内置 V1", "Built V1", "Gói V1", "内蔵 V1", "ในตัว V1", "Bawaan V1", "內建 V1"), ZVP_LUT_EMBED_LEGACY_V1_PATH, 4u);
+                             ZVP_TR("内置 V1Fuji", "Built V1Fuji", "V1Fuji cài sẵn", "内蔵 V1Fuji", "V1Fuji ในตัว", "Bawaan V1Fuji", "內建 V1Fuji"), ZVP_LUT_EMBED_LEGACY_V1_PATH, 4u);
+    }
+    if (has_fuji_slog3) {
+        append_embedded_item(ctx, out_items, max_items, &total,
+                             ctx->ops.fuji_slog3_bundle_data, ctx->ops.fuji_slog3_bundle_len,
+                             ZVP_TR("内置富士SL3", "Fuji SL3", "Fuji SL3", "内蔵FujiSL3", "ฟูจิ SL3", "Fuji SL3", "內建富士SL3"), ZVP_LUT_EMBED_FUJI_SLOG3_PATH, 6u);
     }
     if (has_fuji12) {
         append_embedded_item(ctx, out_items, max_items, &total,
@@ -3089,11 +3282,12 @@ int zvp_lut_hot_import_bytes(zvp_lut_ctx_t *ctx,
         return src;
     }
 
-    const char *src_tag = (ctx->active_embed_kind == 5u) ? ZVP_TR("内置 V3", "Built V3", "Gói V3", "内蔵 V3", "ในตัว V3", "Bawaan V3", "內建 V3") :
-                          (ctx->active_embed_kind == 4u) ? ZVP_TR("内置 V1", "Built V1", "Gói V1", "内蔵 V1", "ในตัว V1", "Bawaan V1", "內建 V1") :
+    const char *src_tag = (ctx->active_embed_kind == 6u) ? ZVP_TR("内置富士SL3", "Fuji SL3", "Fuji SL3", "内蔵FujiSL3", "ฟูจิ SL3", "Fuji SL3", "內建富士SL3") :
+                          (ctx->active_embed_kind == 5u) ? ZVP_TR("内置 V2", "Built V2", "Gói V2", "内蔵 V2", "ในตัว V2", "Bawaan V2", "內建 V2") :
+                          (ctx->active_embed_kind == 4u) ? ZVP_TR("内置 V1Fuji", "Built V1Fuji", "V1Fuji cài sẵn", "内蔵 V1Fuji", "V1Fuji ในตัว", "Bawaan V1Fuji", "內建 V1Fuji") :
                           (ctx->active_embed_kind == 3u) ? ZVP_TR("内置阿莱10", "Built-in A10", "Gói ARRI 10", "内蔵 ARRI10", "ในตัว A10", "Bawaan A10", "內建阿萊10") :
                           (ctx->active_embed_kind == 2u) ? ZVP_TR("内置富士12", "Built-in F12", "Gói Fuji 12", "内蔵 Fuji12", "ในตัว F12", "Bawaan F12", "內建富士12") :
-                          (is_embedded ? ZVP_TR("内置 V2", "Built V2", "Gói V2", "内蔵 V2", "ในตัว V2", "Bawaan V2", "內建 V2") : ZVP_TR("SD卡", "SD", "SD", "SD", "SD", "SD", "SD卡"));
+                          (is_embedded ? ZVP_TR("内置 V3", "Built V3", "Gói V3", "内蔵 V3", "ในตัว V3", "Bawaan V3", "內建 V3") : ZVP_TR("SD卡", "SD", "SD", "SD", "SD", "SD", "SD卡"));
     snprintf(ctx->last_msg, sizeof(ctx->last_msg), ZVP_TR("已热导入 %u 款 (%s)", "Imported %u (%s)", "Đã nhập %u (%s)", "%u 種をインポート (%s)", "นำเข้า %u รายการ (%s)", "Diimpor %u (%s)", "已熱匯入 %u 款 (%s)"),
              (unsigned)new_count, src_tag);
     return 0;
@@ -3107,12 +3301,15 @@ int zvp_lut_hot_import_item(zvp_lut_ctx_t *ctx, const zvp_lut_sd_item_t *item)
     if (item->is_embedded) {
         const void *bdata = ctx->ops.default_bundle_data;
         size_t blen = ctx->ops.default_bundle_len;
-        if (strcmp(item->path, ZVP_LUT_EMBED_V3_PATH) == 0) {
-            bdata = ctx->ops.v3_bundle_data;
-            blen = ctx->ops.v3_bundle_len;
-        } else if (strcmp(item->path, ZVP_LUT_EMBED_LEGACY_V1_PATH) == 0) {
+        if (strcmp(item->path, ZVP_LUT_EMBED_LEGACY_V1_PATH) == 0) {
             bdata = ctx->ops.legacy_v1_bundle_data;
             blen = ctx->ops.legacy_v1_bundle_len;
+        } else if (strcmp(item->path, ZVP_LUT_EMBED_LEGACY_V2_PATH) == 0) {
+            bdata = ctx->ops.legacy_v2_bundle_data;
+            blen = ctx->ops.legacy_v2_bundle_len;
+        } else if (strcmp(item->path, ZVP_LUT_EMBED_FUJI_SLOG3_PATH) == 0) {
+            bdata = ctx->ops.fuji_slog3_bundle_data;
+            blen = ctx->ops.fuji_slog3_bundle_len;
         } else if (strcmp(item->path, ZVP_LUT_EMBED_FUJI12_PATH) == 0) {
             bdata = ctx->ops.fuji12_bundle_data;
             blen = ctx->ops.fuji12_bundle_len;
@@ -3321,6 +3518,7 @@ int zvp_lut_apply_palette_override(zvp_lut_ctx_t *ctx,
     }
     ctx->kernel_catalog_digest = pal_d;
     ctx->pal_override_active = true;
+    ctx->power_quiesced = false;
 
     if (refresh_ui_preview && ctx->active_sel < ctx->num_slots) {
         refresh_preview_if_needed(ctx, ctx->active_sel);

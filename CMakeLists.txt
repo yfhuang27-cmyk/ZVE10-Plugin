@@ -19,7 +19,7 @@ option(ZVP_ENABLE_AWB_PATCH "启用白平衡优化运行期补丁（AWB 氛围/�
 
 # 构建预设：
 #   FULL   - 完整版（默认，全部功能开启；单独传入 -DZVP_FEAT_XXX=OFF 仍生效）
-#   LITE   - 精简版（仅保留必选底座 + 滤镜(V2+V1双包/左滑抽屉/Fn默认透传可在操控页开启长按呼出滤镜) + 屏幕校色 + 原厂菜单/Fn全触控）
+#   LITE   - 精简版（仅保留必选底座 + 滤镜(V3+V1Fuji双包/左滑抽屉/Fn默认透传可在操控页开启长按呼出滤镜) + 屏幕校色 + 原厂菜单/Fn全触控）
 #   CUSTOM - 自定义裁剪（按各项 ZVP_FEAT_* 布尔选项自由组合，自动校验模块依赖）
 set(ZVP_PROFILE "FULL" CACHE STRING "构建预设: FULL / LITE / CUSTOM")
 set_property(CACHE ZVP_PROFILE PROPERTY STRINGS FULL LITE CUSTOM)
@@ -30,9 +30,8 @@ if(NOT ZVP_PROFILE_UPPER STREQUAL "FULL" AND
     message(FATAL_ERROR "无效的 ZVP_PROFILE='${ZVP_PROFILE}'，可选值: FULL / LITE / CUSTOM")
 endif()
 
-option(ZVP_FEAT_LUT "启用色彩滤镜引擎与左滑滤镜抽屉 (含 V2 56 款内置滤镜)" ON)
-option(ZVP_FEAT_LUT_V3 "内置 V3 新版 67 款重标定滤镜包 (依赖 ZVP_FEAT_LUT，约占 178 KB)" ON)
-option(ZVP_FEAT_LUT_LEGACY_V1 "内置 V1 旧版 56 款滤镜包 (依赖 ZVP_FEAT_LUT，约占 146 KB)" ON)
+option(ZVP_FEAT_LUT "启用色彩滤镜引擎与左滑滤镜抽屉 (含 V3 68 款内置滤镜)" ON)
+option(ZVP_FEAT_LUT_LEGACY_V1 "内置 V1Fuji 11 款富士滤镜包 (依赖 ZVP_FEAT_LUT，约占 29 KB)" ON)
 option(ZVP_FEAT_COLOR_CAL "启用屏幕校色工作台与监看还原" ON)
 option(ZVP_FEAT_NATIVE_TOUCH "启用原厂菜单与 Fn 面板全触控" ON)
 option(ZVP_FEAT_PALETTE "启用二维调色盘浮窗与 Fn 长按呼出 (依赖 ZVP_FEAT_LUT)" ON)
@@ -69,7 +68,6 @@ endif()
 
 set(ZVP_ALL_FEATURES
     LUT
-    LUT_V3
     LUT_LEGACY_V1
     COLOR_CAL
     NATIVE_TOUCH
@@ -118,10 +116,6 @@ endif()
 
 # 自动模块依赖收敛（防止无效组合导致编译/链接失败）
 if(NOT ZVP_EFF_FEAT_LUT)
-    if(ZVP_EFF_FEAT_LUT_V3)
-        message(STATUS "[ZVP] ZVP_FEAT_LUT=OFF -> 自动关闭 ZVP_FEAT_LUT_V3")
-        set(ZVP_EFF_FEAT_LUT_V3 OFF)
-    endif()
     if(ZVP_EFF_FEAT_LUT_LEGACY_V1)
         message(STATUS "[ZVP] ZVP_FEAT_LUT=OFF -> 自动关闭 ZVP_FEAT_LUT_LEGACY_V1")
         set(ZVP_EFF_FEAT_LUT_LEGACY_V1 OFF)
@@ -482,6 +476,7 @@ if(NOT ZVP_BUILD_HOST_TESTS)
     if(ZVP_EFF_FEAT_FILE_SHARE)
         list(APPEND ZVP_UI_FEATURE_SOURCES
             src/zvp_share_http.c
+            src/zvp_share_tls.c
             src/zvp_share_ftp.c
             src/zvp_share_plat.c
             src/ui/page_share.c
@@ -664,6 +659,40 @@ if(ZVP_BUILD_HOST_TESTS)
     target_compile_options(test_zvp_logic PRIVATE -Wall -Wextra -Werror)
     target_link_libraries(test_zvp_logic PRIVATE m pthread)
     add_test(NAME zvp_logic_tests COMMAND test_zvp_logic)
+    # The WAV round-trip part of this test opens assets/sounds relative to the cwd.
+    set_tests_properties(zvp_logic_tests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    # --- wireless-share web page (web/ -> include/zvp_share_web.h) ---------------
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME zvp_share_web_header
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_share_web_header.py")
+        set_tests_properties(zvp_share_web_header PROPERTIES
+            TIMEOUT 300 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
+    find_program(ZVP_NODE NAMES node nodejs)
+    set(ZVP_WEB_UI_TEST_READY OFF)
+    if(ZVP_NODE AND Python3_Interpreter_FOUND)
+        # Only register it where Playwright *and* its browser are already installed:
+        # a bare CI runner has node but no browser, and a missing one must not fail ctest.
+        execute_process(
+            COMMAND "${ZVP_NODE}" -e
+                "const{chromium}=require('playwright');if(!require('fs').existsSync(chromium.executablePath()))process.exit(1)"
+            RESULT_VARIABLE ZVP_PW_RC OUTPUT_QUIET ERROR_QUIET)
+        if(ZVP_PW_RC EQUAL 0)
+            set(ZVP_WEB_UI_TEST_READY ON)
+        else()
+            message(STATUS "[ZVP] skipping zvp_share_web_ui: Playwright/Chromium not available")
+        endif()
+    endif()
+    if(ZVP_WEB_UI_TEST_READY)
+        # Drives the generated page in headless Chromium.
+        add_test(NAME zvp_share_web_ui
+            COMMAND "${ZVP_NODE}" --test --test-concurrency=1
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/ui.test.mjs")
+        set_tests_properties(zvp_share_web_ui PROPERTIES
+            TIMEOUT 1200 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
 
     foreach(lang IN ITEMS en vi ja th id tw)
         string(TOUPPER "${lang}" lang_upper)
