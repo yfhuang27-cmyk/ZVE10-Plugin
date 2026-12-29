@@ -1123,14 +1123,20 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     uint64_t t_send0 = zvp_monotonic_ms();
     rs->t_ctrl_ms = t_send0 - t_zc0;
 
-    /* Serialize bulk TCP send across w0/w1: eliminates OpenList GOMAXPROCS=1 dual-STOR starvation
-     * while keeping open_ro/read_ro prefetch + PASV/STOR ctrl + r226 wait 100% overlapped! */
-    pthread_mutex_lock(&s_tx_lock);
+    /* Serialize bulk TCP send across w0/w1 ONLY for OpenList (:5221 GOMAXPROCS=1).
+     * Multi-threaded relays (:5225) and ZVE10-Sync embedded FTP (:2121) handle full
+     * dual-stream overlap (w0 + w1 -> 9.3-10.1 MB/s) without contention! */
+    const bool serialize_tx = (port == 5221u);
+    if (serialize_tx) {
+        pthread_mutex_lock(&s_tx_lock);
+    }
     uint64_t t_tx0 = zvp_monotonic_ms();
     pthread_mutex_lock(&ws->pp_lock);
-    int eof_now = ws->pp_job_eof ? 1 : 0;
-    __atomic_store_n(&s_tx_active_eof, eof_now, __ATOMIC_RELEASE);
-    __atomic_store_n(&s_tx_active_wid, (int)ws->wid, __ATOMIC_RELEASE);
+    if (serialize_tx) {
+        int eof_now = ws->pp_job_eof ? 1 : 0;
+        __atomic_store_n(&s_tx_active_eof, eof_now, __ATOMIC_RELEASE);
+        __atomic_store_n(&s_tx_active_wid, (int)ws->wid, __ATOMIC_RELEASE);
+    }
     /* 预热至多 2 槽 (1MB) 再进入批量发送，避免 2MB TCP SO_SNDBUF 瞬间抽空首槽引发启动 stalls */
     if (ws->slots >= 2u) {
         while (ws->filled < 2u && !ws->pp_job_eof && !ws->pp_job_stop && !s_ftp_stop) {
@@ -1201,9 +1207,11 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     }
     (void)close(dfd);
     uint64_t t_send1 = zvp_monotonic_ms();
-    __atomic_store_n(&s_tx_active_wid, -1, __ATOMIC_RELEASE);
-    __atomic_store_n(&s_tx_active_eof, 0, __ATOMIC_RELEASE);
-    pthread_mutex_unlock(&s_tx_lock);
+    if (serialize_tx) {
+        __atomic_store_n(&s_tx_active_wid, -1, __ATOMIC_RELEASE);
+        __atomic_store_n(&s_tx_active_eof, 0, __ATOMIC_RELEASE);
+        pthread_mutex_unlock(&s_tx_lock);
+    }
     rs->t_send_ms = t_send1 - t_tx0;
 
     if (!ok) {
