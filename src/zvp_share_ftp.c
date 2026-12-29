@@ -1131,6 +1131,14 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     int eof_now = ws->pp_job_eof ? 1 : 0;
     __atomic_store_n(&s_tx_active_eof, eof_now, __ATOMIC_RELEASE);
     __atomic_store_n(&s_tx_active_wid, (int)ws->wid, __ATOMIC_RELEASE);
+    /* 预热至多 2 槽 (1MB) 再进入批量发送，避免 2MB TCP SO_SNDBUF 瞬间抽空首槽引发启动 stalls */
+    if (ws->slots >= 2u) {
+        while (ws->filled < 2u && !ws->pp_job_eof && !ws->pp_job_stop && !s_ftp_stop) {
+            ws->pp_cons_waiting = true;
+            pthread_cond_wait(&ws->pp_cond, &ws->pp_lock);
+            ws->pp_cons_waiting = false;
+        }
+    }
     pthread_mutex_unlock(&ws->pp_lock);
 
     bool ok = true;
