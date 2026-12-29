@@ -25,6 +25,12 @@ void      zvp_hal_sleep_ms(uint32_t ms);
 uint32_t zvp_hal_get_mount_drives(void);
 int      zvp_hal_file_exists(const char *path);
 int      zvp_hal_remove_file(const char *path);
+/* Sony RTOS 本地日期/时间只读查询（osal_snd_sync_direct 0x0090013d sub=2，与 libgenuinetime.so 一致） */
+int      zvp_hal_get_camera_rtc(uint32_t *out_ymd, uint8_t *out_hour, uint8_t *out_min,
+                                uint8_t *out_sec, int16_t *out_tz_min, uint16_t *out_status);
+/* 扫描 SD 卡 DCIM 统计指定日期（target_ymd==0 时自动取最新日期）的独立照片张数（RAW+JPG 计 1 张） */
+int      zvp_hal_count_dcim_day(uint32_t target_ymd, uint32_t *out_ymd, uint32_t *out_count,
+                                uint32_t *out_dirs, uint32_t *out_files);
 #if ZVP_FEAT_CRAW
 int      zvp_hal_fsys_seek(int fh, uint64_t offset, int whence);
 int      zvp_hal_fsys_open_direct(const char *path, int *out_fh);

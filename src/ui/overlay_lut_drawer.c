@@ -183,6 +183,20 @@ static int find_row_for_slot(uint32_t slot)
     return -1;
 }
 
+static bool brand_has_looks(const zvp_lut_ctx_t *lut, uint8_t cat)
+{
+    if (!lut || cat < 1u || cat > ZVP_DRW_BRAND_COUNT) return false;
+    uint32_t nslots = (lut->num_slots > 0u && lut->num_slots <= ZVP_LUT_NUM_SLOTS)
+                          ? lut->num_slots
+                          : 1u;
+    for (uint32_t s = 1u; s < nslots; s++) {
+        if (lut_slot_category(lut, s) == cat) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static uint32_t sd_visible_rows(void)
 {
     if (!s_drw.sd_mode) return 0u;
@@ -528,7 +542,7 @@ static void enter_sd_mode(zvp_runtime_t *rt, const char *src)
         }
     }
     s_drw.sd_mode = true;
-    s_drw.top_expanded = false;
+    s_drw.top_expanded = true;
     s_drw.ruler_open = false;
     zvp_logf("[lut] drawer SD mode src=%s rc=%d cnt=%u", src ? src : "?", rc, (unsigned)s_drw.sd_count);
     zvp_ui_sync_overlay(&rt->ui);
@@ -586,9 +600,19 @@ static void on_top_fav_clicked(lv_event_t *e)
     if (!rt) return;
     s_drw.sd_mode = false;
     s_drw.cat = ZVP_LUT_CAT_FAV;
-    s_drw.top_expanded = false;
+    s_drw.top_expanded = true;
+    s_drw.ruler_open = false;
     rebuild_visible_rows(&rt->lut);
-    zvp_ui_set_focus_obj(&rt->ui, s_drw.btn_top_cat);
+    zvp_ui_overlay_lut_drawer_refresh(&rt->ui, rt);
+    int ar = find_row_for_slot(rt->lut.active_sel);
+    if (ar >= 0 && s_drw.row_btns[ar]) {
+        zvp_ui_set_focus_obj(&rt->ui, s_drw.row_btns[ar]);
+        lv_obj_scroll_to_view(s_drw.row_btns[ar], LV_ANIM_OFF);
+    } else if (s_drw.visible_count > 0u && s_drw.row_slots[0] != 0xFFu && s_drw.row_btns[0]) {
+        zvp_ui_set_focus_obj(&rt->ui, s_drw.row_btns[0]);
+    } else {
+        zvp_ui_set_focus_obj(&rt->ui, s_drw.btn_top_fav);
+    }
     zvp_ui_sync_overlay(&rt->ui);
 }
 
@@ -622,9 +646,25 @@ static void on_top_brand_clicked(lv_event_t *e)
     s_drw.sd_mode = false;
     s_drw.cat = (uint8_t)cid;
     s_drw.last_brand_cat = (uint8_t)cid;
-    s_drw.top_expanded = false;
+    s_drw.top_expanded = true;
+    s_drw.ruler_open = false;
     rebuild_visible_rows(&rt->lut);
-    zvp_ui_set_focus_obj(&rt->ui, s_drw.btn_top_cat);
+    zvp_ui_overlay_lut_drawer_refresh(&rt->ui, rt);
+    int ar = find_row_for_slot(rt->lut.active_sel);
+    if (ar >= 0 && s_drw.row_btns[ar]) {
+        zvp_ui_set_focus_obj(&rt->ui, s_drw.row_btns[ar]);
+        lv_obj_scroll_to_view(s_drw.row_btns[ar], LV_ANIM_OFF);
+        zvp_ui_sync_overlay(&rt->ui);
+        return;
+    }
+    if (s_drw.visible_count > 0u && s_drw.row_btns[0]) {
+        zvp_ui_set_focus_obj(&rt->ui, s_drw.row_btns[0]);
+        uint32_t slot = s_drw.row_slots[0];
+        if (slot > 0u && slot != 0xFFu && slot < rt->lut.num_slots) {
+            zvp_ui_lut_trigger_preview_slot(rt, slot, false, "touch_top_brand");
+            return;
+        }
+    }
     zvp_ui_sync_overlay(&rt->ui);
 }
 
@@ -642,7 +682,6 @@ static void on_off_clicked(lv_event_t *e)
     zvp_runtime_t *rt = zvp_runtime_get();
     if (!rt) return;
     s_drw.sd_mode = false;
-    s_drw.top_expanded = false;
     s_drw.ruler_open = false;
     zvp_ui_set_focus_obj(&rt->ui, s_drw.btn_off);
     zvp_ui_lut_trigger_preview_slot(rt, 0u, true, "drawer_off");
@@ -653,7 +692,6 @@ static void on_row_clicked(lv_event_t *e)
     zvp_runtime_t *rt = zvp_runtime_get();
     if (!rt) return;
     uint32_t row_idx = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
-    s_drw.top_expanded = false;
     if (s_drw.sd_mode) {
         if (row_idx < sd_visible_rows()) {
             zvp_ui_set_focus_obj(&rt->ui, s_drw.row_btns[row_idx]);
@@ -673,7 +711,6 @@ static void on_fav_float_clicked(lv_event_t *e)
     (void)e;
     zvp_runtime_t *rt = zvp_runtime_get();
     if (!rt || s_drw.sd_mode || rt->lut.active_sel == 0u) return;
-    s_drw.top_expanded = false;
     toggle_cur_favorite(rt, rt->lut.active_sel, "touch_fav_float");
 }
 
@@ -683,7 +720,6 @@ static void on_fine_tile_clicked(lv_event_t *e)
     if (!rt || s_drw.sd_mode || rt->lut.active_sel == 0u) return;
     uint32_t idx = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
     if (idx >= ZVP_DRW_FINE_COUNT) return;
-    s_drw.top_expanded = false;
 
     if ((uint32_t)s_drw.fine_param == idx && rt->ui.focused_obj == s_drw.fine_btns[idx]) {
         s_drw.ruler_open = !s_drw.ruler_open;
@@ -1207,6 +1243,7 @@ void zvp_ui_overlay_lut_drawer_on_open(zvp_ui_t *ui, zvp_runtime_t *rt)
         int row = find_row_for_slot(rt->lut.active_sel);
         if (row >= 0 && s_drw.row_btns[row]) {
             zvp_ui_set_focus_obj(ui, s_drw.row_btns[row]);
+            lv_obj_scroll_to_view(s_drw.row_btns[row], LV_ANIM_OFF);
             return;
         }
     } else if (s_drw.cat == ZVP_LUT_CAT_FAV && zvp_lut_favorite_count(&rt->lut) == 0u) {
@@ -1487,6 +1524,7 @@ static void focus_list_row_from_edge(zvp_ui_t *ui, zvp_runtime_t *rt,
         return;
     }
     zvp_ui_set_focus_obj(ui, s_drw.row_btns[row_idx]);
+    lv_obj_scroll_to_view(s_drw.row_btns[row_idx], LV_ANIM_OFF);
     if (!s_drw.sd_mode) {
         uint32_t slot = s_drw.row_slots[row_idx];
         if (slot > 0u && slot != 0xFFu && slot < rt->lut.num_slots) {
@@ -1497,7 +1535,7 @@ static void focus_list_row_from_edge(zvp_ui_t *ui, zvp_runtime_t *rt,
     zvp_ui_sync_overlay(ui);
 }
 
-/* 顶部拨盘切换品牌分类（自动跳过空收藏），保留顶栏展开高亮并预览新品牌第一款滤镜 */
+/* 顶部拨盘切换品牌分类（自动跳过空收藏和无滤镜分类），若新品牌含当前滤镜则直接定位，否则预览首款 */
 static void drawer_step_brand(zvp_ui_t *ui, zvp_runtime_t *rt, int delta)
 {
     if (!ui || !rt) return;
@@ -1507,7 +1545,12 @@ static void drawer_step_brand(zvp_ui_t *ui, zvp_runtime_t *rt, int delta)
         cats[cnt++] = ZVP_LUT_CAT_FAV;
     }
     for (int i = 1; i <= ZVP_DRW_BRAND_COUNT; i++) {
-        cats[cnt++] = (uint8_t)i;
+        if (brand_has_looks(&rt->lut, (uint8_t)i)) {
+            cats[cnt++] = (uint8_t)i;
+        }
+    }
+    if (cnt == 0) {
+        cats[cnt++] = ZVP_LUT_CAT_SONY;
     }
     int cur_i = 0;
     for (int i = 0; i < cnt; i++) {
@@ -1520,12 +1563,20 @@ static void drawer_step_brand(zvp_ui_t *ui, zvp_runtime_t *rt, int delta)
     if (nxt < 0) nxt += cnt;
     s_drw.sd_mode = false;
     s_drw.top_expanded = true;
+    s_drw.ruler_open = false;
     s_drw.cat = cats[nxt];
     if (s_drw.cat >= 1u && s_drw.cat <= ZVP_DRW_BRAND_COUNT) {
         s_drw.last_brand_cat = s_drw.cat;
     }
     rebuild_visible_rows(&rt->lut);
     zvp_ui_overlay_lut_drawer_refresh(ui, rt);
+    int ar = find_row_for_slot(rt->lut.active_sel);
+    if (ar >= 0 && s_drw.row_btns[ar]) {
+        zvp_ui_set_focus_obj(ui, s_drw.row_btns[ar]);
+        lv_obj_scroll_to_view(s_drw.row_btns[ar], LV_ANIM_OFF);
+        zvp_ui_sync_overlay(ui);
+        return;
+    }
     focus_list_row_from_edge(ui, rt, 0u, s_drw.visible_count, s_drw.btn_off, "drawer_dial_brand");
 }
 
@@ -1538,6 +1589,7 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
     rebuild_visible_rows(&rt->lut);
     uint32_t vis = s_drw.sd_mode ? sd_visible_rows() : s_drw.visible_count;
     bool show_fine = (!s_drw.sd_mode && rt->lut.active_sel > 0u && rt->lut.active_sel < rt->lut.num_slots);
+    bool dial_is_wheel = (__atomic_load_n(&rt->input.last_dial_is_wheel, __ATOMIC_ACQUIRE) != 0u);
 
     /* 1. 顶部收起态：统一合并单键 btn_top_cat */
     if (!s_drw.top_expanded && (cur == s_drw.btn_top_cat || cur == s_drw.btn_top_fav)) {
@@ -1551,7 +1603,7 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
         return true;
     }
 
-    /* 1B. 顶部横向品牌抽屉展开态 */
+    /* 1B. 顶部横向品牌抽屉展开态（左右/双拨盘环绕切栏，左键不误关抽屉；过 SD 不抢焦点，按 OK/下键才进入 SD 扫描） */
     if (s_drw.top_expanded) {
         enum { k_exp_cnt = ZVP_DRW_BRAND_COUNT + 2 };
         lv_obj_t *exp_btns[k_exp_cnt];
@@ -1560,57 +1612,59 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
         exp_btns[ZVP_DRW_BRAND_COUNT + 1] = s_drw.btn_top_sd;
         for (int e = 0; e < k_exp_cnt; e++) {
             if (cur != exp_btns[e]) continue;
-            if (act_mask & ZVP_ACT_NAV_LEFT) {
-                if (e == 0) {
-                    close_drawer(rt, "key_exp_fav_left");
-                    return true;
-                } else if (e == 1) {
+            if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) {
+                int prev = (e + k_exp_cnt - 1) % k_exp_cnt;
+                if (prev == 0) {
                     s_drw.sd_mode = false;
                     s_drw.cat = ZVP_LUT_CAT_FAV;
-                    rebuild_visible_rows(&rt->lut);
-                    zvp_ui_set_focus_obj(ui, exp_btns[0]);
-                    zvp_ui_overlay_lut_drawer_refresh(ui, rt);
-                } else {
-                    int prev = e - 1;
+                } else if (prev <= ZVP_DRW_BRAND_COUNT) {
                     s_drw.sd_mode = false;
                     s_drw.cat = (uint8_t)prev;
                     s_drw.last_brand_cat = (uint8_t)prev;
-                    rebuild_visible_rows(&rt->lut);
-                    zvp_ui_set_focus_obj(ui, exp_btns[prev]);
-                    zvp_ui_overlay_lut_drawer_refresh(ui, rt);
                 }
-            } else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) {
-                int next = (act_mask & ZVP_ACT_DIAL_NEXT) ? ((e + 1) % k_exp_cnt) : ((e + 1 < k_exp_cnt) ? (e + 1) : e);
-                if (next == 0) { s_drw.sd_mode = false; s_drw.cat = ZVP_LUT_CAT_FAV; }
-                else if (next <= ZVP_DRW_BRAND_COUNT) { s_drw.sd_mode = false; s_drw.cat = (uint8_t)next; s_drw.last_brand_cat = (uint8_t)next; }
-                else { enter_sd_mode(rt, "key_exp_sd"); return true; }
-                rebuild_visible_rows(&rt->lut);
-                zvp_ui_set_focus_obj(ui, exp_btns[next]);
-                zvp_ui_overlay_lut_drawer_refresh(ui, rt);
-            } else if (act_mask & ZVP_ACT_DIAL_PREV) {
-                int prev = (e + k_exp_cnt - 1) % k_exp_cnt;
-                if (prev == 0) { s_drw.sd_mode = false; s_drw.cat = ZVP_LUT_CAT_FAV; }
-                else if (prev <= ZVP_DRW_BRAND_COUNT) { s_drw.sd_mode = false; s_drw.cat = (uint8_t)prev; s_drw.last_brand_cat = (uint8_t)prev; }
-                else { enter_sd_mode(rt, "key_exp_sd_dial"); return true; }
                 rebuild_visible_rows(&rt->lut);
                 zvp_ui_set_focus_obj(ui, exp_btns[prev]);
+                zvp_ui_overlay_lut_drawer_refresh(ui, rt);
+            } else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) {
+                int next = (e + 1) % k_exp_cnt;
+                if (next == 0) {
+                    s_drw.sd_mode = false;
+                    s_drw.cat = ZVP_LUT_CAT_FAV;
+                } else if (next <= ZVP_DRW_BRAND_COUNT) {
+                    s_drw.sd_mode = false;
+                    s_drw.cat = (uint8_t)next;
+                    s_drw.last_brand_cat = (uint8_t)next;
+                }
+                rebuild_visible_rows(&rt->lut);
+                zvp_ui_set_focus_obj(ui, exp_btns[next]);
                 zvp_ui_overlay_lut_drawer_refresh(ui, rt);
             } else if (act_mask & ZVP_ACT_NAV_ENTER) {
                 if (e == 0) {
                     on_top_fav_clicked(NULL);
                 } else if (e <= ZVP_DRW_BRAND_COUNT) {
-                    /* 选定品牌后保留顶栏展开，焦点直接落入该品牌首条滤镜，方便双拨轮连贯切品牌/切滤镜 */
+                    /* 选定品牌后保留顶栏展开，焦点落入当前滤镜（若在栏内）或该品牌首条滤镜 */
                     s_drw.sd_mode = false;
                     s_drw.cat = (uint8_t)e;
                     s_drw.last_brand_cat = (uint8_t)e;
                     s_drw.top_expanded = true;
                     rebuild_visible_rows(&rt->lut);
                     zvp_ui_overlay_lut_drawer_refresh(ui, rt);
-                    focus_list_row_from_edge(ui, rt, 0u, s_drw.visible_count, exp_btns[e], "drawer_brand_enter");
+                    int ar = find_row_for_slot(rt->lut.active_sel);
+                    if (ar >= 0 && s_drw.row_btns[ar]) {
+                        zvp_ui_set_focus_obj(ui, s_drw.row_btns[ar]);
+                        lv_obj_scroll_to_view(s_drw.row_btns[ar], LV_ANIM_OFF);
+                        zvp_ui_sync_overlay(ui);
+                    } else {
+                        focus_list_row_from_edge(ui, rt, 0u, s_drw.visible_count, exp_btns[e], "drawer_brand_enter");
+                    }
                 } else {
                     enter_sd_mode(rt, "key_sd_enter");
                 }
             } else if (act_mask & ZVP_ACT_NAV_DOWN) {
+                if (e == ZVP_DRW_BRAND_COUNT + 1 && !s_drw.sd_mode) {
+                    enter_sd_mode(rt, "key_sd_down");
+                    return true;
+                }
                 uint32_t cur_vis = s_drw.sd_mode ? sd_visible_rows() : s_drw.visible_count;
                 focus_list_row_from_edge(ui, rt, 0u, cur_vis, s_drw.btn_off, "drawer_exp_down");
             }
@@ -1619,7 +1673,6 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
     }
 
     /* 2. 左侧滤镜列表：顶部拨盘切换品牌，控制波轮切换当前品牌下不同滤镜 */
-    bool dial_is_wheel = (__atomic_load_n(&rt->input.last_dial_is_wheel, __ATOMIC_ACQUIRE) != 0u);
     for (uint32_t r = 0u; r < vis; r++) {
         if (cur != s_drw.row_btns[r]) continue;
         if (act_mask & ZVP_ACT_NAV_LEFT) {
@@ -1676,6 +1729,7 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
                 zvp_ui_set_focus_obj(ui, top_f);
             } else {
                 zvp_ui_set_focus_obj(ui, s_drw.row_btns[r - 1u]);
+                lv_obj_scroll_to_view(s_drw.row_btns[r - 1u], LV_ANIM_OFF);
                 zvp_ui_lut_trigger_preview_slot(rt, s_drw.row_slots[r - 1u], false, "drawer_up");
             }
         } else if (act_mask & ZVP_ACT_DIAL_PREV) {
@@ -1684,11 +1738,13 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
             } else {
                 uint32_t prev = (r + vis - 1u) % vis;
                 zvp_ui_set_focus_obj(ui, s_drw.row_btns[prev]);
+                lv_obj_scroll_to_view(s_drw.row_btns[prev], LV_ANIM_OFF);
                 zvp_ui_lut_trigger_preview_slot(rt, s_drw.row_slots[prev], false, "drawer_dial_prev");
             }
         } else if (act_mask & ZVP_ACT_NAV_DOWN) {
             if (r + 1u < vis) {
                 zvp_ui_set_focus_obj(ui, s_drw.row_btns[r + 1u]);
+                lv_obj_scroll_to_view(s_drw.row_btns[r + 1u], LV_ANIM_OFF);
                 zvp_ui_lut_trigger_preview_slot(rt, s_drw.row_slots[r + 1u], false, "drawer_down");
             } else {
                 zvp_ui_set_focus_obj(ui, s_drw.btn_off);
@@ -1699,6 +1755,7 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
             } else {
                 uint32_t next = (r + 1u) % vis;
                 zvp_ui_set_focus_obj(ui, s_drw.row_btns[next]);
+                lv_obj_scroll_to_view(s_drw.row_btns[next], LV_ANIM_OFF);
                 zvp_ui_lut_trigger_preview_slot(rt, s_drw.row_slots[next], false, "drawer_dial_next");
             }
         } else if (act_mask & ZVP_ACT_NAV_ENTER) {
@@ -1753,12 +1810,16 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
         return true;
     }
 
-    /* 4. 底部 9 图标微调条与单点重置键 */
+    /* 4. 底部 9 图标微调条与单点重置键（顶部拨盘切参数，控制波轮/上下键调数值，OK 保存收起刻度并回到滤镜列表） */
     if (show_fine) {
         if (cur == s_drw.btn_group_rst) {
             if (act_mask & ZVP_ACT_NAV_ENTER) {
                 on_group_reset_clicked(NULL);
-            } else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_NAV_RIGHT | ZVP_ACT_NAV_UP | ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_PREV | ZVP_ACT_DIAL_NEXT)) {
+            } else if (act_mask & ZVP_ACT_NAV_LEFT) {
+                s_drw.fine_param = (zvp_lut_param_t)(ZVP_DRW_FINE_COUNT - 1);
+                zvp_ui_set_focus_obj(ui, s_drw.fine_btns[ZVP_DRW_FINE_COUNT - 1]);
+                zvp_ui_overlay_lut_drawer_refresh(ui, rt);
+            } else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_NAV_UP | ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_PREV | ZVP_ACT_DIAL_NEXT)) {
                 zvp_ui_set_focus_obj(ui, s_drw.fine_btns[s_drw.fine_param]);
             }
             return true;
@@ -1767,8 +1828,14 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
             if (cur != s_drw.fine_btns[i]) continue;
             if (act_mask & ZVP_ACT_NAV_LEFT) {
                 if (i == 0) {
+                    s_drw.ruler_open = false;
                     int row = find_row_for_slot(rt->lut.active_sel);
-                    zvp_ui_set_focus_obj(ui, (row >= 0 && s_drw.row_btns[row]) ? s_drw.row_btns[row] : s_drw.btn_off);
+                    lv_obj_t *back = (row >= 0 && s_drw.row_btns[row]) ? s_drw.row_btns[row] : s_drw.btn_off;
+                    zvp_ui_set_focus_obj(ui, back);
+                    if (row >= 0 && s_drw.row_btns[row]) {
+                        lv_obj_scroll_to_view(s_drw.row_btns[row], LV_ANIM_OFF);
+                    }
+                    zvp_ui_sync_overlay(ui);
                 } else {
                     s_drw.fine_param = (zvp_lut_param_t)(i - 1);
                     zvp_ui_set_focus_obj(ui, s_drw.fine_btns[i - 1]);
@@ -1782,6 +1849,24 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
                 } else if (s_drw.ruler_open && zvp_lut_slot_is_modified(&rt->lut, rt->lut.active_sel)) {
                     zvp_ui_set_focus_obj(ui, s_drw.btn_group_rst);
                 }
+            } else if ((act_mask & ZVP_ACT_DIAL_NEXT) && !dial_is_wheel) {
+                int nxt = (i + 1) % ZVP_DRW_FINE_COUNT;
+                s_drw.fine_param = (zvp_lut_param_t)nxt;
+                if (!s_drw.ruler_open) {
+                    s_drw.ruler_open = true;
+                    zvp_ui_sync_overlay(ui);
+                }
+                zvp_ui_set_focus_obj(ui, s_drw.fine_btns[nxt]);
+                zvp_ui_overlay_lut_drawer_refresh(ui, rt);
+            } else if ((act_mask & ZVP_ACT_DIAL_PREV) && !dial_is_wheel) {
+                int prev = (i + ZVP_DRW_FINE_COUNT - 1) % ZVP_DRW_FINE_COUNT;
+                s_drw.fine_param = (zvp_lut_param_t)prev;
+                if (!s_drw.ruler_open) {
+                    s_drw.ruler_open = true;
+                    zvp_ui_sync_overlay(ui);
+                }
+                zvp_ui_set_focus_obj(ui, s_drw.fine_btns[prev]);
+                zvp_ui_overlay_lut_drawer_refresh(ui, rt);
             } else if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_NEXT)) {
                 s_drw.fine_param = (zvp_lut_param_t)i;
                 if (!s_drw.ruler_open) {
@@ -1799,7 +1884,14 @@ bool zvp_ui_overlay_lut_drawer_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t 
             } else if (act_mask & ZVP_ACT_NAV_ENTER) {
                 (void)zvp_lut_flush_pending_cfg(&rt->lut);
                 rt->lut_cfg_dirty_ms = 0u;
-                zvp_ui_overlay_lut_drawer_refresh(ui, rt);
+                s_drw.ruler_open = false;
+                int row = find_row_for_slot(rt->lut.active_sel);
+                lv_obj_t *back = (row >= 0 && s_drw.row_btns[row]) ? s_drw.row_btns[row] : s_drw.btn_off;
+                zvp_ui_set_focus_obj(ui, back);
+                if (row >= 0 && s_drw.row_btns[row]) {
+                    lv_obj_scroll_to_view(s_drw.row_btns[row], LV_ANIM_OFF);
+                }
+                zvp_ui_sync_overlay(ui);
             }
             return true;
         }

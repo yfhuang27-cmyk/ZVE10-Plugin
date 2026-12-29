@@ -2486,6 +2486,8 @@ static void trigger_visual_resume(const char *reason)
     if (until > g_rt.wake_quiet_until_ms) {
         g_rt.wake_quiet_until_ms = until;
     }
+    extern void zvp_shot_count_mark_resync(void);
+    zvp_shot_count_mark_resync();
 #if ZVP_FEAT_LUT
     g_rt.lut.preview_hold = true;
 #endif
@@ -2529,7 +2531,7 @@ static void process_sound_resume_if_needed(uint64_t now)
     }
 #endif
 
-    if (g_rt.last_resume_check_ms == 0u || (now - g_rt.last_resume_check_ms) >= 500u) {
+    if (g_rt.last_resume_check_ms == 0u || (now - g_rt.last_resume_check_ms) >= 1000u) {
         uint64_t gap = (g_rt.last_resume_check_ms > 0u && now > g_rt.last_resume_check_ms)
                            ? (now - g_rt.last_resume_check_ms) : 0u;
         g_rt.last_resume_check_ms = now;
@@ -2875,7 +2877,7 @@ static void runtime_on_animate_at(uint64_t now)
     }
 #endif
     if (need_view_poll &&
-        (s_last_view_poll_ms == 0u || (now - s_last_view_poll_ms) >= 80u)) {
+        (s_last_view_poll_ms == 0u || (now - s_last_view_poll_ms) >= 150u)) {
         s_last_view_poll_ms = now;
         extern void zvp_aspect_poll_native_view_state(bool *out_changed);
         bool view_changed = false;
@@ -2988,7 +2990,8 @@ static void runtime_on_animate_at(uint64_t now)
 #if ZVP_FEAT_PB_FOCUS
     {
         static uint64_t s_last_pb_sync_ms = 0u;
-        if (s_last_pb_sync_ms == 0u || (now - s_last_pb_sync_ms) >= 120u) {
+        uint32_t pb_poll_ms = g_rt.input.playback_active ? 120u : 250u;
+        if (s_last_pb_sync_ms == 0u || (now - s_last_pb_sync_ms) >= pb_poll_ms) {
             s_last_pb_sync_ms = now;
             bool pbf_pb = zvp_pb_focus_is_playback_open();
             bool fast_pb = is_playback_open_fast();
@@ -3075,7 +3078,8 @@ static void runtime_on_animate_at(uint64_t now)
     if (lut_badge_overlay_active || share_overlay_active || pb_lut_overlay_active ||
         shots_badge_overlay_active) {
         static uint64_t s_last_lut_pos_poll_ms = 0u;
-        if (s_last_lut_pos_poll_ms == 0u || (now - s_last_lut_pos_poll_ms) >= 200u) {
+        uint32_t lut_pos_ms = g_rt.input.playback_active ? 200u : 450u;
+        if (s_last_lut_pos_poll_ms == 0u || (now - s_last_lut_pos_poll_ms) >= lut_pos_ms) {
             s_last_lut_pos_poll_ms = now;
             zvp_ui_overlay_lut_badge_poll_pos();
         }
@@ -3912,22 +3916,44 @@ static volatile int      s_shot_lock = 0;
 static volatile uint32_t s_shot_cached_ymd = 0u;
 static char              s_shot_last_stem[32];
 static char              s_shot_last_del_stem[32];
-static char              s_shot_recent_paths[ZVP_SHOT_TRACK_MAX][96];
-static uint32_t          s_shot_recent_cnt = 0u;
 static char              s_shot_del_stems[ZVP_SHOT_TRACK_MAX][32];
 static uint32_t          s_shot_del_stem_idx = 0u;
-static char              s_pb_seen_paths[ZVP_SHOT_TRACK_MAX][96];
-static uint32_t          s_pb_seen_cnt = 0u;
-static char              s_pb_last_cur_path[96];
 static char              s_shot_rm_log_path[128];
 static volatile int      s_shot_rm_log_rc = 0;
 static volatile uint32_t s_shot_rm_log_seq = 0u;
 static uint32_t          s_shot_rm_logged_seq = 0u;
 static uint64_t          s_last_shot_ymd_ms = 0u;
 static uint64_t          s_last_shot_save_ms = 0u;
+static bool              s_shot_sd_synced = false;
+static volatile uint8_t  s_shot_need_resync = 0u;
+static uint32_t          s_shot_rtc_logged_ymd = 0u;
+static uint16_t          s_shot_rtc_last_st = 0xFFFFu;
+
+void zvp_shot_count_mark_resync(void)
+{
+    __atomic_store_n(&s_shot_need_resync, 1u, __ATOMIC_RELEASE);
+}
 
 static uint32_t zvp_shot_now_ymd(void)
 {
+    /* 1. 优先读取 Sony RTOS 本地日期（与 SD 卡 FAT m_date、机内相册按日分组完全一致） */
+    uint32_t rtc_ymd = 0u;
+    uint8_t hh = 0u, mm = 0u, ss = 0u;
+    int16_t tz_min = 0;
+    uint16_t st = 0u;
+    if (zvp_hal_get_camera_rtc(&rtc_ymd, &hh, &mm, &ss, &tz_min, &st) == 0 &&
+        rtc_ymd >= 20000101u) {
+        if (rtc_ymd != s_shot_rtc_logged_ymd || st != s_shot_rtc_last_st) {
+            s_shot_rtc_logged_ymd = rtc_ymd;
+            s_shot_rtc_last_st = st;
+            zvp_logf("[shots] rtc ymd=%u %02u:%02u:%02u tz=%+d st=%u",
+                     (unsigned)rtc_ymd, (unsigned)hh, (unsigned)mm, (unsigned)ss,
+                     (int)tz_min, (unsigned)st);
+        }
+        return rtc_ymd;
+    }
+
+    /* 2. 兜底回退 Linux CLOCK_REALTIME（仅当年份 >= 2000 才有效，绝不用 19700101 覆盖真实日期） */
 #if defined(__linux__) && defined(__arm__) && defined(SYS_clock_gettime) && defined(CLOCK_REALTIME)
     int32_t ts[2] = { 0, 0 }; /* 32-bit ARM EABI struct timespec，规避 __time64@GLIBC_2.34 */
     if (syscall(SYS_clock_gettime, CLOCK_REALTIME, ts) != 0 || ts[0] <= 0) {
@@ -3944,9 +3970,10 @@ static uint32_t zvp_shot_now_ymd(void)
         struct tm tmv;
         memset(&tmv, 0, sizeof(tmv));
         if (s_fn_lt(&ts[0], &tmv)) {
-            return (uint32_t)(tmv.tm_year + 1900) * 10000u +
-                   (uint32_t)(tmv.tm_mon + 1) * 100u +
-                   (uint32_t)tmv.tm_mday;
+            uint32_t ymd = (uint32_t)(tmv.tm_year + 1900) * 10000u +
+                           (uint32_t)(tmv.tm_mon + 1) * 100u +
+                           (uint32_t)tmv.tm_mday;
+            return (ymd >= 20000101u) ? ymd : 0u;
         }
     }
     /* 回退：UTC 天数转公历 YYYYMMDD (Howard Hinnant algorithm) */
@@ -3960,17 +3987,60 @@ static uint32_t zvp_shot_now_ymd(void)
     uint32_t d = doy - (153u * mp + 2u) / 5u + 1u;
     uint32_t m = mp + (mp < 10u ? 3u : (uint32_t)(-9));
     y += (m <= 2u) ? 1 : 0;
-    return (uint32_t)y * 10000u + m * 100u + d;
+    uint32_t ymd = (uint32_t)y * 10000u + m * 100u + d;
+    return (ymd >= 20000101u) ? ymd : 0u;
 #else
     time_t t = time(NULL);
     struct tm tmv;
     if (t <= 0 || !localtime_r(&t, &tmv)) {
         return 0u;
     }
-    return (uint32_t)(tmv.tm_year + 1900) * 10000u +
-           (uint32_t)(tmv.tm_mon + 1) * 100u +
-           (uint32_t)tmv.tm_mday;
+    uint32_t ymd = (uint32_t)(tmv.tm_year + 1900) * 10000u +
+                   (uint32_t)(tmv.tm_mon + 1) * 100u +
+                   (uint32_t)tmv.tm_mday;
+    return (ymd >= 20000101u) ? ymd : 0u;
 #endif
+}
+
+static bool zvp_shot_count_resync_sd(const char *reason)
+{
+    if (zvp_runtime_is_power_quiescing()) {
+        return false;
+    }
+    uint64_t t0 = zvp_monotonic_ms();
+    uint32_t rtc_ymd = zvp_shot_now_ymd();
+    uint32_t sd_ymd = 0u, sd_cnt = 0u, dirs = 0u, files = 0u;
+    int rc = zvp_hal_count_dcim_day(rtc_ymd, &sd_ymd, &sd_cnt, &dirs, &files);
+    uint32_t dt_ms = (uint32_t)(zvp_monotonic_ms() - t0);
+    if (rc != 0) {
+        zvp_logf("[shots] sd-sync(%s) skipped rc=%d dt=%ums",
+                 reason ? reason : "?", rc, (unsigned)dt_ms);
+        return false;
+    }
+
+    uint32_t old_cnt = 0u;
+    while (__sync_lock_test_and_set(&s_shot_lock, 1)) {}
+    old_cnt = g_rt.today_shots;
+    if (sd_ymd >= 20000101u) {
+        g_rt.today_ymd = sd_ymd;
+        __atomic_store_n(&s_shot_cached_ymd, sd_ymd, __ATOMIC_RELEASE);
+    }
+    g_rt.today_shots = sd_cnt;
+    s_shot_last_stem[0] = '\0';
+    memset(s_shot_del_stems, 0, sizeof(s_shot_del_stems));
+    s_shot_del_stem_idx = 0u;
+    g_rt.shot_count_dirty = true;
+    __sync_lock_release(&s_shot_lock);
+
+    s_shot_sd_synced = true;
+    __atomic_store_n(&s_shot_need_resync, 0u, __ATOMIC_RELEASE);
+    zvp_logf("[shots] sd-sync(%s) ymd=%u count=%u (old=%u dirs=%u files=%u dt=%ums)",
+             reason ? reason : "?", (unsigned)sd_ymd, (unsigned)sd_cnt, (unsigned)old_cnt,
+             (unsigned)dirs, (unsigned)files, (unsigned)dt_ms);
+    if (g_rt.ui.built && !g_rt.input.playback_active && sd_cnt != old_cnt) {
+        zvp_ui_sync_overlay(&g_rt.ui);
+    }
+    return true;
 }
 
 static bool shot_ieq4(const char *a, const char *b)
@@ -4008,10 +4078,7 @@ void zvp_shot_count_load(void)
         }
         fclose(fp);
     }
-    if (now_ymd != 0u && file_ymd == now_ymd) {
-        g_rt.today_ymd = file_ymd;
-        g_rt.today_shots = file_cnt;
-    } else if (now_ymd == 0u && file_ymd != 0u) {
+    if (file_ymd >= 20000101u && (now_ymd == 0u || file_ymd == now_ymd)) {
         g_rt.today_ymd = file_ymd;
         g_rt.today_shots = file_cnt;
     } else {
@@ -4019,8 +4086,12 @@ void zvp_shot_count_load(void)
         g_rt.today_shots = 0u;
     }
     g_rt.shot_count_dirty = false;
+    s_shot_sd_synced = false;
     zvp_logf("[shots] load ymd=%u count=%u (now=%u)",
              (unsigned)g_rt.today_ymd, (unsigned)g_rt.today_shots, (unsigned)now_ymd);
+    if (zvp_hal_get_mount_drives() != 0u) {
+        (void)zvp_shot_count_resync_sd("boot");
+    }
 }
 
 static void zvp_shot_count_flush(uint64_t now_ms)
@@ -4032,21 +4103,45 @@ static void zvp_shot_count_flush(uint64_t now_ms)
                  (unsigned)rm_seq, s_shot_rm_log_rc, s_shot_rm_log_path,
                  (unsigned)__atomic_load_n(&g_rt.today_shots, __ATOMIC_RELAXED));
     }
-    /* 降低时钟查询频率到 30s，节省待机/拍摄续航 */
-    if (s_last_shot_ymd_ms == 0u || (now_ms - s_last_shot_ymd_ms) >= 30000u) {
+    /* 开机延迟挂卡补扫 / STR 休眠唤醒后重新校对 SD 当日张数 */
+    if (!s_shot_sd_synced && now_ms >= 13000u && !zvp_runtime_is_power_quiescing()) {
+        static uint64_t s_last_boot_try_ms = 0u;
+        if (s_last_boot_try_ms == 0u || (now_ms - s_last_boot_try_ms) >= 3000u) {
+            s_last_boot_try_ms = now_ms;
+            if (zvp_hal_get_mount_drives() != 0u) {
+                (void)zvp_shot_count_resync_sd("boot_late");
+            }
+        }
+    } else if (__atomic_load_n(&s_shot_need_resync, __ATOMIC_ACQUIRE) != 0u &&
+               !g_rt.input.playback_active && !zvp_runtime_is_power_quiescing() &&
+               (g_rt.wake_quiet_until_ms == 0u || now_ms >= g_rt.wake_quiet_until_ms + 1500u)) {
+        if (zvp_hal_get_mount_drives() != 0u) {
+            (void)zvp_shot_count_resync_sd("wake");
+        } else {
+            __atomic_store_n(&s_shot_need_resync, 0u, __ATOMIC_RELEASE);
+        }
+    }
+
+    /* 降低时钟查询频率（正常 30s，未校准态 15s 以便刚设完时间能快速同步当日张数） */
+    uint32_t rtc_poll_ms = (s_shot_rtc_last_st > 1u) ? 15000u : 30000u;
+    if (s_last_shot_ymd_ms == 0u || (now_ms - s_last_shot_ymd_ms) >= rtc_poll_ms) {
         s_last_shot_ymd_ms = now_ms;
         uint32_t ymd = zvp_shot_now_ymd();
-        if (ymd != 0u) {
+        if (ymd >= 20000101u) {
             __atomic_store_n(&s_shot_cached_ymd, ymd, __ATOMIC_RELEASE);
             if (g_rt.today_ymd != ymd) {
-                while (__sync_lock_test_and_set(&s_shot_lock, 1)) {}
-                if (g_rt.today_ymd != ymd) {
-                    g_rt.today_ymd = ymd;
-                    g_rt.today_shots = 0u;
-                    s_shot_last_stem[0] = '\0';
-                    g_rt.shot_count_dirty = true;
+                if (zvp_hal_get_mount_drives() != 0u && zvp_shot_count_resync_sd("date_chg")) {
+                    /* 已按新日期重新核对 SD 卡张数 */
+                } else {
+                    while (__sync_lock_test_and_set(&s_shot_lock, 1)) {}
+                    if (g_rt.today_ymd != ymd) {
+                        g_rt.today_ymd = ymd;
+                        g_rt.today_shots = 0u;
+                        s_shot_last_stem[0] = '\0';
+                        g_rt.shot_count_dirty = true;
+                    }
+                    __sync_lock_release(&s_shot_lock);
                 }
-                __sync_lock_release(&s_shot_lock);
             }
         }
     }
@@ -4103,21 +4198,12 @@ void zvp_shot_count_note_write(const char *path, int mode)
     while (__sync_lock_test_and_set(&s_shot_lock, 1)) {}
     if (strcmp(stem, s_shot_last_stem) != 0) {
         memcpy(s_shot_last_stem, stem, stem_len + 1u);
-        if (cur_ymd != 0u && g_rt.today_ymd != cur_ymd) {
+        if (cur_ymd >= 20000101u && g_rt.today_ymd != cur_ymd) {
             g_rt.today_ymd = cur_ymd;
             g_rt.today_shots = 0u;
         }
         g_rt.today_shots++;
         g_rt.shot_count_dirty = true;
-        if (n < sizeof(s_shot_recent_paths[0])) {
-            if (s_shot_recent_cnt >= ZVP_SHOT_TRACK_MAX) {
-                memmove(s_shot_recent_paths[0], s_shot_recent_paths[1],
-                        sizeof(s_shot_recent_paths[0]) * (ZVP_SHOT_TRACK_MAX - 1u));
-                s_shot_recent_cnt = ZVP_SHOT_TRACK_MAX - 1u;
-            }
-            memcpy(s_shot_recent_paths[s_shot_recent_cnt], path, n + 1u);
-            s_shot_recent_cnt++;
-        }
     }
     __sync_lock_release(&s_shot_lock);
 }
@@ -4151,108 +4237,16 @@ static bool shot_decrement_stem_locked(const char *stem)
     return false;
 }
 
-static bool shot_extract_dcim_stem(const char *path, char *out_stem, size_t cap);
-
-static bool shot_verify_missing_and_dec(const char *path, const char *tag)
-{
-    if (!path || !path[0]) return false;
-    char stem[32];
-    if (!shot_extract_dcim_stem(path, stem, sizeof(stem))) return false;
-    /* 仅在 SD 卡处于挂载态时判定已删，避免拔卡误清零 */
-    if (zvp_hal_get_mount_drives() == 0u) return false;
-    if (zvp_hal_file_exists(path)) return false;
-
-    bool dec = false;
-    uint32_t after = 0u;
-    while (__sync_lock_test_and_set(&s_shot_lock, 1)) {}
-    dec = shot_decrement_stem_locked(stem);
-    after = g_rt.today_shots;
-    __sync_lock_release(&s_shot_lock);
-    if (dec) {
-        zvp_logf("[shots] pb-del(%s) %s -> count=%u", tag ? tag : "?", path, (unsigned)after);
-    }
-    return dec;
-}
-
-static void shot_pb_remember_seen(const char *path)
-{
-    if (!path || !path[0]) return;
-    size_t n = strlen(path);
-    if (n == 0u || n >= sizeof(s_pb_seen_paths[0])) return;
-    for (uint32_t i = 0u; i < s_pb_seen_cnt; ++i) {
-        if (strcmp(s_pb_seen_paths[i], path) == 0) return;
-    }
-    if (s_pb_seen_cnt >= ZVP_SHOT_TRACK_MAX) {
-        memmove(s_pb_seen_paths[0], s_pb_seen_paths[1],
-                sizeof(s_pb_seen_paths[0]) * (ZVP_SHOT_TRACK_MAX - 1u));
-        s_pb_seen_cnt = ZVP_SHOT_TRACK_MAX - 1u;
-    }
-    memcpy(s_pb_seen_paths[s_pb_seen_cnt], path, n + 1u);
-    s_pb_seen_cnt++;
-}
-
 void zvp_shot_count_pb_tick(bool in_pb, bool just_exited)
 {
-#if ZVP_FEAT_PB_FOCUS
-    if (in_pb) {
-        const char *cur = zvp_pb_focus_current_path();
-        if (cur && cur[0] && strcmp(cur, s_pb_last_cur_path) != 0) {
-            if (s_pb_last_cur_path[0]) {
-                (void)shot_verify_missing_and_dec(s_pb_last_cur_path, "step");
-            }
-            snprintf(s_pb_last_cur_path, sizeof(s_pb_last_cur_path), "%s", cur);
-            shot_pb_remember_seen(cur);
-        }
-        return;
-    }
+    (void)in_pb;
     if (!just_exited) {
         return;
     }
+    /* 回放退出时直接按当日 FAT 日期重扫 SD DCIM：零回放翻图 I/O，同时 100% 精准覆盖单删/多选删/按日删/误删旧日期 */
     if (zvp_hal_get_mount_drives() != 0u) {
-        if (s_pb_last_cur_path[0]) {
-            (void)shot_verify_missing_and_dec(s_pb_last_cur_path, "exit_cur");
-        }
-        for (uint32_t i = 0u; i < s_pb_seen_cnt; ++i) {
-            (void)shot_verify_missing_and_dec(s_pb_seen_paths[i], "exit_seen");
-        }
-        /* 同时核对最近实拍的 32 张（覆盖九宫格缩略图直接删除未点开大图的场景） */
-        char snap[ZVP_SHOT_TRACK_MAX][96];
-        uint32_t scnt = 0u;
-        while (__sync_lock_test_and_set(&s_shot_lock, 1)) {}
-        scnt = s_shot_recent_cnt;
-        if (scnt > ZVP_SHOT_TRACK_MAX) scnt = ZVP_SHOT_TRACK_MAX;
-        if (scnt > 0u) {
-            memcpy(snap, s_shot_recent_paths, sizeof(snap[0]) * scnt);
-        }
-        __sync_lock_release(&s_shot_lock);
-
-        uint32_t keep = 0u;
-        for (uint32_t i = 0u; i < scnt; ++i) {
-            if (shot_verify_missing_and_dec(snap[i], "exit_rec")) {
-                continue;
-            }
-            if (keep != i) {
-                memcpy(snap[keep], snap[i], sizeof(snap[0]));
-            }
-            keep++;
-        }
-        if (keep != scnt) {
-            while (__sync_lock_test_and_set(&s_shot_lock, 1)) {}
-            if (s_shot_recent_cnt == scnt) {
-                if (keep > 0u) {
-                    memcpy(s_shot_recent_paths, snap, sizeof(snap[0]) * keep);
-                }
-                s_shot_recent_cnt = keep;
-            }
-            __sync_lock_release(&s_shot_lock);
-        }
+        (void)zvp_shot_count_resync_sd("pb_exit");
     }
-    s_pb_seen_cnt = 0u;
-    s_pb_last_cur_path[0] = '\0';
-#else
-    (void)in_pb;
-    (void)just_exited;
-#endif
 }
 
 static bool shot_extract_dcim_stem(const char *path, char *out_stem, size_t cap)

@@ -1570,3 +1570,291 @@ int zvp_hal_scan_sd_jpeg_offsets(const char *path, size_t start_off,
     return err;
 }
 #endif /* ZVP_FEAT_DOUBLE_EXP */
+
+typedef int (*zvp_fn_osal_snd_sync_direct_t)(uint32_t msg_id, void *msg);
+static zvp_fn_osal_snd_sync_direct_t s_osal_snd_sync_raw = NULL;
+
+static zvp_fn_osal_snd_sync_direct_t resolve_osal_snd_sync_raw(void)
+{
+    zvp_fn_osal_snd_sync_direct_t fn = __atomic_load_n(&s_osal_snd_sync_raw, __ATOMIC_ACQUIRE);
+    if (fn) {
+        return fn;
+    }
+    fn = (zvp_fn_osal_snd_sync_direct_t)dlsym(RTLD_NEXT, "osal_snd_sync_direct");
+    if (!fn) {
+        void *h = dlopen("libosal_uipc.so", RTLD_LAZY | RTLD_NOLOAD);
+        if (!h) {
+            h = dlopen("/usr/lib/libosal_uipc.so", RTLD_LAZY | RTLD_NOLOAD);
+        }
+        if (h) {
+            fn = (zvp_fn_osal_snd_sync_direct_t)dlsym(h, "osal_snd_sync_direct");
+        }
+    }
+    if (fn) {
+        __atomic_store_n(&s_osal_snd_sync_raw, fn, __ATOMIC_RELEASE);
+    }
+    return fn;
+}
+
+int zvp_hal_get_camera_rtc(uint32_t *out_ymd, uint8_t *out_hour, uint8_t *out_min,
+                           uint8_t *out_sec, int16_t *out_tz_min, uint16_t *out_status)
+{
+    zvp_fn_osal_snd_sync_direct_t fn = resolve_osal_snd_sync_raw();
+    if (!fn) {
+        return -ENOSYS;
+    }
+    uint8_t pkt[0x2cu];
+    memset(pkt, 0, sizeof(pkt));
+    uint32_t pkt_sz = (uint32_t)sizeof(pkt);
+    uint16_t sub_cmd = 2u; /* osal_get_date */
+    memcpy(pkt + 0x00u, &pkt_sz, sizeof(pkt_sz));
+    memcpy(pkt + 0x10u, &sub_cmd, sizeof(sub_cmd));
+
+    int rc = fn(0x0090013du, pkt);
+    if (rc != 0) {
+        return rc;
+    }
+    int16_t err = 0;
+    uint16_t year = 0u;
+    uint16_t st = 0u;
+    int16_t tz_min = 0;
+    memcpy(&err, pkt + 0x12u, sizeof(err));
+    if (err != 0) {
+        return (int)err;
+    }
+    memcpy(&year, pkt + 0x14u, sizeof(year));
+    uint8_t mon = pkt[0x16u];
+    uint8_t day = pkt[0x17u];
+    uint8_t hour = pkt[0x18u];
+    uint8_t min = pkt[0x19u];
+    uint8_t sec = pkt[0x1au];
+    memcpy(&st, pkt + 0x1eu, sizeof(st));
+    memcpy(&tz_min, pkt + 0x20u, sizeof(tz_min));
+    if (year < 2000u || year > 2099u || mon < 1u || mon > 12u || day < 1u || day > 31u) {
+        return -EINVAL;
+    }
+    if (out_ymd)    *out_ymd    = (uint32_t)year * 10000u + (uint32_t)mon * 100u + (uint32_t)day;
+    if (out_hour)   *out_hour   = hour;
+    if (out_min)    *out_min    = min;
+    if (out_sec)    *out_sec    = sec;
+    if (out_tz_min) *out_tz_min = tz_min;
+    if (out_status) *out_status = st;
+    return 0;
+}
+
+static int dcim_find_first_any(const char *dir_path, uint8_t *find_info)
+{
+    static const char *const k_globs[] = { "*.*", "*" };
+    for (size_t g = 0u; g < sizeof(k_globs) / sizeof(k_globs[0]); ++g) {
+        char pat[96];
+        int pn = snprintf(pat, sizeof(pat), "%s/%s", dir_path, k_globs[g]);
+        if (pn <= 0 || (size_t)pn >= sizeof(pat)) continue;
+        memset(find_info, 0, 2088u);
+        if (s_fsys_find_first(pat, 0x80u, find_info) == 0) {
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static uint32_t dcim_decode_fat_ymd(uint16_t d)
+{
+    uint32_t y   = 1980u + ((uint32_t)(d >> 9) & 0x7Fu);
+    uint32_t m   = ((uint32_t)(d >> 5) & 0x0Fu);
+    uint32_t day = (uint32_t)(d & 0x1Fu);
+    if (y < 2000u || y > 2099u || m < 1u || m > 12u || day < 1u || day > 31u) {
+        return 0u;
+    }
+    return y * 10000u + m * 100u + day;
+}
+
+static size_t dcim_photo_stem_len(const char *fname)
+{
+    if (!fname) return 0u;
+    size_t n = strlen(fname);
+    if (n < 5u) return 0u;
+    size_t dot = 0u;
+    for (size_t i = n; i > 0u; --i) {
+        if (fname[i - 1u] == '.') {
+            dot = i - 1u;
+            break;
+        }
+    }
+    if (dot == 0u || dot + 1u >= n) return 0u;
+    const char *ext = fname + dot + 1u;
+    size_t elen = n - dot - 1u;
+    if (elen == 3u) {
+        char e0 = (ext[0] >= 'a' && ext[0] <= 'z') ? (char)(ext[0] - 32) : ext[0];
+        char e1 = (ext[1] >= 'a' && ext[1] <= 'z') ? (char)(ext[1] - 32) : ext[1];
+        char e2 = (ext[2] >= 'a' && ext[2] <= 'z') ? (char)(ext[2] - 32) : ext[2];
+        if ((e0 == 'J' && e1 == 'P' && e2 == 'G') ||
+            (e0 == 'A' && e1 == 'R' && e2 == 'W')) {
+            return dot;
+        }
+    } else if (elen == 4u) {
+        char e0 = (ext[0] >= 'a' && ext[0] <= 'z') ? (char)(ext[0] - 32) : ext[0];
+        char e1 = (ext[1] >= 'a' && ext[1] <= 'z') ? (char)(ext[1] - 32) : ext[1];
+        char e2 = (ext[2] >= 'a' && ext[2] <= 'z') ? (char)(ext[2] - 32) : ext[2];
+        char e3 = (ext[3] >= 'a' && ext[3] <= 'z') ? (char)(ext[3] - 32) : ext[3];
+        if (e0 == 'J' && e1 == 'P' && e2 == 'E' && e3 == 'G') {
+            return dot;
+        }
+    }
+    return 0u;
+}
+
+static uint32_t dcim_stem_hash(const char *subdir, const char *fname, size_t stem_len)
+{
+    uint32_t h = 2166136261u;
+    if (subdir) {
+        for (const char *p = subdir; *p; ++p) {
+            unsigned char c = (unsigned char)*p;
+            if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 32u);
+            h ^= c;
+            h *= 16777619u;
+        }
+    }
+    h ^= (uint32_t)'/';
+    h *= 16777619u;
+    for (size_t i = 0u; i < stem_len; ++i) {
+        unsigned char c = (unsigned char)fname[i];
+        if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 32u);
+        h ^= c;
+        h *= 16777619u;
+    }
+    return h ? h : 1u;
+}
+
+int zvp_hal_count_dcim_day(uint32_t target_ymd, uint32_t *out_ymd, uint32_t *out_count,
+                           uint32_t *out_dirs, uint32_t *out_files)
+{
+    if (out_ymd)   *out_ymd   = (target_ymd >= 20000101u) ? target_ymd : 0u;
+    if (out_count) *out_count = 0u;
+    if (out_dirs)  *out_dirs  = 0u;
+    if (out_files) *out_files = 0u;
+
+    zvp_hal_fsys_io_lock();
+    resolve_fsys_syms();
+    if (!s_fsys_mounts || !s_fsys_find_first || !s_fsys_find_next) {
+        zvp_hal_fsys_io_unlock();
+        return -ENOSYS;
+    }
+    uint32_t drives = s_fsys_mounts();
+    if (drives == 0u) {
+        zvp_hal_fsys_io_unlock();
+        return -ENODEV;
+    }
+
+    enum { k_max_stems = 4096u, k_max_subdirs = 64u, k_max_files = 16000u };
+    uint8_t *fi_dir = (uint8_t *)calloc(1u, 2088u);
+    uint8_t *fi_file = (uint8_t *)calloc(1u, 2088u);
+    uint32_t *hashes = (uint32_t *)malloc(k_max_stems * sizeof(uint32_t));
+    if (!fi_dir || !fi_file || !hashes) {
+        free(fi_dir);
+        free(fi_file);
+        free(hashes);
+        zvp_hal_fsys_io_unlock();
+        return -ENOMEM;
+    }
+
+    uint32_t best_ymd = (target_ymd >= 20000101u) ? target_ymd : 0u;
+    uint32_t hash_cnt = 0u;
+    uint32_t unique_cnt = 0u;
+    uint32_t total_dirs = 0u;
+    uint32_t total_files = 0u;
+    bool has_ext = (drives & ~ZVP_FSYS_DRIVE_B_BIT) != 0u;
+
+    for (uint32_t d = 0u; d < 26u && total_files < k_max_files; ++d) {
+        if ((drives & (1u << d)) == 0u) continue;
+        if (has_ext && d == 1u) continue;
+        if (!has_ext && d != 1u) continue;
+
+        char dcim_root[24];
+        snprintf(dcim_root, sizeof(dcim_root), "%c:/DCIM", (char)('A' + d));
+        char sub_dirs[k_max_subdirs][32];
+        uint32_t sub_cnt = 0u;
+        if (dcim_find_first_any(dcim_root, fi_dir) == 0) {
+            do {
+                const char *sname = NULL;
+                memcpy(&sname, fi_dir, sizeof(sname));
+                uint8_t fattr = fi_dir[38u];
+                if (!sname || !sname[0] || strcmp(sname, ".") == 0 || strcmp(sname, "..") == 0) {
+                    continue;
+                }
+                if ((fattr & 0x10u) == 0u) continue;
+                if (sub_cnt < k_max_subdirs) {
+                    snprintf(sub_dirs[sub_cnt], sizeof(sub_dirs[sub_cnt]), "%s", sname);
+                    sub_cnt++;
+                }
+            } while (s_fsys_find_next(fi_dir) == 0);
+        }
+        total_dirs += sub_cnt;
+
+        for (uint32_t s = 0u; s < sub_cnt && total_files < k_max_files; ++s) {
+            char folder_path[64];
+            snprintf(folder_path, sizeof(folder_path), "%s/%s", dcim_root, sub_dirs[s]);
+            if (dcim_find_first_any(folder_path, fi_file) != 0) {
+                continue;
+            }
+            do {
+                const char *fname = NULL;
+                memcpy(&fname, fi_file, sizeof(fname));
+                uint8_t fattr = fi_file[38u];
+                if (!fname || !fname[0] || strcmp(fname, ".") == 0 || strcmp(fname, "..") == 0) {
+                    continue;
+                }
+                if ((fattr & (0x10u | 0x08u)) != 0u) continue;
+                uint64_t fsz = 0u;
+                memcpy(&fsz, fi_file + 8u, sizeof(fsz));
+                if (fsz == 0u) continue;
+                size_t slen = dcim_photo_stem_len(fname);
+                if (slen == 0u) continue;
+
+                total_files++;
+                uint16_t c_date = 0u, m_date = 0u;
+                memcpy(&c_date, fi_file + 16u, sizeof(c_date));
+                memcpy(&m_date, fi_file + 20u, sizeof(m_date));
+                uint32_t fymd = dcim_decode_fat_ymd(m_date);
+                if (fymd == 0u) fymd = dcim_decode_fat_ymd(c_date);
+                if (fymd == 0u) continue;
+
+                if (target_ymd >= 20000101u) {
+                    if (fymd != target_ymd) continue;
+                } else {
+                    if (fymd < best_ymd) continue;
+                    if (fymd > best_ymd) {
+                        best_ymd = fymd;
+                        hash_cnt = 0u;
+                        unique_cnt = 0u;
+                    }
+                }
+
+                uint32_t h = dcim_stem_hash(sub_dirs[s], fname, slen);
+                bool dup = false;
+                for (uint32_t k = 0u; k < hash_cnt; ++k) {
+                    if (hashes[k] == h) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    if (hash_cnt < k_max_stems) {
+                        hashes[hash_cnt++] = h;
+                    }
+                    unique_cnt++;
+                }
+            } while (total_files < k_max_files && s_fsys_find_next(fi_file) == 0);
+        }
+    }
+
+    free(fi_dir);
+    free(fi_file);
+    free(hashes);
+    zvp_hal_fsys_io_unlock();
+
+    if (out_ymd)   *out_ymd   = best_ymd;
+    if (out_count) *out_count = unique_cnt;
+    if (out_dirs)  *out_dirs  = total_dirs;
+    if (out_files) *out_files = total_files;
+    return 0;
+}

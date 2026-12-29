@@ -210,7 +210,7 @@ static bool mod_hires_tick(zvp_runtime_t *rt, uint64_t now_ms,
     }
     static uint64_t s_last_guard_ms = 0u;
     if (s_last_guard_ms != 0u && now_ms >= s_last_guard_ms &&
-        (now_ms - s_last_guard_ms) < 100u) {
+        (now_ms - s_last_guard_ms) < 250u) {
         return false;
     }
     s_last_guard_ms = now_ms;
@@ -299,8 +299,9 @@ static bool mod_safety_tick(zvp_runtime_t *rt, uint64_t now_ms,
     if (rt->safety.initialized &&
         (rt->safety.preset == ZVP_SAFETY_PRESET_AUTO_LENS ||
          (rt->input.menu_visible && rt->ui.active_page == ZVP_PAGE_IMAGING))) {
+        uint32_t safety_poll_ms = rt->input.menu_visible ? 250u : 500u;
         if (rt->last_safety_poll_ms == 0u || now_ms < rt->last_safety_poll_ms ||
-            (now_ms - rt->last_safety_poll_ms) >= 250u) {
+            (now_ms - rt->last_safety_poll_ms) >= safety_poll_ms) {
             rt->last_safety_poll_ms = now_ms;
             if (zvp_safety_poll_lens(&rt->safety) && rt->ui.built &&
                 rt->input.menu_visible && rt->ui.active_page == ZVP_PAGE_IMAGING) {
@@ -882,11 +883,26 @@ static bool mod_share_tick(zvp_runtime_t *rt, uint64_t now_ms,
         return false;
     }
     static uint64_t s_last_share_ui_ms = 0u;
-    if (rt->ui.built && now_ms - s_last_share_ui_ms >= 400u) {
-        s_last_share_ui_ms = now_ms;
+    static uint32_t s_last_sh_sig = 0xFFFFFFFFu;
+    uint32_t sh_sig = ((uint32_t)rt->share.state & 0xFu) |
+                      ((rt->share.busy ? 1u : 0u) << 4) |
+                      ((rt->share.http_running ? 1u : 0u) << 5) |
+                      ((rt->share.ftp_uploading ? 1u : 0u) << 6) |
+                      (((uint32_t)rt->share.ftp_queued & 0xFFu) << 8) |
+                      (((uint32_t)rt->share.ftp_sent_ok & 0xFFu) << 16) |
+                      (((uint32_t)rt->share.ftp_sent_fail & 0xFFu) << 24);
+    bool sh_changed = (sh_sig != s_last_sh_sig);
+    if (rt->ui.built) {
         if (rt->input.menu_visible) {
-            if (out_need_ui_refresh) *out_need_ui_refresh = true;
-        } else if (sh_active) {
+            if (sh_changed || (now_ms - s_last_share_ui_ms) >= 500u) {
+                s_last_share_ui_ms = now_ms;
+                s_last_sh_sig = sh_sig;
+                if (out_need_ui_refresh) *out_need_ui_refresh = true;
+            }
+        } else if (sh_active && sh_changed && (now_ms - s_last_share_ui_ms) >= 200u) {
+            /* 拍摄态仅在 WiFi/FTP 状态或计数实际变化时触发浮窗重绘，杜绝空闲 2.5Hz 空转耗电 */
+            s_last_share_ui_ms = now_ms;
+            s_last_sh_sig = sh_sig;
             if (out_need_overlay_sync) *out_need_overlay_sync = true;
         }
     }
