@@ -1123,10 +1123,11 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     uint64_t t_send0 = zvp_monotonic_ms();
     rs->t_ctrl_ms = t_send0 - t_zc0;
 
-    /* Serialize bulk TCP send across w0/w1 ONLY for OpenList (:5221 GOMAXPROCS=1).
-     * Multi-threaded relays (:5225) and ZVE10-Sync embedded FTP (:2121) handle full
-     * dual-stream overlap (w0 + w1 -> 9.3-10.1 MB/s) without contention! */
-    const bool serialize_tx = (port == 5221u);
+    /* Pipeline bulk TCP send + SD reads across w0/w1 using s_tx_lock + s_tx_active_eof:
+     * ZV-E10's single-channel SDIO bus thrashes severely under concurrent reads (read=1006ms -> 2728ms,
+     * stalls=14 in live logs). Keeping serialize_tx=true lets the active worker read uninterrupted while
+     * the peer worker begins pre-reading the next photo strictly after EOF (zero SD stalls, peak ~9 MB/s!). */
+    const bool serialize_tx = true;
     if (serialize_tx) {
         pthread_mutex_lock(&s_tx_lock);
     }
