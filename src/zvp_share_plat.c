@@ -714,22 +714,28 @@ static void log_wl_chanspec(const char *tag)
 
 static void tune_tcp_and_sdio_irq(const char *mode_tag)
 {
-    /* RAM-only TCP + SDIO IRQ tuning: 2MB wmem/backlog + offload mmc0 (Wi-Fi SDIO) IRQ to CPU3
-     * away from CPU0 (mmc1 SD card / emmc0 / hwtimer0) + prevent stale route metric poisoning. */
-    int rc_wmax = write_text_file("/proc/sys/net/core/wmem_max", "2097152\n", 8u);
-    int rc_tw = write_text_file("/proc/sys/net/ipv4/tcp_wmem", "1048576 1048576 2097152\n", 24u);
+    /* RAM-only TCP + SDIO IRQ tuning on Linux 3.0.27:
+     * - 4MB wmem/tcp_wmem + 4096 backlog + 2000 txqueuelen for burst headroom
+     * - tcp_abc=1 (RFC 3465) doubles Slow Start cwnd ramp under Wi-Fi 6 AMPDU delayed ACKs
+     * - tcp_low_latency=1 delivers ACKs directly to TCP without prequeue delay
+     * - Dedicated CPU3 (mask 8) for mmc0 Wi-Fi SDIO IRQ (FTP workers pinned to CPU2/CPU1) */
+    int rc_wmax = write_text_file("/proc/sys/net/core/wmem_max", "4194304\n", 8u);
+    int rc_tw = write_text_file("/proc/sys/net/ipv4/tcp_wmem", "1048576 2097152 4194304\n", 24u);
     int rc_bl = write_text_file("/proc/sys/net/core/netdev_max_backlog", "4096\n", 5u);
     int rc_nms = write_text_file("/proc/sys/net/ipv4/tcp_no_metrics_save", "1\n", 2u);
     int rc_ssai = write_text_file("/proc/sys/net/ipv4/tcp_slow_start_after_idle", "0\n", 2u);
+    int rc_abc = write_text_file("/proc/sys/net/ipv4/tcp_abc", "1\n", 2u);
+    int rc_ll = write_text_file("/proc/sys/net/ipv4/tcp_low_latency", "1\n", 2u);
     const char *const argv_irq[] = {
         "/bin/sh", "-c",
+        "ifconfig wlan0 txqueuelen 2000 >/dev/null 2>&1 || true; "
         "IRQ=$(grep 'mmc0' /proc/interrupts | sed 's/^ *\\([0-9][0-9]*\\):.*/\\1/'); "
         "[ -n \"$IRQ\" ] && [ -w \"/proc/irq/$IRQ/smp_affinity\" ] && echo 8 > \"/proc/irq/$IRQ/smp_affinity\"",
         NULL
     };
     int rc_irq = run_cmd_wait(argv_irq, "/dev/null", 1000);
-    zvp_logf("[share] io-tune(%s): wmax=%d tw=%d bl=%d nms=%d ssai=%d mmc0_cpu3=%d",
-             mode_tag ? mode_tag : "wifi", rc_wmax, rc_tw, rc_bl, rc_nms, rc_ssai, rc_irq);
+    zvp_logf("[share] io-tune(%s): wmax=%d tw=%d bl=%d nms=%d ssai=%d abc=%d ll=%d mmc0_cpu3=%d",
+             mode_tag ? mode_tag : "wifi", rc_wmax, rc_tw, rc_bl, rc_nms, rc_ssai, rc_abc, rc_ll, rc_irq);
 }
 
 static void run_wl_post_ap_tune(uint8_t ch)

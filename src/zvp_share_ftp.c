@@ -26,7 +26,7 @@ __asm__(".symver dlsym, dlsym@GLIBC_2.4");
 #define ZVP_FTP_RING_MAX     8u
 #define ZVP_FTP_RA_BUF_SZ    (512u * 1024u)
 #define ZVP_FTP_RA_BUF_FB_SZ (256u * 1024u)
-#define ZVP_FTP_SNDBUF_SZ    (2 * 1024 * 1024)
+#define ZVP_FTP_SNDBUF_SZ    (1 * 1024 * 1024) /* Linux doubles -> 2MB actual: 20x Wi-Fi BDP without 4MB r226 tail-drain lag */
 #define ZVP_FTP_UPLOAD_BUF   1048576L
 #define ZVP_FTP_STACK_SZ     (256u * 1024u)
 #define ZVP_FTP_PENDING_MAX  64u
@@ -856,8 +856,10 @@ static int zc_connect_ipv4(uint32_t ip_net, uint16_t port, int timeout_ms, bool 
                     }
                 }
             }
-            (void)s_ftp_fn_sso(fd, IPPROTO_TCP, TCP_NODELAY, &no, (socklen_t)sizeof(no));
-            (void)s_ftp_fn_sso(fd, IPPROTO_TCP, TCP_CORK, &yes, (socklen_t)sizeof(yes));
+            /* 512KB bulk writes already emit 353 full MSS packets per send():
+             * TCP_NODELAY=1 (no TCP_CORK) avoids 200ms cork stalls on ring refills & flushes tail immediately! */
+            (void)s_ftp_fn_sso(fd, IPPROTO_TCP, TCP_NODELAY, &yes, (socklen_t)sizeof(yes));
+            (void)s_ftp_fn_sso(fd, IPPROTO_TCP, TCP_CORK, &no, (socklen_t)sizeof(no));
         } else {
             (void)s_ftp_fn_sso(fd, IPPROTO_TCP, TCP_NODELAY, &yes, (socklen_t)sizeof(yes));
             (void)s_ftp_fn_sso(fd, SOL_SOCKET, SO_KEEPALIVE, &yes, (socklen_t)sizeof(yes));
@@ -1138,13 +1140,11 @@ static int zc_perform_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
         __atomic_store_n(&s_tx_active_eof, eof_now, __ATOMIC_RELEASE);
         __atomic_store_n(&s_tx_active_wid, (int)ws->wid, __ATOMIC_RELEASE);
     }
-    /* 预热至多 2 槽 (1MB) 再进入批量发送，避免 2MB TCP SO_SNDBUF 瞬间抽空首槽引发启动 stalls */
-    if (ws->slots >= 2u) {
-        while (ws->filled < 2u && !ws->pp_job_eof && !ws->pp_job_stop && !s_ftp_stop) {
-            ws->pp_cons_waiting = true;
-            pthread_cond_wait(&ws->pp_cond, &ws->pp_lock);
-            ws->pp_cons_waiting = false;
-        }
+    /* Start TCP Slow Start immediately once slot #1 (512KB) is ready so network ramp-up overlaps SD reads */
+    while (ws->filled < 1u && !ws->pp_job_eof && !ws->pp_job_stop && !s_ftp_stop) {
+        ws->pp_cons_waiting = true;
+        pthread_cond_wait(&ws->pp_cond, &ws->pp_lock);
+        ws->pp_cons_waiting = false;
     }
     pthread_mutex_unlock(&ws->pp_lock);
 
@@ -1613,7 +1613,7 @@ static void *ftp_scan_loop(void *arg)
 
         /* Step 2: 整批并行 stat_path 校验落盘 + 自适应连拍写卡避让（单拍零延迟，连拍避开半双工 SD 抢占） */
         if (pend && pend_cnt > 0u && ctx->ops.stat_path) {
-            usleep(80000);
+            usleep(45000);
             if (s_ftp_stop) break;
             zvp_share_media_item_t ready_items[ZVP_FTP_PENDING_MAX];
             uint32_t ready_tries[ZVP_FTP_PENDING_MAX];
@@ -1676,7 +1676,7 @@ static void *ftp_scan_loop(void *arg)
                 uint64_t quiet_ms = (last_hook_ms > 0u && now_chk >= last_hook_ms)
                                         ? (now_chk - last_hook_ms) : 9999u;
                 bool burst_active = (last_hook_ms > pend[i].first_ms + 80u) || (orig_cnt > 1u);
-                if (burst_active && quiet_ms < 650u && age_ms < 1500u) {
+                if (burst_active && quiet_ms < 500u && age_ms < 4000u) {
                     pend[i].deferred = true;
                     if (write_idx != i) pend[write_idx] = pend[i];
                     write_idx++;
@@ -1713,7 +1713,7 @@ static void *ftp_scan_loop(void *arg)
                 extern void zvp_share_plat_enforce_pm0(void);
                 zvp_share_plat_enforce_pm0();
             }
-            usleep(100000);
+            usleep(30000);
         }
     }
 
@@ -1728,7 +1728,8 @@ static void *ftp_worker_loop(void *arg)
 {
     ftp_worker_state_t *ws = (ftp_worker_state_t *)arg;
     zvp_share_ctx_t *ctx = s_ftp_ctx;
-    pin_thread_to_cpu((ws->wid == 0u) ? 3 : 2, (ws->wid == 0u) ? "w0" : "w1");
+    /* Isolate FTP workers (CPU2/CPU1) from CPU3 (dedicated mmc0 Wi-Fi SDIO IRQ) & CPU0 (mmc1 SD card IRQ) */
+    pin_thread_to_cpu((ws->wid == 0u) ? 2 : 1, (ws->wid == 0u) ? "w0" : "w1");
     zvp_logf("[share] ftp worker #%u ready", (unsigned)ws->wid);
 
     /* 预热 socket 符号、4x512KB 环缓冲与零拷贝持久控制连接，消除首张冷启动 ~2.5s 抖动 */

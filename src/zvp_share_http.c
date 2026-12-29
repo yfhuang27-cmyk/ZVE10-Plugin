@@ -706,8 +706,9 @@ static bool handle_file_req(int fd, zvp_share_ctx_t *ctx, const char *query,
         }
         if (ok && use_cork) {
             int zero = 0, one = 1;
-            (void)s_fn_sso(fd, IPPROTO_TCP, TCP_NODELAY, &zero, (socklen_t)sizeof(zero));
-            (void)s_fn_sso(fd, IPPROTO_TCP, TCP_CORK, &one, (socklen_t)sizeof(one));
+            /* 256-512KB bulk HTTP writes already saturate MSS; NODELAY avoids 200ms Linux 3.0 cork stalls on SD refill */
+            (void)s_fn_sso(fd, IPPROTO_TCP, TCP_CORK, &zero, (socklen_t)sizeof(zero));
+            (void)s_fn_sso(fd, IPPROTO_TCP, TCP_NODELAY, &one, (socklen_t)sizeof(one));
         }
         uint64_t t0 = zvp_monotonic_ms();
         uint64_t read_ms = 0u, send_ms = 0u;
