@@ -41,6 +41,8 @@ enum {
     ZVP_AWB_LEVEL_SOFT     = 1, /* 柔和: 标准 +12 / 氛围 -12 / 白色 +91（人像/直出/闪灯） */
     ZVP_AWB_LEVEL_BALANCED = 2, /* 均衡: 标准 +24 / 氛围 -6  / 白色 +94（日常通用） */
     ZVP_AWB_LEVEL_STRONG   = 3, /* 强力: 标准 +38 / 氛围 -1  / 白色 +97（去暖/白色优先） */
+    ZVP_AWB_LEVEL_FLASH    = 4, /* 闪光: 标准 +6  / 氛围 -16 / 白色 +89（V1mid S 实测专调，轻去暖防发蓝） */
+    ZVP_AWB_LEVEL_PORTRAIT = 5, /* 暖肤: 标准 -6  / 氛围 -20 / 白色 +88（搭 v5/v3 闪光夜景暖润肤色） */
     ZVP_AWB_LEVEL_COUNT
 };
 

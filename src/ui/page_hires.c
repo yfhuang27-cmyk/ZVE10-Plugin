@@ -2122,11 +2122,26 @@ static void imaging_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
                             "Chuẩn +38 · Ấm -1 / W +97",
                             "標準 +38 · 雰囲気 -1 / 白 +97",
                             "Std +38 · บรรยากาศ -1 / W +97", "Std +38 · Amb -1 / W +97", "標準 +38 · 氛圍 -1 / 白 +97");
+        } else if (alv == ZVP_AWB_LEVEL_FLASH) {
+            ab_txt = ZVP_TR("闪光", "Flash", "Flash", "フラッシュ", "แฟลช", "Flash", "閃光");
+            ad_txt = ZVP_TR("标准 +6 · 氛围 -16 / 白 +89",
+                            "Std +6 · Amb -16 / W +89",
+                            "Chuẩn +6 · Ấm -16 / W +89",
+                            "標準 +6 · 雰囲気 -16 / 白 +89",
+                            "Std +6 · บรรยากาศ -16 / W +89", "Std +6 · Amb -16 / W +89", "標準 +6 · 氛圍 -16 / 白 +89");
+        } else if (alv == ZVP_AWB_LEVEL_PORTRAIT) {
+            ab_txt = ZVP_TR("暖肤", "Portrait", "Chân dung", "人物", "บุคคล", "Potret", "暖膚");
+            ad_txt = ZVP_TR("标准 -6 · 氛围 -20 / 白 +88",
+                            "Std -6 · Amb -20 / W +88",
+                            "Chuẩn -6 · Ấm -20 / W +88",
+                            "標準 -6 · 雰囲気 -20 / 白 +88",
+                            "Std -6 · บรรยากาศ -20 / W +88", "Std -6 · Amb -20 / W +88", "標準 -6 · 氛圍 -20 / 白 +88");
         }
         zvp_ui_set_m1_card_active(s_img.card_awb, awb_on);
         zvp_ui_set_m1_badge(s_img.badge_awb, s_img.lbl_awb_badge,
                             ab_txt,
-                            awb_on ? ((alv == ZVP_AWB_LEVEL_SOFT) ? ZVP_UI_TONE_AMBER : ZVP_UI_TONE_GREEN)
+                            awb_on ? ((alv == ZVP_AWB_LEVEL_SOFT || alv == ZVP_AWB_LEVEL_FLASH || alv == ZVP_AWB_LEVEL_PORTRAIT)
+                                          ? ZVP_UI_TONE_AMBER : ZVP_UI_TONE_GREEN)
                                    : ZVP_UI_TONE_NEUTRAL);
         zvp_ui_set_label_if_changed(s_img.lbl_awb_desc, ad_txt);
     }

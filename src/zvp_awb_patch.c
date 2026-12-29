@@ -74,6 +74,8 @@ static const struct {
     { 91, -12, 12 }, /* 1: 柔和（人像/直出/闪灯） */
     { 94, -6,  24 }, /* 2: 均衡（日常通用） */
     { ZVP_AWB_PATCH_WHITE_VAL, ZVP_AWB_PATCH_AMBIENCE_VAL, ZVP_AWB_PATCH_STD_VAL }, /* 3: 强力（去暖/白色优先） */
+    { 89, -16, 6  }, /* 4: 闪光（V1mid S 实测专调：轻去室内黄气，纯闪不发蓝） */
+    { 88, -20, -6 }, /* 5: 暖肤（搭 v5/v3 闪光夜景暖润肤色，sxtb 0xFA = -6） */
 };
 
 static bool    s_applied;

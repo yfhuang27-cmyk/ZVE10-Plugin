@@ -11737,6 +11737,17 @@ static void test_awb_patch_apply_restore_and_guards(void)
     assert(zvp_awb_patch_apply());
     assert(s_awb_mock_writes == 3u);
 
+    /* 2b. 切换至闪光专调 (std=+6, amb=-16, white=+89) 与暖肤 (std=-6->0xFA, amb=-20, white=+88) */
+    assert(zvp_awb_patch_apply_level(ZVP_AWB_LEVEL_FLASH));
+    assert(zvp_awb_patch_get_level() == ZVP_AWB_LEVEL_FLASH);
+    assert(s_awb_mock_win[14] == 89u && s_awb_mock_win[24] == (uint8_t)(-16) &&
+           s_awb_mock_win[36] == 6u && s_awb_mock_win[37] == 0x25u);
+
+    assert(zvp_awb_patch_apply_level(ZVP_AWB_LEVEL_PORTRAIT));
+    assert(zvp_awb_patch_get_level() == ZVP_AWB_LEVEL_PORTRAIT);
+    assert(s_awb_mock_win[14] == 88u && s_awb_mock_win[24] == (uint8_t)(-20) &&
+           s_awb_mock_win[36] == (uint8_t)(-6) && s_awb_mock_win[37] == 0x25u);
+
     /* 3. 关闭还原原厂字节 */
     assert(zvp_awb_patch_restore());
     assert(!zvp_awb_patch_is_applied());
