@@ -2230,7 +2230,7 @@ int zvp_share_plat_scan_latest_photos(zvp_share_media_vec_t *io_vec, uint32_t ma
     uint32_t skipped_empty = 0u;
     int rc = -ENOENT;
     if (target_dir[0]) {
-        scan_media_folder(target_dir, target_label, io_vec, max_items,
+        scan_media_folder(target_dir, target_label, io_vec, max_items, 0u,
                           fi_file, &debug_logged, &skipped_empty, false);
         if (out_dir && out_dir_cap > 0u) {
             snprintf(out_dir, out_dir_cap, "%s", target_dir);
