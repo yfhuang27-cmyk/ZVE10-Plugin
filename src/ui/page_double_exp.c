@@ -1,15 +1,22 @@
 #include "zvp_ui_internal.h"
 #if ZVP_FEAT_DOUBLE_EXP
+#include <stdlib.h>
 
-#define ZVP_DEXP_SUB_ROW_COUNT 5
+#define ZVP_DEXP_TILE_COUNT 4
 
 typedef struct zvp_dexp_sub_ctx {
     lv_obj_t *root;
     lv_obj_t *btn_back;
     lv_obj_t *lbl_head_info;
     lv_obj_t *lbl_status;
-    zvp_ui_pm_row_t rows[ZVP_DEXP_SUB_ROW_COUNT];
-    int editing_row;
+    /* 2x2 磁贴：[0]=混合模式 [1]=输出画质 [2]=查看合成照片 [3]=重拍第1张 */
+    lv_obj_t *tiles[ZVP_DEXP_TILE_COUNT];
+    lv_obj_t *tile_titles[ZVP_DEXP_TILE_COUNT];
+    lv_obj_t *tile_vals[ZVP_DEXP_TILE_COUNT];
+    /* 全宽鬼影透明度滑动条卡片 */
+    lv_obj_t *alpha_card;
+    lv_obj_t *alpha_slider;
+    lv_obj_t *lbl_alpha_val;
     void (*on_exit)(zvp_ui_t *ui);
 } zvp_dexp_sub_ctx_t;
 
@@ -34,6 +41,256 @@ static zvp_dexp_sub_ctx_t s_dexp_sub;
 static zvp_dexp_hud_ctx_t s_dexp_hud;
 static zvp_dexp_ghost_ctx_t s_dexp_ghost;
 
+/* ============================================================================
+ * 全屏「双重曝光合成成片预览」模态页（640x480）
+ *   - 仅浏览已合成输出到 ZVP/DOUBLE/ 的成品 JPG，按时间/文件名降序最新排第 1 张
+ *   - 整屏 640x480 舞台尽可能放大展示（横幅 640x360 满宽，竖拍 270x480 满高）
+ *   - 左上角半透明 [ 返回 ] 按钮，右上角半透明文件名徽章，拨轮/左右滑动切图
+ * ========================================================================== */
+typedef struct dexp_preview_ctx {
+    lv_obj_t       *modal;
+    lv_obj_t       *stage;
+    lv_obj_t       *img;
+    lv_obj_t       *lbl_badge;
+    lv_obj_t       *lbl_status;
+    lv_obj_t       *lbl_empty;
+    lv_image_dsc_t  dsc;
+    uint16_t       *disp_565;
+    int             w;
+    int             h;
+    int32_t         press_x;
+    bool            pressing;
+    bool            open;
+    int             idx;
+    char            photo_list[ZVP_DEXP_MAX_LIST_JPGS][ZVP_DEXP_PATH_MAX];
+    int             photo_cnt;
+} dexp_preview_ctx_t;
+
+static dexp_preview_ctx_t s_pv;
+
+static const char *dexp_basename(const char *path)
+{
+    if (!path || !path[0]) return "-";
+    const char *p = strrchr(path, '/');
+    return p ? (p + 1) : path;
+}
+
+static void dexp_preview_free_bufs(void)
+{
+    if (s_pv.img) {
+        lv_image_set_src(s_pv.img, NULL);
+    }
+    free(s_pv.disp_565);
+    s_pv.disp_565 = NULL;
+    s_pv.w = 0;
+    s_pv.h = 0;
+}
+
+static void dexp_preview_sync_ui(void)
+{
+    if (!s_pv.open) return;
+    if (s_pv.lbl_empty) zvp_ui_set_hidden_if_changed(s_pv.lbl_empty, s_pv.photo_cnt > 0);
+    if (s_pv.lbl_badge) {
+        char hb[160];
+        if (s_pv.photo_cnt > 0 && s_pv.idx >= 0 && s_pv.idx < s_pv.photo_cnt) {
+            snprintf(hb, sizeof(hb), "%s  (%d/%d)",
+                     dexp_basename(s_pv.photo_list[s_pv.idx]),
+                     s_pv.idx + 1, s_pv.photo_cnt);
+        } else {
+            snprintf(hb, sizeof(hb), "%s",
+                     ZVP_TR("双重曝光成片预览", "DoubleExp Gallery", "Ảnh phơi kép", "多重露光プレビュー", "ดูภาพซ้อน", "Pratinjau Ganda", "雙重曝光成片預覽"));
+        }
+        zvp_ui_set_label_if_changed(s_pv.lbl_badge, hb);
+    }
+}
+
+static void dexp_preview_load_idx(zvp_runtime_t *rt, int idx)
+{
+    if (!s_pv.open || !rt || s_pv.photo_cnt <= 0) {
+        dexp_preview_sync_ui();
+        return;
+    }
+    if (idx < 0) idx = s_pv.photo_cnt - 1;
+    if (idx >= s_pv.photo_cnt) idx = 0;
+    s_pv.idx = idx;
+    if (s_pv.lbl_status) {
+        zvp_ui_set_label_if_changed(s_pv.lbl_status, "加载中...");
+        lv_obj_set_style_text_color(s_pv.lbl_status, ZVP_COLOR_TEXT_SUB, 0);
+    }
+    dexp_preview_free_bufs();
+
+    uint8_t *rgb = NULL;
+    int w = 0, h = 0;
+    uint8_t orient = 1u;
+    int rc = zvp_dexp_preview_load(&rt->dexp, s_pv.photo_list[idx], 640, 480, &rgb, &w, &h, &orient);
+    if (rc == 0 && rgb && w > 0 && h > 0) {
+        size_t px = (size_t)w * (size_t)h;
+        s_pv.disp_565 = (uint16_t *)malloc(px * 2u);
+        if (s_pv.disp_565) {
+            /* 复用带 4x4 Bayer 有序抖动的 RGB565 转换，消除 RGBA4444 色带 */
+            zvp_dexp_preview_render_rgb565(rgb, w, h, NULL, 0, 0,
+                                           ZVP_DEXP_BLEND_SCREEN, 1, s_pv.disp_565);
+            s_pv.w = w;
+            s_pv.h = h;
+            memset(&s_pv.dsc, 0, sizeof(s_pv.dsc));
+            s_pv.dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+            s_pv.dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+            s_pv.dsc.header.w = (uint32_t)w;
+            s_pv.dsc.header.h = (uint32_t)h;
+            s_pv.dsc.header.stride = (uint32_t)w * 2u;
+            s_pv.dsc.data_size = (uint32_t)(px * 2u);
+            s_pv.dsc.data = (const uint8_t *)s_pv.disp_565;
+            lv_image_set_src(s_pv.img, &s_pv.dsc);
+            lv_obj_set_pos(s_pv.img, (640 - w) / 2, (480 - h) / 2);
+            lv_obj_set_size(s_pv.img, w, h);
+            lv_obj_invalidate(s_pv.img);
+            if (s_pv.lbl_status) zvp_ui_set_label_if_changed(s_pv.lbl_status, "");
+        } else if (s_pv.lbl_status) {
+            zvp_ui_set_label_if_changed(s_pv.lbl_status, "内存不足");
+            lv_obj_set_style_text_color(s_pv.lbl_status, ZVP_COLOR_FOCUS_AMBER, 0);
+        }
+    } else if (s_pv.lbl_status) {
+        zvp_ui_set_label_if_changed(s_pv.lbl_status, "加载失败");
+        lv_obj_set_style_text_color(s_pv.lbl_status, ZVP_COLOR_FOCUS_AMBER, 0);
+    }
+    free(rgb);
+    dexp_preview_sync_ui();
+}
+
+static void dexp_preview_switch_photo(zvp_runtime_t *rt, int delta)
+{
+    if (!s_pv.open || !rt || s_pv.photo_cnt <= 1) return;
+    int next = (s_pv.idx + delta) % s_pv.photo_cnt;
+    if (next < 0) next += s_pv.photo_cnt;
+    dexp_preview_load_idx(rt, next);
+}
+
+static void dexp_preview_close(void)
+{
+    if (!s_pv.open) return;
+    dexp_preview_free_bufs();
+    if (s_pv.modal) {
+        lv_obj_delete(s_pv.modal);
+    }
+    memset(&s_pv, 0, sizeof(s_pv));
+}
+
+static void on_pv_back_clicked(lv_event_t *e)
+{
+    (void)e;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    dexp_preview_close();
+    if (rt) zvp_ui_refresh(&rt->ui);
+}
+
+static void on_pv_stage_touch(lv_event_t *e)
+{
+    if (!s_pv.open || s_pv.photo_cnt <= 1) return;
+    lv_indev_t *indev = lv_indev_active();
+    if (!indev) return;
+    lv_point_t pt;
+    lv_indev_get_point(indev, &pt);
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_PRESSED) {
+        s_pv.press_x = pt.x;
+        s_pv.pressing = true;
+    } else if (code == LV_EVENT_RELEASED && s_pv.pressing) {
+        s_pv.pressing = false;
+        int32_t dx = pt.x - s_pv.press_x;
+        if (dx <= -40) {
+            dexp_preview_switch_photo(zvp_runtime_get(), 1);  /* 左滑 -> 下一张 */
+        } else if (dx >= 40) {
+            dexp_preview_switch_photo(zvp_runtime_get(), -1); /* 右滑 -> 上一张 */
+        }
+    }
+}
+
+static void dexp_preview_open(zvp_runtime_t *rt)
+{
+    if (!rt) return;
+    if (s_pv.open) dexp_preview_close();
+    memset(&s_pv, 0, sizeof(s_pv));
+    s_pv.open = true;
+    s_pv.idx = 0;
+
+    s_pv.modal = lv_obj_create(lv_layer_top());
+    lv_obj_set_pos(s_pv.modal, 0, 0);
+    lv_obj_set_size(s_pv.modal, 640, 480);
+    lv_obj_set_style_bg_color(s_pv.modal, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(s_pv.modal, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_pv.modal, 0, 0);
+    lv_obj_set_style_radius(s_pv.modal, 0, 0);
+    lv_obj_set_style_pad_all(s_pv.modal, 0, 0);
+    lv_obj_clear_flag(s_pv.modal, LV_OBJ_FLAG_SCROLLABLE);
+
+    /* 全屏 640x480 纯净看图舞台，支持左右滑动切换 */
+    lv_obj_t *stage = lv_obj_create(s_pv.modal);
+    lv_obj_set_pos(stage, 0, 0);
+    lv_obj_set_size(stage, 640, 480);
+    lv_obj_set_style_bg_color(stage, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(stage, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(stage, 0, 0);
+    lv_obj_set_style_pad_all(stage, 0, 0);
+    lv_obj_clear_flag(stage, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(stage, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(stage, on_pv_stage_touch, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(stage, on_pv_stage_touch, LV_EVENT_RELEASED, NULL);
+    s_pv.stage = stage;
+
+    s_pv.img = lv_image_create(stage);
+    lv_obj_clear_flag(s_pv.img, LV_OBJ_FLAG_CLICKABLE);
+
+    s_pv.lbl_empty = zvp_ui_make_label(stage,
+                                       "暂无双重曝光合成照片，请先拍摄",
+                                       &zvp_font_zh20, ZVP_COLOR_TEXT_SUB);
+    lv_obj_center(s_pv.lbl_empty);
+
+    /* 左上角浮层 [ 返回 ] 按钮 */
+    lv_obj_t *b_back = lv_button_create(stage);
+    lv_obj_set_pos(b_back, 10, 8);
+    lv_obj_set_size(b_back, 88, 36);
+    lv_obj_set_style_bg_color(b_back, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(b_back, LV_OPA_60, 0);
+    lv_obj_set_style_bg_color(b_back, lv_color_hex(0x3A4354), LV_STATE_PRESSED);
+    lv_obj_set_style_border_color(b_back, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_border_opa(b_back, LV_OPA_30, 0);
+    lv_obj_set_style_border_width(b_back, 1, 0);
+    lv_obj_set_style_radius(b_back, 8, 0);
+    lv_obj_set_style_pad_all(b_back, 0, 0);
+    lv_obj_add_event_cb(b_back, on_pv_back_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *lb = zvp_ui_make_label(b_back, "返回", &zvp_font_zh18, ZVP_COLOR_WHITE);
+    lv_obj_center(lb);
+
+    /* 右上角浮层文件名与序号徽章 */
+    lv_obj_t *badge_bg = lv_obj_create(stage);
+    lv_obj_set_pos(badge_bg, 250, 8);
+    lv_obj_set_size(badge_bg, 380, 36);
+    lv_obj_set_style_bg_color(badge_bg, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(badge_bg, LV_OPA_60, 0);
+    lv_obj_set_style_border_width(badge_bg, 0, 0);
+    lv_obj_set_style_radius(badge_bg, 8, 0);
+    lv_obj_set_style_pad_all(badge_bg, 0, 0);
+    lv_obj_clear_flag(badge_bg, LV_OBJ_FLAG_CLICKABLE);
+    s_pv.lbl_badge = zvp_ui_make_label(badge_bg, "扫描合成照片中...", &zvp_font_zh18, ZVP_COLOR_WHITE);
+    lv_obj_set_pos(s_pv.lbl_badge, 12, 8);
+    lv_obj_set_width(s_pv.lbl_badge, 356);
+    lv_obj_set_style_text_align(s_pv.lbl_badge, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_long_mode(s_pv.lbl_badge, LV_LABEL_LONG_CLIP);
+
+    s_pv.lbl_status = zvp_ui_make_label(stage, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    lv_obj_set_pos(s_pv.lbl_status, 220, 444);
+    lv_obj_set_width(s_pv.lbl_status, 200);
+    lv_obj_set_style_text_align(s_pv.lbl_status, LV_TEXT_ALIGN_CENTER, 0);
+
+    /* 扫描 ZVP/DOUBLE/ 下的合成成片（最新排第 1 张） */
+    s_pv.photo_cnt = zvp_dexp_list_jpgs(&rt->dexp, s_pv.photo_list, (int)ZVP_DEXP_MAX_LIST_JPGS);
+    if (s_pv.photo_cnt > 0) {
+        dexp_preview_load_idx(rt, 0);
+    } else {
+        dexp_preview_sync_ui();
+    }
+}
+
 static const char *dexp_blend_ui_name(uint8_t mode)
 {
     switch ((zvp_dexp_blend_t)mode) {
@@ -51,17 +308,6 @@ static const char *dexp_blend_ui_name(uint8_t mode)
     }
 }
 
-static const char *dexp_alpha_ui_name(uint8_t a)
-{
-    switch ((zvp_dexp_alpha_t)a) {
-    case ZVP_DEXP_ALPHA_OFF: return ZVP_TR("关闭", "Off", "Tắt", "切", "ปิด", "Mati", "關閉");
-    case ZVP_DEXP_ALPHA_25:  return ZVP_TR("轻柔 25%", "Soft 25%", "Nhẹ 25%", "弱 25%", "จาง 25%", "Halus 25%", "輕柔 25%");
-    case ZVP_DEXP_ALPHA_60:  return ZVP_TR("清晰 60%", "Clear 60%", "Rõ 60%", "濃 60%", "ชัด 60%", "Jelas 60%", "清晰 60%");
-    case ZVP_DEXP_ALPHA_40:
-    default:                 return ZVP_TR("标准 40%", "Std 40%", "Chuẩn 40%", "標準 40%", "ปกติ 40%", "Std 40%", "標準 40%");
-    }
-}
-
 static const char *dexp_quality_ui_name(uint8_t q)
 {
     if ((zvp_dexp_quality_t)q == ZVP_DEXP_QUALITY_HD) {
@@ -70,44 +316,75 @@ static const char *dexp_quality_ui_name(uint8_t q)
     return ZVP_TR("标准 (预览图)", "Std (Preview)", "Chuẩn (Xem)", "標準 (プレビュー)", "มาตรฐาน (พรีวิว)", "Std (Pratinjau)", "標準 (預覽圖)");
 }
 
-static lv_opa_t dexp_alpha_to_lv_opa(uint8_t a)
+static void dexp_alpha_format_pct(uint8_t pct, char *buf, size_t cap)
 {
-    switch ((zvp_dexp_alpha_t)a) {
-    case ZVP_DEXP_ALPHA_OFF: return LV_OPA_TRANSP;
-    case ZVP_DEXP_ALPHA_25:  return LV_OPA_20 + 13u; /* ~25% */
-    case ZVP_DEXP_ALPHA_60:  return LV_OPA_60;
-    case ZVP_DEXP_ALPHA_40:
-    default:                 return LV_OPA_40;
+    if (!buf || cap == 0u) return;
+    if (pct == 0u) {
+        snprintf(buf, cap, "%s", ZVP_TR("关闭 (0%)", "Off (0%)", "Tắt (0%)", "切 (0%)", "ปิด (0%)", "Mati (0%)", "關閉 (0%)"));
+    } else {
+        snprintf(buf, cap, "%u%%", (unsigned)pct);
     }
 }
 
-static void dexp_cycle_config(zvp_runtime_t *rt, uint32_t row, int delta, const char *src)
+static lv_opa_t dexp_alpha_pct_to_lv_opa(uint8_t pct)
 {
-    if (!rt || row > 2u) return;
+    if (pct == 0u) return LV_OPA_TRANSP;
+    if (pct >= 100u) return LV_OPA_COVER;
+    return (lv_opa_t)(((uint32_t)pct * 255u + 50u) / 100u);
+}
+
+static void dexp_cycle_config(zvp_runtime_t *rt, uint32_t which, int delta, const char *src)
+{
+    if (!rt) return;
     if (zvp_dexp_is_active(&rt->dexp)) return;
     zvp_dexp_config_t cfg = rt->dexp.cfg;
-    if (row == 0u) {
+    if (which == 0u) {
         int n = (int)ZVP_DEXP_BLEND_COUNT;
         int v = ((int)cfg.blend_mode + delta) % n;
         if (v < 0) v += n;
         cfg.blend_mode = (uint8_t)v;
-    } else if (row == 1u) {
-        int n = (int)ZVP_DEXP_ALPHA_COUNT;
-        int v = ((int)cfg.ghost_alpha + delta) % n;
-        if (v < 0) v += n;
-        cfg.ghost_alpha = (uint8_t)v;
-    } else {
+    } else if (which == 1u) {
         int n = (int)ZVP_DEXP_QUALITY_COUNT;
         int v = ((int)cfg.quality + delta) % n;
         if (v < 0) v += n;
         cfg.quality = (uint8_t)v;
+    } else {
+        return;
     }
     zvp_dexp_set_config(&rt->dexp, &cfg);
     zvp_runtime_save_prefs();
-    zvp_logf("[dexp] %s row=%u -> blend=%u alpha=%u q=%u",
-             src ? src : "?", (unsigned)row,
-             (unsigned)cfg.blend_mode, (unsigned)cfg.ghost_alpha, (unsigned)cfg.quality);
+    zvp_logf("[dexp] %s tile=%u -> blend=%u alpha_pct=%u q=%u",
+             src ? src : "?", (unsigned)which,
+             (unsigned)cfg.blend_mode, (unsigned)cfg.ghost_alpha_pct, (unsigned)cfg.quality);
     zvp_ui_refresh(&rt->ui);
+}
+
+static void dexp_set_alpha_pct(zvp_runtime_t *rt, int pct, bool save_now)
+{
+    if (!rt) return;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    zvp_dexp_config_t cfg = rt->dexp.cfg;
+    cfg.ghost_alpha_pct = (uint8_t)pct;
+    zvp_dexp_set_config(&rt->dexp, &cfg);
+    if (s_dexp_sub.lbl_alpha_val) {
+        char ab[32];
+        dexp_alpha_format_pct((uint8_t)pct, ab, sizeof(ab));
+        zvp_ui_set_label_if_changed(s_dexp_sub.lbl_alpha_val, ab);
+    }
+    if (s_dexp_sub.lbl_head_info && !zvp_dexp_is_active(&rt->dexp)) {
+        char hb[64];
+        snprintf(hb, sizeof(hb), "%s · %d%%", dexp_blend_ui_name(cfg.blend_mode), pct);
+        zvp_ui_set_label_if_changed(s_dexp_sub.lbl_head_info, hb);
+    }
+    if (save_now) {
+        zvp_runtime_save_prefs();
+        zvp_logf("[dexp] alpha_pct -> %d%%", pct);
+    }
+    /* 若正处于 ARMED_2，实时刷新取景鬼影透明度 */
+    if (rt->dexp.state == ZVP_DEXP_ARMED_2) {
+        zvp_ui_sync_overlay(&rt->ui);
+    }
 }
 
 void zvp_ui_dexp_toggle_arm(zvp_runtime_t *rt, const char *src)
@@ -137,7 +414,6 @@ static void dexp_rewind_action(zvp_runtime_t *rt, const char *src)
 {
     if (!rt) return;
     if (rt->dexp.state != ZVP_DEXP_ARMED_2 && rt->dexp.state != ZVP_DEXP_DECODE_GHOST) {
-        /* 避免在 IDLE / ARMED_1 无第 1 张时反复记录 rc=-16 */
         return;
     }
     int rc = zvp_dexp_rewind_first(&rt->dexp, zvp_monotonic_ms());
@@ -149,53 +425,40 @@ static void dexp_rewind_action(zvp_runtime_t *rt, const char *src)
 static void on_dexp_back_clicked(lv_event_t *e)
 {
     (void)e;
-    s_dexp_sub.editing_row = -1;
-    for (int i = 0; i < ZVP_DEXP_SUB_ROW_COUNT; ++i) {
-        zvp_ui_set_row_editing(s_dexp_sub.rows[i].row, false);
-    }
     zvp_runtime_t *rt = zvp_runtime_get();
     if (rt && s_dexp_sub.on_exit) {
         s_dexp_sub.on_exit(&rt->ui);
     }
 }
 
-static void on_dexp_minus_clicked(lv_event_t *e)
+static void dexp_tile_action(zvp_runtime_t *rt, uint32_t idx, const char *src)
 {
-    uint32_t row_idx = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
-    zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt || row_idx >= ZVP_DEXP_SUB_ROW_COUNT) return;
-    zvp_ui_set_focus_obj(&rt->ui, s_dexp_sub.rows[row_idx].row);
-    dexp_cycle_config(rt, row_idx, -1, "touch_minus");
-}
-
-static void on_dexp_plus_clicked(lv_event_t *e)
-{
-    uint32_t row_idx = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
-    zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt || row_idx >= ZVP_DEXP_SUB_ROW_COUNT) return;
-    zvp_ui_set_focus_obj(&rt->ui, s_dexp_sub.rows[row_idx].row);
-    dexp_cycle_config(rt, row_idx, 1, "touch_plus");
-}
-
-static void dexp_row_action(zvp_runtime_t *rt, uint32_t row_idx, const char *src)
-{
-    if (!rt || row_idx >= ZVP_DEXP_SUB_ROW_COUNT) return;
-    if (row_idx <= 2u) {
-        dexp_cycle_config(rt, row_idx, 1, src);
-    } else if (row_idx == 3u) {
-        zvp_ui_dexp_toggle_arm(rt, src);
+    if (!rt || idx >= ZVP_DEXP_TILE_COUNT) return;
+    if (idx == 0u || idx == 1u) {
+        dexp_cycle_config(rt, idx, 1, src);
+    } else if (idx == 2u) {
+        dexp_preview_open(rt);
     } else {
         dexp_rewind_action(rt, src);
     }
 }
 
-static void on_dexp_row_clicked(lv_event_t *e)
+static void on_dexp_tile_clicked(lv_event_t *e)
 {
-    uint32_t row_idx = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
+    uint32_t idx = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
     zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt || row_idx >= ZVP_DEXP_SUB_ROW_COUNT) return;
-    zvp_ui_set_focus_obj(&rt->ui, s_dexp_sub.rows[row_idx].row);
-    dexp_row_action(rt, row_idx, "touch_row");
+    if (!rt || idx >= ZVP_DEXP_TILE_COUNT) return;
+    zvp_ui_set_focus_obj(&rt->ui, s_dexp_sub.tiles[idx]);
+    dexp_tile_action(rt, idx, "touch_tile");
+}
+
+static void on_dexp_alpha_slider(lv_event_t *e)
+{
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (!rt || !s_dexp_sub.alpha_slider) return;
+    int v = (int)lv_slider_get_value(s_dexp_sub.alpha_slider);
+    bool save = (lv_event_get_code(e) == LV_EVENT_RELEASED);
+    dexp_set_alpha_pct(rt, v, save);
 }
 
 void zvp_ui_dexp_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
@@ -203,7 +466,6 @@ void zvp_ui_dexp_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
 {
     (void)ui;
     memset(&s_dexp_sub, 0, sizeof(s_dexp_sub));
-    s_dexp_sub.editing_row = -1;
     s_dexp_sub.root = parent;
     s_dexp_sub.on_exit = on_exit;
 
@@ -227,49 +489,99 @@ void zvp_ui_dexp_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
     lv_obj_set_width(s_dexp_sub.lbl_status, 584);
     lv_label_set_long_mode(s_dexp_sub.lbl_status, LV_LABEL_LONG_CLIP);
 
-    lv_obj_t *list = lv_obj_create(parent);
-    lv_obj_set_pos(list, 16, 106);
-    lv_obj_set_size(list, 608, 314);
-    lv_obj_set_style_bg_opa(list, 0, 0);
-    lv_obj_set_style_border_width(list, 0, 0);
-    lv_obj_set_style_pad_all(list, 0, 0);
-    lv_obj_set_style_pad_row(list, 7, 0);
-    lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
-    zvp_ui_style_scrollbar_3px(list);
-    lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE);
-
-    static const char *const k_titles[ZVP_DEXP_SUB_ROW_COUNT] = {
+    /* 2x2 大磁贴网格：按一下直接切换 / 进入 */
+    static const char *const k_titles[ZVP_DEXP_TILE_COUNT] = {
         ZVP_TR("混合模式", "Blend Mode", "Chế độ trộn", "合成モード", "โหมดผสาน", "Mode Campur", "混合模式"),
-        ZVP_TR("鬼影透明度", "Ghost Opacity", "Độ mờ bóng ma", "ガイド透過度", "ความทึบภาพเงา", "Opasitas Bayangan", "鬼影透明度"),
         ZVP_TR("输出画质", "Output Quality", "Chất lượng xuất", "出力画質", "คุณภาพไฟล์", "Kualitas Output", "輸出畫質"),
-        ZVP_TR("武装开关", "Arm / Disarm", "Bật / Tắt", "待機スイッチ", "เปิด / ปิดใช้งาน", "Siaga / Batal", "武裝開關"),
+        ZVP_TR("查看合成照片", "View Blended", "Xem ảnh ghép", "合成写真を見る", "ดูภาพซ้อน", "Lihat Gabungan", "檢視合成照片"),
         ZVP_TR("重拍第 1 张", "Retake Shot 1", "Chụp lại ảnh 1", "1枚目を撮り直す", "ถ่ายภาพ 1 ใหม่", "Ulang Foto 1", "重拍第 1 張"),
     };
 
-    for (uint32_t i = 0u; i < ZVP_DEXP_SUB_ROW_COUNT; ++i) {
-        zvp_ui_make_m1_pm_row(list, k_titles[i],
-                              on_dexp_minus_clicked, on_dexp_plus_clicked,
-                              (void *)(uintptr_t)i, &s_dexp_sub.rows[i]);
-        if (i <= 2u) {
-            lv_obj_set_pos(s_dexp_sub.rows[i].lbl_val, 200, 14);
-            lv_obj_set_width(s_dexp_sub.rows[i].lbl_val, 244);
-            lv_obj_add_event_cb(s_dexp_sub.rows[i].row, on_dexp_row_clicked,
-                                LV_EVENT_CLICKED, (void *)(uintptr_t)i);
-        } else {
-            lv_obj_add_flag(s_dexp_sub.rows[i].btn_minus, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(s_dexp_sub.rows[i].btn_plus, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_pos(s_dexp_sub.rows[i].lbl_val, 230, 14);
-            lv_obj_set_width(s_dexp_sub.rows[i].lbl_val, 352);
-            lv_obj_add_event_cb(s_dexp_sub.rows[i].row, on_dexp_row_clicked,
-                                LV_EVENT_CLICKED, (void *)(uintptr_t)i);
-        }
+    for (uint32_t i = 0u; i < ZVP_DEXP_TILE_COUNT; ++i) {
+        int col = (int)(i & 1u);
+        int row = (int)(i >> 1u);
+        int tx = (col == 0) ? 16 : 326;
+        int ty = 110 + row * 94;
+
+        lv_obj_t *tile = lv_button_create(parent);
+        lv_obj_set_pos(tile, tx, ty);
+        lv_obj_set_size(tile, 298, 82);
+        lv_obj_set_style_bg_color(tile, ZVP_COLOR_M1_CARD, 0);
+        lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(tile, lv_color_hex(0x2A303D), LV_STATE_PRESSED);
+        lv_obj_set_style_border_width(tile, 1, 0);
+        lv_obj_set_style_border_color(tile, ZVP_COLOR_M1_BORDER, 0);
+        lv_obj_set_style_border_width(tile, 2, LV_STATE_FOCUSED);
+        lv_obj_set_style_border_color(tile, ZVP_COLOR_FOCUS_AMBER, LV_STATE_FOCUSED);
+        lv_obj_set_style_radius(tile, 8, 0);
+        lv_obj_set_style_pad_all(tile, 0, 0);
+        lv_obj_clear_flag(tile, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_event_cb(tile, on_dexp_tile_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
+
+        lv_obj_t *lt = zvp_ui_make_label(tile, k_titles[i], &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+        lv_obj_set_pos(lt, 16, 12);
+        lv_obj_set_width(lt, 266);
+        lv_label_set_long_mode(lt, LV_LABEL_LONG_CLIP);
+
+        lv_obj_t *lv = zvp_ui_make_label(tile, "", &zvp_font_zh24, ZVP_COLOR_WHITE);
+        lv_obj_set_pos(lv, 16, 42);
+        lv_obj_set_width(lv, 266);
+        lv_label_set_long_mode(lv, LV_LABEL_LONG_CLIP);
+
+        s_dexp_sub.tiles[i] = tile;
+        s_dexp_sub.tile_titles[i] = lt;
+        s_dexp_sub.tile_vals[i] = lv;
     }
+
+    /* 全宽「鬼影透明度」自定义滑动条卡片（0..100%，0% 关闭） */
+    lv_obj_t *acard = lv_obj_create(parent);
+    lv_obj_set_pos(acard, 16, 300);
+    lv_obj_set_size(acard, 608, 92);
+    lv_obj_set_style_bg_color(acard, ZVP_COLOR_M1_CARD, 0);
+    lv_obj_set_style_bg_opa(acard, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(acard, 1, 0);
+    lv_obj_set_style_border_color(acard, ZVP_COLOR_M1_BORDER, 0);
+    lv_obj_set_style_border_width(acard, 2, LV_STATE_FOCUSED);
+    lv_obj_set_style_border_color(acard, ZVP_COLOR_FOCUS_AMBER, LV_STATE_FOCUSED);
+    lv_obj_set_style_radius(acard, 8, 0);
+    lv_obj_set_style_pad_all(acard, 0, 0);
+    lv_obj_clear_flag(acard, LV_OBJ_FLAG_SCROLLABLE);
+    s_dexp_sub.alpha_card = acard;
+
+    lv_obj_t *atitle = zvp_ui_make_label(acard,
+                                         ZVP_TR("鬼影透明度", "Ghost Opacity", "Độ mờ bóng ma", "ガイド透過度", "ความทึบภาพเงา", "Opasitas Bayangan", "鬼影透明度"),
+                                         &zvp_font_zh20, ZVP_COLOR_WHITE);
+    lv_obj_set_pos(atitle, 16, 12);
+
+    s_dexp_sub.lbl_alpha_val = zvp_ui_make_label(acard, "40%", &zvp_font_zh20, ZVP_COLOR_FOCUS_AMBER);
+    lv_obj_set_pos(s_dexp_sub.lbl_alpha_val, 440, 12);
+    lv_obj_set_width(s_dexp_sub.lbl_alpha_val, 152);
+    lv_obj_set_style_text_align(s_dexp_sub.lbl_alpha_val, LV_TEXT_ALIGN_RIGHT, 0);
+
+    lv_obj_t *sl = lv_slider_create(acard);
+    lv_obj_set_pos(sl, 24, 52);
+    lv_obj_set_size(sl, 560, 16);
+    lv_slider_set_range(sl, 0, 100);
+    lv_obj_set_style_bg_color(sl, lv_color_hex(0x363E4D), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(sl, ZVP_COLOR_FOCUS_AMBER, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(sl, ZVP_COLOR_WHITE, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(sl, 8, LV_PART_KNOB);
+    lv_obj_add_event_cb(sl, on_dexp_alpha_slider, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(sl, on_dexp_alpha_slider, LV_EVENT_RELEASED, NULL);
+    s_dexp_sub.alpha_slider = sl;
+
+    lv_obj_t *tip = zvp_ui_make_label(parent,
+                                      "点击磁贴直接切换 · 拖动滑条调节鬼影透明度 (0% 关闭) · 武装请在工具首页开启",
+                                      &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    lv_obj_set_pos(tip, 16, 404);
+    lv_obj_set_width(tip, 608);
+    lv_obj_set_style_text_align(tip, LV_TEXT_ALIGN_CENTER, 0);
 }
 
 void zvp_ui_dexp_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 {
     (void)ui;
-    if (!rt || !s_dexp_sub.rows[0].row) return;
+    if (!rt || !s_dexp_sub.tiles[0]) return;
     const zvp_dexp_ctx_t *dx = &rt->dexp;
     bool active = zvp_dexp_is_active(dx);
     bool fb_running = false;
@@ -290,7 +602,9 @@ void zvp_ui_dexp_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         if (active) {
             snprintf(hb, sizeof(hb), "%s", zvp_dexp_state_name(dx->state));
         } else {
-            snprintf(hb, sizeof(hb), "%s", dexp_blend_ui_name(dx->cfg.blend_mode));
+            snprintf(hb, sizeof(hb), "%s · %u%%",
+                     dexp_blend_ui_name(dx->cfg.blend_mode),
+                     (unsigned)dx->cfg.ghost_alpha_pct);
         }
         zvp_ui_set_label_if_changed(s_dexp_sub.lbl_head_info, hb);
     }
@@ -346,64 +660,62 @@ void zvp_ui_dexp_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         lv_obj_set_style_text_color(s_dexp_sub.lbl_status, col, 0);
     }
 
-    zvp_ui_set_label_if_changed(s_dexp_sub.rows[0].lbl_val,
-                                dexp_blend_ui_name(dx->cfg.blend_mode));
-    lv_obj_set_style_text_color(s_dexp_sub.rows[0].lbl_val, ZVP_COLOR_FOCUS_AMBER, 0);
+    zvp_ui_set_label_if_changed(s_dexp_sub.tile_vals[0], dexp_blend_ui_name(dx->cfg.blend_mode));
+    lv_obj_set_style_text_color(s_dexp_sub.tile_vals[0], ZVP_COLOR_FOCUS_AMBER, 0);
 
-    zvp_ui_set_label_if_changed(s_dexp_sub.rows[1].lbl_val,
-                                dexp_alpha_ui_name(dx->cfg.ghost_alpha));
-    lv_obj_set_style_text_color(s_dexp_sub.rows[1].lbl_val, ZVP_COLOR_FOCUS_AMBER, 0);
+    zvp_ui_set_label_if_changed(s_dexp_sub.tile_vals[1], dexp_quality_ui_name(dx->cfg.quality));
+    lv_obj_set_style_text_color(s_dexp_sub.tile_vals[1], ZVP_COLOR_WHITE, 0);
 
-    zvp_ui_set_label_if_changed(s_dexp_sub.rows[2].lbl_val,
-                                dexp_quality_ui_name(dx->cfg.quality));
-    lv_obj_set_style_text_color(s_dexp_sub.rows[2].lbl_val, ZVP_COLOR_WHITE, 0);
-
-    if (active) {
-        zvp_ui_set_label_if_changed(s_dexp_sub.rows[3].lbl_val,
-                                    ZVP_TR("退出武装 >", "Disarm >", "Tắt >", "待機解除 >", "ปิดใช้งาน >", "Batal >", "退出武裝 >"));
-        lv_obj_set_style_text_color(s_dexp_sub.rows[3].lbl_val, ZVP_COLOR_DANGER_RED, 0);
-    } else {
-        zvp_ui_set_label_if_changed(s_dexp_sub.rows[3].lbl_val,
-                                    ZVP_TR("立即启动 >", "Start >", "Bắt đầu >", "開始 >", "เริ่ม >", "Mulai >", "立即啟動 >"));
-        lv_obj_set_style_text_color(s_dexp_sub.rows[3].lbl_val,
-                                    (fb_running || fbrk_active || pose_active)
-                                        ? ZVP_COLOR_TEXT_DIS
-                                        : ZVP_COLOR_EDIT_GREEN, 0);
-    }
+    zvp_ui_set_label_if_changed(s_dexp_sub.tile_vals[2],
+                                ZVP_TR("打开预览 >", "Open Preview >", "Mở xem >", "プレビュー >", "เปิดพรีวิว >", "Buka >", "打開預覽 >"));
+    lv_obj_set_style_text_color(s_dexp_sub.tile_vals[2], ZVP_COLOR_EDIT_GREEN, 0);
 
     if (dx->state == ZVP_DEXP_ARMED_2 || dx->state == ZVP_DEXP_DECODE_GHOST) {
-        zvp_ui_set_label_if_changed(s_dexp_sub.rows[4].lbl_val,
+        zvp_ui_set_label_if_changed(s_dexp_sub.tile_vals[3],
                                     ZVP_TR("重拍第 1 张 >", "Retake 1 >", "Chụp lại 1 >", "1枚目再撮 >", "ถ่ายใบ 1 ใหม่ >", "Ulang 1 >", "重拍第 1 張 >"));
-        lv_obj_set_style_text_color(s_dexp_sub.rows[4].lbl_val, ZVP_COLOR_FOCUS_AMBER, 0);
+        lv_obj_set_style_text_color(s_dexp_sub.tile_vals[3], ZVP_COLOR_FOCUS_AMBER, 0);
     } else {
-        zvp_ui_set_label_if_changed(s_dexp_sub.rows[4].lbl_val,
+        zvp_ui_set_label_if_changed(s_dexp_sub.tile_vals[3],
                                     ZVP_TR("无第 1 张", "No Shot 1", "Chưa có ảnh 1", "1枚目なし", "ยังไม่มีใบ 1", "Belum ada 1", "無第 1 張"));
-        lv_obj_set_style_text_color(s_dexp_sub.rows[4].lbl_val, ZVP_COLOR_TEXT_DIS, 0);
+        lv_obj_set_style_text_color(s_dexp_sub.tile_vals[3], ZVP_COLOR_TEXT_DIS, 0);
+    }
+
+    if (s_dexp_sub.alpha_slider) {
+        lv_slider_set_value(s_dexp_sub.alpha_slider, (int)dx->cfg.ghost_alpha_pct, LV_ANIM_OFF);
+    }
+    if (s_dexp_sub.lbl_alpha_val) {
+        char ab[32];
+        dexp_alpha_format_pct(dx->cfg.ghost_alpha_pct, ab, sizeof(ab));
+        zvp_ui_set_label_if_changed(s_dexp_sub.lbl_alpha_val, ab);
+    }
+
+    if (s_pv.open) {
+        dexp_preview_sync_ui();
     }
 }
 
 lv_obj_t *zvp_ui_dexp_subpage_initial_focus(void)
 {
-    return s_dexp_sub.rows[0].row ? s_dexp_sub.rows[0].row : s_dexp_sub.btn_back;
+    return s_dexp_sub.tiles[0] ? s_dexp_sub.tiles[0] : s_dexp_sub.btn_back;
 }
 
 bool zvp_ui_dexp_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
 {
-    if (!ui || !rt || !s_dexp_sub.rows[0].row) return false;
+    if (!ui || !rt || !s_dexp_sub.tiles[0]) return false;
 
-    if (s_dexp_sub.editing_row >= 0 && s_dexp_sub.editing_row < 3) {
-        int r = s_dexp_sub.editing_row;
-        if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_PREV)) {
-            dexp_cycle_config(rt, (uint32_t)r, -1, "key_edit");
+    if (s_pv.open) {
+        if (act_mask & (ZVP_ACT_CLOSE_MENU | ZVP_ACT_NAV_ENTER)) {
+            dexp_preview_close();
+            zvp_ui_refresh(ui);
             return true;
         }
-        if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_NEXT)) {
-            dexp_cycle_config(rt, (uint32_t)r, 1, "key_edit");
+        if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV | ZVP_ACT_NAV_UP)) {
+            if (s_pv.photo_cnt > 1) dexp_preview_switch_photo(rt, -1);
+            else { dexp_preview_close(); zvp_ui_refresh(ui); }
             return true;
         }
-        if (act_mask & ZVP_ACT_NAV_ENTER) {
-            zvp_ui_set_row_editing(s_dexp_sub.rows[r].row, false);
-            s_dexp_sub.editing_row = -1;
+        if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT | ZVP_ACT_NAV_DOWN)) {
+            if (s_pv.photo_cnt > 1) dexp_preview_switch_photo(rt, 1);
             return true;
         }
         return true;
@@ -416,46 +728,70 @@ bool zvp_ui_dexp_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_ma
             return true;
         }
         if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT | ZVP_ACT_NAV_RIGHT)) {
-            zvp_ui_set_focus_obj(ui, s_dexp_sub.rows[0].row);
+            zvp_ui_set_focus_obj(ui, s_dexp_sub.tiles[0]);
             return true;
         }
         return true;
     }
 
-    int cur_idx = 0;
-    for (int i = 0; i < ZVP_DEXP_SUB_ROW_COUNT; ++i) {
-        if (cur == s_dexp_sub.rows[i].row) {
-            cur_idx = i;
-            break;
+    if (cur == s_dexp_sub.alpha_card) {
+        if (act_mask & ZVP_ACT_NAV_UP) {
+            zvp_ui_set_focus_obj(ui, s_dexp_sub.tiles[2]);
+            return true;
         }
-    }
-
-    if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) {
-        if (cur_idx == 0) zvp_ui_set_focus_obj(ui, s_dexp_sub.btn_back);
-        else zvp_ui_set_focus_obj(ui, s_dexp_sub.rows[cur_idx - 1].row);
+        if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) {
+            int np = (int)rt->dexp.cfg.ghost_alpha_pct - 5;
+            dexp_set_alpha_pct(rt, np, true);
+            if (s_dexp_sub.alpha_slider) lv_slider_set_value(s_dexp_sub.alpha_slider, (int)rt->dexp.cfg.ghost_alpha_pct, LV_ANIM_OFF);
+            return true;
+        }
+        if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) {
+            int np = (int)rt->dexp.cfg.ghost_alpha_pct + 5;
+            dexp_set_alpha_pct(rt, np, true);
+            if (s_dexp_sub.alpha_slider) lv_slider_set_value(s_dexp_sub.alpha_slider, (int)rt->dexp.cfg.ghost_alpha_pct, LV_ANIM_OFF);
+            return true;
+        }
         return true;
     }
-    if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) {
-        if (cur_idx + 1 < ZVP_DEXP_SUB_ROW_COUNT) {
-            zvp_ui_set_focus_obj(ui, s_dexp_sub.rows[cur_idx + 1].row);
-        }
+
+    int idx = 0;
+    for (int i = 0; i < ZVP_DEXP_TILE_COUNT; ++i) {
+        if (cur == s_dexp_sub.tiles[i]) { idx = i; break; }
+    }
+    int col = idx & 1;
+    int row = idx >> 1;
+
+    if (act_mask & ZVP_ACT_NAV_UP) {
+        if (row == 0) zvp_ui_set_focus_obj(ui, s_dexp_sub.btn_back);
+        else zvp_ui_set_focus_obj(ui, s_dexp_sub.tiles[idx - 2]);
+        return true;
+    }
+    if (act_mask & ZVP_ACT_NAV_DOWN) {
+        if (row == 0) zvp_ui_set_focus_obj(ui, s_dexp_sub.tiles[idx + 2]);
+        else zvp_ui_set_focus_obj(ui, s_dexp_sub.alpha_card);
         return true;
     }
     if (act_mask & ZVP_ACT_NAV_LEFT) {
-        if (s_dexp_sub.on_exit) s_dexp_sub.on_exit(ui);
+        if (col == 1) zvp_ui_set_focus_obj(ui, s_dexp_sub.tiles[idx - 1]);
+        else if (s_dexp_sub.on_exit) s_dexp_sub.on_exit(ui);
         return true;
     }
-    if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_RIGHT)) {
-        if (cur_idx <= 2) {
-            if (act_mask & ZVP_ACT_NAV_ENTER) {
-                s_dexp_sub.editing_row = cur_idx;
-                zvp_ui_set_row_editing(s_dexp_sub.rows[cur_idx].row, true);
-            } else {
-                dexp_cycle_config(rt, (uint32_t)cur_idx, 1, "key");
-            }
-        } else {
-            dexp_row_action(rt, (uint32_t)cur_idx, "key");
-        }
+    if (act_mask & ZVP_ACT_NAV_RIGHT) {
+        if (col == 0) zvp_ui_set_focus_obj(ui, s_dexp_sub.tiles[idx + 1]);
+        return true;
+    }
+    if (act_mask & ZVP_ACT_DIAL_PREV) {
+        if (idx > 0) zvp_ui_set_focus_obj(ui, s_dexp_sub.tiles[idx - 1]);
+        else zvp_ui_set_focus_obj(ui, s_dexp_sub.btn_back);
+        return true;
+    }
+    if (act_mask & ZVP_ACT_DIAL_NEXT) {
+        if (idx + 1 < ZVP_DEXP_TILE_COUNT) zvp_ui_set_focus_obj(ui, s_dexp_sub.tiles[idx + 1]);
+        else zvp_ui_set_focus_obj(ui, s_dexp_sub.alpha_card);
+        return true;
+    }
+    if (act_mask & ZVP_ACT_NAV_ENTER) {
+        dexp_tile_action(rt, (uint32_t)idx, "key_enter");
         return true;
     }
     return false;
@@ -526,9 +862,9 @@ void zvp_ui_dexp_ghost_sync(zvp_ui_t *ui, bool show_ghost)
         s_dexp_ghost.shown_alpha = 0xFFu;
         lv_obj_invalidate(s_dexp_ghost.img);
     }
-    if (s_dexp_ghost.shown_alpha != dx->cfg.ghost_alpha) {
-        lv_obj_set_style_image_opa(s_dexp_ghost.img, dexp_alpha_to_lv_opa(dx->cfg.ghost_alpha), 0);
-        s_dexp_ghost.shown_alpha = dx->cfg.ghost_alpha;
+    if (s_dexp_ghost.shown_alpha != dx->cfg.ghost_alpha_pct) {
+        lv_obj_set_style_image_opa(s_dexp_ghost.img, dexp_alpha_pct_to_lv_opa(dx->cfg.ghost_alpha_pct), 0);
+        s_dexp_ghost.shown_alpha = dx->cfg.ghost_alpha_pct;
         lv_obj_invalidate(s_dexp_ghost.img);
     }
     lv_obj_clear_flag(s_dexp_ghost.img, LV_OBJ_FLAG_HIDDEN);
@@ -670,31 +1006,29 @@ void zvp_ui_dexp_format_summary(const zvp_runtime_t *rt, char *buf, size_t cap, 
     const zvp_dexp_ctx_t *dx = &rt->dexp;
     bool active = zvp_dexp_is_active(dx);
     if (out_active) *out_active = active;
+    char ab[16];
+    if (dx->cfg.ghost_alpha_pct == 0u) snprintf(ab, sizeof(ab), "%s", ZVP_TR("关", "Off", "Tắt", "切", "ปิด", "Mati", "關"));
+    else snprintf(ab, sizeof(ab), "%u%%", (unsigned)dx->cfg.ghost_alpha_pct);
     if (active) {
         snprintf(buf, cap, ZVP_TR("已武装 · %s · %s",
                                   "Armed · %s · %s",
                                   "Đã bật · %s · %s",
                                   "待機中 · %s · %s",
                                   "พร้อม · %s · %s", "Siaga · %s · %s", "已武裝 · %s · %s"),
-                 dexp_blend_ui_name(dx->cfg.blend_mode),
-                 dexp_alpha_ui_name(dx->cfg.ghost_alpha));
+                 dexp_blend_ui_name(dx->cfg.blend_mode), ab);
     } else {
         snprintf(buf, cap, ZVP_TR("未启用 · %s · %s",
                                   "Idle · %s · %s",
                                   "Tắt · %s · %s",
                                   "停止 · %s · %s",
                                   "ปิด · %s · %s", "Nonaktif · %s · %s", "未啟用 · %s · %s"),
-                 dexp_blend_ui_name(dx->cfg.blend_mode),
-                 dexp_alpha_ui_name(dx->cfg.ghost_alpha));
+                 dexp_blend_ui_name(dx->cfg.blend_mode), ab);
     }
 }
 
 void zvp_ui_dexp_reset_state(void)
 {
-    s_dexp_sub.editing_row = -1;
-    for (int i = 0; i < ZVP_DEXP_SUB_ROW_COUNT; ++i) {
-        zvp_ui_set_row_editing(s_dexp_sub.rows[i].row, false);
-    }
+    dexp_preview_close();
 }
 
 #endif /* ZVP_FEAT_DOUBLE_EXP */

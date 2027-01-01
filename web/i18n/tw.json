@@ -10,6 +10,9 @@
   "stat.media": "{n} 個檔案（{j} JPG / {a} ARW / {v} MP4）",
 
   "filter.all": "全部",
+  "filter.double": "雙重曝光",
+  "filter.live": "Live",
+  "filter.beauty": "美顏",
   "filter.sd": "SD 卡",
   "bar.refresh": "重新整理",
   "bar.selectAll": "全選",
@@ -49,6 +52,7 @@
   "fs.download": "下載",
 
   "cfg.wifi.title": "Wi-Fi 模式與熱點 / 路由器設定",
+  "cfg.autoStart": "開機自動開啟檔案共享",
   "cfg.wifi.mode": "運作模式",
   "cfg.wifi.ap": "5G AP 相機自建熱點",
   "cfg.wifi.sta": "STA 連線外部路由器（DHCP）",

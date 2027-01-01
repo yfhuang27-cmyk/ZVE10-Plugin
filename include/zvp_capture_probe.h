@@ -30,6 +30,9 @@ void zvp_capture_probe_arm_osal(void);
 /* 静态照片写卡 (MprIf::WriteStill) 单调递减序列号（始终启用，供对焦包围精确同步成片） */
 uint32_t zvp_capture_get_write_still_seq(void);
 
+/* 真实录像进行中（MprIf::EnterRec 成功 -> ExitRec；供模式拨盘等模块避免录制中抢键） */
+bool zvp_capture_probe_movie_recording(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -122,6 +122,88 @@ zvp_share_media_kind_t zvp_share_classify_media(const char *filename)
     return ZVP_MEDIA_OTHER;
 }
 
+static bool ci_contains(const char *haystack, const char *needle)
+{
+    if (!haystack || !needle || !needle[0]) return false;
+    size_t nlen = strlen(needle);
+    for (const char *p = haystack; *p; ++p) {
+        size_t i = 0u;
+        while (i < nlen && p[i] &&
+               tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) {
+            ++i;
+        }
+        if (i == nlen) return true;
+    }
+    return false;
+}
+
+zvp_share_media_kind_t zvp_share_classify_media_path(const char *path)
+{
+    zvp_share_media_kind_t base = zvp_share_classify_media(path);
+    if (base == ZVP_MEDIA_JPG && path) {
+        if (ci_contains(path, "/ZVP/DOUBLE/")) return ZVP_MEDIA_DOUBLE;
+        if (ci_contains(path, "/ZVP/LIVE/")) return ZVP_MEDIA_LIVE;
+        if (ci_contains(path, "/ZVP/BEAUTY/")) return ZVP_MEDIA_BEAUTY;
+    }
+    return base;
+}
+
+const char *zvp_share_media_kind_str(zvp_share_media_kind_t kind)
+{
+    switch (kind) {
+        case ZVP_MEDIA_JPG:    return "jpg";
+        case ZVP_MEDIA_ARW:    return "arw";
+        case ZVP_MEDIA_MP4:    return "mp4";
+        case ZVP_MEDIA_DOUBLE: return "double";
+        case ZVP_MEDIA_LIVE:   return "live";
+        case ZVP_MEDIA_BEAUTY: return "beauty";
+        default:               return "other";
+    }
+}
+
+bool zvp_share_media_kind_is_jpeg(zvp_share_media_kind_t kind)
+{
+    return kind == ZVP_MEDIA_JPG || kind == ZVP_MEDIA_DOUBLE ||
+           kind == ZVP_MEDIA_LIVE || kind == ZVP_MEDIA_BEAUTY;
+}
+
+size_t zvp_share_find_jpeg_end(const uint8_t *buf, size_t len)
+{
+    /* 扫描封面 JPEG 到首个 EOI (FF D9)，避免把 Motion Photo 尾部 MP4 当作缩略图返回 */
+    if (!buf || len < 4u || buf[0] != 0xFFu || buf[1] != 0xD8u) return 0u;
+    size_t i = 2u;
+    while (i + 1u < len) {
+        if (buf[i] != 0xFFu) {
+            i++;
+            continue;
+        }
+        while (i + 1u < len && buf[i + 1u] == 0xFFu) i++;
+        if (i + 1u >= len) break;
+        uint8_t m = buf[i + 1u];
+        if (m == 0xD9u) {
+            return i + 2u;
+        }
+        if (m == 0xDAu) {
+            /* 进入 SOS 熵编码区后寻找首个未转义的 FF D9 */
+            for (size_t j = i + 2u; j + 1u < len; ++j) {
+                if (buf[j] == 0xFFu && buf[j + 1u] == 0xD9u) {
+                    return j + 2u;
+                }
+            }
+            return 0u;
+        }
+        if (m == 0x00u || m == 0x01u || (m >= 0xD0u && m <= 0xD7u)) {
+            i += 2u;
+            continue;
+        }
+        if (i + 3u >= len) break;
+        size_t seg = ((size_t)buf[i + 2u] << 8) | (size_t)buf[i + 3u];
+        if (seg < 2u) break;
+        i += 2u + seg;
+    }
+    return 0u;
+}
+
 bool zvp_share_decode_fat_datetime(uint16_t fat_date, uint16_t fat_time,
                                    zvp_share_media_item_t *out)
 {
@@ -192,6 +274,9 @@ void zvp_share_free_media(zvp_share_ctx_t *ctx)
     ctx->media_jpg_count = 0u;
     ctx->media_arw_count = 0u;
     ctx->media_mp4_count = 0u;
+    ctx->media_double_count = 0u;
+    ctx->media_live_count = 0u;
+    ctx->media_beauty_count = 0u;
 }
 
 static uint64_t media_sort_key(const zvp_share_media_item_t *it)
@@ -248,6 +333,7 @@ void zvp_share_config_set_defaults(zvp_share_config_t *cfg)
     cfg->ftp_dest = ZVP_FTP_DEST_NETDISK;
     cfg->ftp_wm_style = ZVP_FTP_WM_OFF;
     cfg->ftp_live_video = 0u;
+    cfg->auto_start = 0u;
     cfg->http_port = ZVP_SHARE_DEFAULT_HTTP_PORT;
     cfg->http_pin[0] = '\0';
     snprintf(cfg->ap_ssid, sizeof(cfg->ap_ssid), "ZVE10-Share");
@@ -341,6 +427,8 @@ int zvp_share_config_parse_ini(zvp_share_config_t *cfg, const char *ini_text, si
             if (lm < 0) lm = 0;
             if (lm >= (int)ZVP_FTP_LIVE_COUNT) lm = (int)ZVP_FTP_LIVE_ONLY;
             tmp.ftp_live_video = (uint8_t)lm;
+        } else if (strcmp(key, "auto_start") == 0) {
+            tmp.auto_start = (atoi(val) != 0) ? 1u : 0u;
         } else if (strcmp(key, "ftp_url") == 0) {
             copy_sanitized_line(tmp.ftp_url, sizeof(tmp.ftp_url), val);
         } else if (strcmp(key, "ftp_user") == 0) {
@@ -386,6 +474,7 @@ int zvp_share_config_format_ini(const zvp_share_config_t *cfg, char *out_buf, si
         "ftp_dest=%u\n"
         "ftp_wm_style=%u\n"
         "ftp_live_video=%u\n"
+        "auto_start=%u\n"
         "ftp_url=%s\n"
         "ftp_user=%s\n"
         "ftp_pass=%s\n"
@@ -404,6 +493,7 @@ int zvp_share_config_format_ini(const zvp_share_config_t *cfg, char *out_buf, si
         (unsigned)cfg->ftp_dest,
         (unsigned)cfg->ftp_wm_style,
         (unsigned)cfg->ftp_live_video,
+        (unsigned)cfg->auto_start,
         cfg->ftp_url,
         cfg->ftp_user,
         cfg->ftp_pass,
@@ -456,12 +546,16 @@ int zvp_share_save_config(zvp_share_ctx_t *ctx)
 static void update_media_stats(zvp_share_ctx_t *ctx)
 {
     uint32_t jpg = 0u, arw = 0u, mp4 = 0u;
+    uint32_t dbl = 0u, live = 0u, bty = 0u;
     if (ctx->media_items) {
         for (uint32_t i = 0u; i < ctx->media_count; ++i) {
             switch (ctx->media_items[i].kind) {
-                case ZVP_MEDIA_JPG: jpg++; break;
-                case ZVP_MEDIA_ARW: arw++; break;
-                case ZVP_MEDIA_MP4: mp4++; break;
+                case ZVP_MEDIA_JPG:    jpg++; break;
+                case ZVP_MEDIA_ARW:    arw++; break;
+                case ZVP_MEDIA_MP4:    mp4++; break;
+                case ZVP_MEDIA_DOUBLE: dbl++; break;
+                case ZVP_MEDIA_LIVE:   live++; break;
+                case ZVP_MEDIA_BEAUTY: bty++; break;
                 default: break;
             }
         }
@@ -469,6 +563,9 @@ static void update_media_stats(zvp_share_ctx_t *ctx)
     ctx->media_jpg_count = jpg;
     ctx->media_arw_count = arw;
     ctx->media_mp4_count = mp4;
+    ctx->media_double_count = dbl;
+    ctx->media_live_count = live;
+    ctx->media_beauty_count = bty;
 }
 
 int zvp_share_refresh_media(zvp_share_ctx_t *ctx)
@@ -493,11 +590,13 @@ int zvp_share_refresh_media(zvp_share_ctx_t *ctx)
     update_media_stats(ctx);
     ctx->last_scan_ms = share_now_ms(ctx);
 
-    char lbuf[128];
+    char lbuf[160];
     snprintf(lbuf, sizeof(lbuf),
-             "[share] scan A:/DCIM count=%u (JPG=%u ARW=%u MP4=%u)",
+             "[share] scan media count=%u (JPG=%u ARW=%u MP4=%u DBL=%u LIVE=%u BTY=%u)",
              (unsigned)ctx->media_count, (unsigned)ctx->media_jpg_count,
-             (unsigned)ctx->media_arw_count, (unsigned)ctx->media_mp4_count);
+             (unsigned)ctx->media_arw_count, (unsigned)ctx->media_mp4_count,
+             (unsigned)ctx->media_double_count, (unsigned)ctx->media_live_count,
+             (unsigned)ctx->media_beauty_count);
     share_log(ctx, lbuf);
     return 0;
 }
@@ -1053,7 +1152,7 @@ bool zvp_share_extract_thumb_range(const uint8_t *hdr, size_t hdr_len,
         }
         return scan_tiff_ifd_thumb(hdr, hdr_len, 0u, false, out_offset, out_len);
     }
-    if (kind != ZVP_MEDIA_JPG || hdr[0] != 0xFFu || hdr[1] != 0xD8u) {
+    if (!zvp_share_media_kind_is_jpeg(kind) || hdr[0] != 0xFFu || hdr[1] != 0xD8u) {
         return false;
     }
 
@@ -1216,6 +1315,9 @@ size_t zvp_share_build_media_json_ex(const zvp_share_ctx_t *ctx, const char *typ
         if (strcmp(type_filter, "jpg") == 0) want_kind = ZVP_MEDIA_JPG;
         else if (strcmp(type_filter, "arw") == 0) want_kind = ZVP_MEDIA_ARW;
         else if (strcmp(type_filter, "mp4") == 0) want_kind = ZVP_MEDIA_MP4;
+        else if (strcmp(type_filter, "double") == 0) want_kind = ZVP_MEDIA_DOUBLE;
+        else if (strcmp(type_filter, "live") == 0) want_kind = ZVP_MEDIA_LIVE;
+        else if (strcmp(type_filter, "beauty") == 0) want_kind = ZVP_MEDIA_BEAUTY;
     }
     bool has_date_filter = (date_filter && date_filter[0] != '\0');
     bool want_unknown_date = (has_date_filter && strcmp(date_filter, "unknown") == 0);
@@ -1253,10 +1355,12 @@ size_t zvp_share_build_media_json_ex(const zvp_share_ctx_t *ctx, const char *typ
     }
 
     int n = snprintf(out_buf, cap,
-                     "{\"total\":%u,\"jpg\":%u,\"arw\":%u,\"mp4\":%u,\"filtered\":%u,\"dates\":[",
+                     "{\"total\":%u,\"jpg\":%u,\"arw\":%u,\"mp4\":%u,"
+                     "\"double\":%u,\"live\":%u,\"beauty\":%u,\"filtered\":%u,\"dates\":[",
                      (unsigned)ctx->media_count, (unsigned)ctx->media_jpg_count,
                      (unsigned)ctx->media_arw_count, (unsigned)ctx->media_mp4_count,
-                     (unsigned)filtered_total);
+                     (unsigned)ctx->media_double_count, (unsigned)ctx->media_live_count,
+                     (unsigned)ctx->media_beauty_count, (unsigned)filtered_total);
     if (n < 0 || (size_t)n >= cap) return 0u;
     size_t pos = (size_t)n;
 
@@ -1288,9 +1392,7 @@ size_t zvp_share_build_media_json_ex(const zvp_share_ctx_t *ctx, const char *typ
             if (pos + 280u >= cap) break;
             if (emitted > 0u) out_buf[pos++] = ',';
             format_media_time_str(it, ts);
-            const char *kstr = (it->kind == ZVP_MEDIA_JPG) ? "jpg"
-                               : ((it->kind == ZVP_MEDIA_ARW) ? "arw"
-                                  : ((it->kind == ZVP_MEDIA_MP4) ? "mp4" : "other"));
+            const char *kstr = zvp_share_media_kind_str((zvp_share_media_kind_t)it->kind);
             pos += (size_t)snprintf(out_buf + pos, cap - pos, "{\"path\":");
             pos = append_json_str(out_buf, cap, pos, it->path);
             pos += (size_t)snprintf(out_buf + pos, cap - pos, ",\"name\":");
@@ -1327,11 +1429,12 @@ size_t zvp_share_build_config_json(const zvp_share_ctx_t *ctx, char *out_buf, si
         out_buf, cap,
         "{\"wifi_mode\":%u,\"ap_channel\":%u,\"http_port\":%u,"
         "\"ftp_enabled\":%u,\"ftp_auto_push\":%u,\"ftp_include_raw\":%u,"
-        "\"ftp_dest\":%u,\"ftp_wm_style\":%u,\"ftp_live_video\":%u,"
+        "\"ftp_dest\":%u,\"ftp_wm_style\":%u,\"ftp_live_video\":%u,\"auto_start\":%u,"
         "\"ap_pass_set\":%u,\"sta_pass_set\":%u,\"ftp_pass_set\":%u,\"ap_ssid\":",
         (unsigned)c->wifi_mode, (unsigned)c->ap_channel, (unsigned)c->http_port,
         (unsigned)c->ftp_enabled, (unsigned)c->ftp_auto_push, (unsigned)c->ftp_include_raw,
         (unsigned)c->ftp_dest, (unsigned)c->ftp_wm_style, (unsigned)c->ftp_live_video,
+        (unsigned)c->auto_start,
         c->ap_pass[0] ? 1u : 0u, c->sta_pass[0] ? 1u : 0u, c->ftp_pass[0] ? 1u : 0u);
     pos = append_json_str(out_buf, cap, pos, c->ap_ssid);
     /* 绝不通过 HTTP 接口明文回传 Wi-Fi / FTP 密码 */
@@ -1422,6 +1525,7 @@ int zvp_share_apply_config_json(zvp_share_ctx_t *ctx, const char *json, size_t l
         if (iv >= (int)ZVP_FTP_LIVE_COUNT) iv = (int)ZVP_FTP_LIVE_ONLY;
         tmp.ftp_live_video = (uint8_t)iv;
     }
+    if (extract_json_int_field(json, len, "auto_start", &iv)) tmp.auto_start = iv ? 1u : 0u;
 
     if (extract_json_str_field(json, len, "ap_ssid", sval, sizeof(sval)) && sval[0]) {
         copy_sanitized_line(tmp.ap_ssid, sizeof(tmp.ap_ssid), sval);
@@ -1759,6 +1863,15 @@ int zvp_share_cycle_ftp_dest(zvp_share_ctx_t *ctx, int delta)
     return 0;
 }
 
+int zvp_share_toggle_auto_start(zvp_share_ctx_t *ctx)
+{
+    if (!ctx) return -1;
+    ctx->cfg.auto_start = ctx->cfg.auto_start ? 0u : 1u;
+    ctx->config_dirty = true;
+    (void)zvp_share_save_config(ctx);
+    return 0;
+}
+
 int zvp_share_cycle_ftp_wm_style(zvp_share_ctx_t *ctx, int delta)
 {
     if (!ctx) return -1;
@@ -1812,6 +1925,7 @@ size_t zvp_share_build_status_json(const zvp_share_ctx_t *ctx, char *out_buf, si
         "{\"state\":%d,\"wifi_mode\":%u,\"channel\":%u,\"http_port\":%u,"
         "\"http_running\":%s,\"http_kbps\":%u,\"http_active\":%u,\"http_bytes\":%llu,"
         "\"media_total\":%u,\"media_jpg\":%u,\"media_arw\":%u,\"media_mp4\":%u,"
+        "\"media_double\":%u,\"media_live\":%u,\"media_beauty\":%u,"
         "\"ftp_enabled\":%u,\"ftp_auto\":%u,\"ftp_kbps\":%u,"
         "\"ip\":",
         (int)ctx->state,
@@ -1826,6 +1940,9 @@ size_t zvp_share_build_status_json(const zvp_share_ctx_t *ctx, char *out_buf, si
         (unsigned)ctx->media_jpg_count,
         (unsigned)ctx->media_arw_count,
         (unsigned)ctx->media_mp4_count,
+        (unsigned)ctx->media_double_count,
+        (unsigned)ctx->media_live_count,
+        (unsigned)ctx->media_beauty_count,
         (unsigned)ctx->cfg.ftp_enabled,
         (unsigned)ctx->cfg.ftp_auto_push,
         (unsigned)ctx->ftp_last_kbps);

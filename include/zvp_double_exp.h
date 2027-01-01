@@ -45,6 +45,7 @@ extern "C" {
 #define ZVP_DEXP_SOFTWARE_TAG           "ZVE10-Plugin DoubleExp"
 #define ZVP_DEXP_PATH_MAX               256u
 #define ZVP_DEXP_NAME_MAX               96u
+#define ZVP_DEXP_MAX_LIST_JPGS          64u
 
 /* RGBA4444 16 阶离散透明度：0x00/0x44/0x66/0x99 对应 0/25/40/60% */
 #define ZVP_DEXP_ALPHA_OFF_BYTE         0x00u
@@ -103,9 +104,10 @@ typedef enum zvp_dexp_err {
 } zvp_dexp_err_t;
 
 typedef struct zvp_dexp_config {
-    uint8_t blend_mode;  /* zvp_dexp_blend_t */
-    uint8_t ghost_alpha; /* zvp_dexp_alpha_t */
-    uint8_t quality;     /* zvp_dexp_quality_t */
+    uint8_t blend_mode;      /* zvp_dexp_blend_t */
+    uint8_t ghost_alpha;     /* zvp_dexp_alpha_t（兼容旧偏好） */
+    uint8_t quality;         /* zvp_dexp_quality_t */
+    uint8_t ghost_alpha_pct; /* 自定义鬼影透明度 0..100（0=关闭） */
 } zvp_dexp_config_t;
 
 typedef struct zvp_dexp_jpeg_meta {
@@ -152,6 +154,25 @@ typedef struct zvp_dexp_platform_ops {
                               uint64_t *out_offsets, int max_offsets, int *out_count);
     /* 可选：释放鬼影缓冲前立即解绑 LVGL 图像源并隐藏控件，避免 UAF（仅 UI 线程调用） */
     void  (*before_ghost_free)(void);
+    /* 可选：扫描 DCIM/100MSDCF 下的 JPG 列表（按时间/文件名降序，零解码） */
+    int  (*list_jpgs)(char (*out_paths)[ZVP_DEXP_PATH_MAX], int max_cnt);
+    /* 可选：BIONZ X 硬件 JPEG 解码（out_max_w/h=480/270 时直接一步缩略输出 RGB888） */
+    int  (*hw_decode_jpg_rgb)(const uint8_t *jpg, size_t jpg_len,
+                              int out_max_w, int out_max_h,
+                              uint8_t **out_rgb, int *out_w, int *out_h);
+    /* 可选：BIONZ X 硬件 JPEG 编码（输入 1920x1080 RGB888 + 含 FF E1 头的完整 APP1 段） */
+    int  (*hw_encode_jpg_rgb)(const uint8_t *rgb, int w, int h, int quality,
+                              const uint8_t *app1, size_t app1_len,
+                              uint8_t **out_jpg, size_t *out_len);
+    /* 可选：全链路 BIONZ X 硬件双图直通（硬解1 -> 硬解2 -> UYVY混合回调 -> 硬编） */
+    int  (*hw_blend_jpg_uyvy)(const uint8_t *jpg1, size_t len1,
+                              const uint8_t *jpg2, size_t len2,
+                              int quality,
+                              const uint8_t *app1, size_t app1_len,
+                              int (*blend_fn)(uint8_t *dst_uyvy, const uint8_t *src_uyvy,
+                                              int w, int h, void *ctx),
+                              void *ctx,
+                              uint8_t **out_jpg, size_t *out_len);
     void  (*log_msg)(const char *msg);
 } zvp_dexp_platform_ops_t;
 
@@ -207,6 +228,9 @@ typedef struct zvp_dexp_ctx {
     bool job_done;
     volatile int job_cancel;
     int job_kind; /* 1 = ghost, 2 = blend */
+    bool job_is_manual; /* true = 机内预览台主动发起的合成保存，完成后不干扰拍摄状态机 */
+    bool manual_blending;
+    bool manual_done_flag;
     int job_rc;
     zvp_dexp_config_t job_cfg;
     char job_path1[ZVP_DEXP_PATH_MAX];
@@ -249,6 +273,9 @@ const char *zvp_dexp_blend_name(zvp_dexp_blend_t mode);
 const char *zvp_dexp_alpha_name(zvp_dexp_alpha_t a);
 const char *zvp_dexp_quality_name(zvp_dexp_quality_t q);
 uint8_t zvp_dexp_alpha_byte(zvp_dexp_alpha_t a);
+uint8_t zvp_dexp_alpha_pct_byte(uint8_t pct);
+uint8_t zvp_dexp_alpha_enum_to_pct(zvp_dexp_alpha_t a);
+zvp_dexp_alpha_t zvp_dexp_alpha_pct_to_enum(uint8_t pct);
 
 /* Fsys_Open 钩子零阻塞原子路径记录（seqlock 单槽） */
 void zvp_dexp_note_jpg_write(const char *path, int mode);
@@ -293,6 +320,30 @@ int zvp_dexp_encode_jpeg(const uint8_t *rgb, int w, int h, int quality, int subs
 /* tjpgd 解码封装（scale 0..3 -> 1/1,1/2,1/4,1/8），返回 RGB888 缓冲区 */
 int zvp_dexp_decode_jpeg_rgb(const uint8_t *jpg, size_t len, int scale,
                              uint8_t **out_rgb, int *out_w, int *out_h);
+/* UYVY 4:2:2 packed <-> RGB888（BT.601 Full-Range 定点，供 BIONZ X 硬解/硬编复用） */
+void zvp_dexp_uyvy_to_rgb_full(const uint8_t *uyvy, int w, int h, uint8_t *out_rgb);
+void zvp_dexp_uyvy_1080_to_480x270(const uint8_t *uyvy, uint8_t *out_rgb);
+void zvp_dexp_uyvy_1080_to_640x360(const uint8_t *uyvy, uint8_t *out_rgb);
+void zvp_dexp_rgb_to_uyvy_1080(const uint8_t *rgb, int w, int h, uint8_t *out_uyvy);
+/* 全链路 UYVY 域原地混合（Average/Weighted 纯线性零 RGB 转换，其余 2px 局部精确 BT.601 混合；4 核并行） */
+void zvp_dexp_blend_uyvy_inplace(uint8_t *dst_uyvy, const uint8_t *src_uyvy,
+                                 int w, int h, zvp_dexp_blend_t mode);
+
+/* ----------------------------------------------------------------------------
+ * 机内合成预览台 API（内置 8 槽 LRU 缩略图缓存，绝不做后台预解码）
+ * -------------------------------------------------------------------------- */
+int  zvp_dexp_list_jpgs(zvp_dexp_ctx_t *ctx, char (*out_paths)[ZVP_DEXP_PATH_MAX], int max_cnt);
+int  zvp_dexp_preview_load(zvp_dexp_ctx_t *ctx, const char *path, int max_w, int max_h,
+                           uint8_t **out_rgb, int *out_w, int *out_h, uint8_t *out_orient);
+void zvp_dexp_preview_clear_cache(void);
+/* view_mode: 0=合成效果, 1=图 A, 2=图 B, 3=左右分屏（左 A 右合成） */
+void zvp_dexp_preview_render_rgb565(const uint8_t *a_rgb, int aw, int ah,
+                                    const uint8_t *b_rgb, int bw, int bh,
+                                    zvp_dexp_blend_t mode, int view_mode,
+                                    uint16_t *out_565);
+/* 从预览台发起后台高清合成导出到 A:/ZVP/DOUBLE/，绝不覆盖原图且不扰动当前武装状态 */
+int  zvp_dexp_start_preview_blend(zvp_dexp_ctx_t *ctx, const char *path1,
+                                  const char *path2, uint64_t now_ms);
 
 #ifdef __cplusplus
 }

@@ -10,6 +10,9 @@
   "stat.media": "{n} 件（JPG {j} / ARW {a} / MP4 {v}）",
 
   "filter.all": "すべて",
+  "filter.double": "多重露光",
+  "filter.live": "Live",
+  "filter.beauty": "美顔",
   "filter.sd": "SD カード",
   "bar.refresh": "更新",
   "bar.selectAll": "全選択",
@@ -49,6 +52,7 @@
   "fs.download": "保存",
 
   "cfg.wifi.title": "Wi-Fi モードとアクセスポイント / ルーター",
+  "cfg.autoStart": "起動時に自動でファイル共有を開始",
   "cfg.wifi.mode": "動作モード",
   "cfg.wifi.ap": "5G AP — カメラがアクセスポイントになる",
   "cfg.wifi.sta": "STA — 既存のルーターに接続（DHCP）",

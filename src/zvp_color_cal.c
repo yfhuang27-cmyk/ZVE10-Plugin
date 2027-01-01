@@ -17,7 +17,7 @@ _Static_assert(sizeof(zvp_cal_cfg_disk_t) == 88, "zvp_cal_cfg_disk_t must be 88 
 #define ZVP_CAL_SETTLE_DELAY_MS         80u
 #define ZVP_CAL_BOOT_REAPPLY_DELAY1_MS 1200u
 #define ZVP_CAL_BOOT_REAPPLY_DELAY2_MS 1800u
-#define ZVP_CAL_BOOT_REAPPLY_DELAY3_MS 3000u
+#define ZVP_CAL_BOOT_REAPPLY_DELAY3_MS 6000u
 
 static void cancel_boot_reapply(zvp_color_cal_ctx_t *ctx)
 {
@@ -917,10 +917,10 @@ static int load_falsecolor_cfg(zvp_color_cal_ctx_t *ctx)
     size_t got = 0u;
     bool have = false;
     if (ctx->ops.read_sd_file) {
-        /* 优先 A:/ZVP/FALSECOLOR.TXT，再回退 B:..Z:（真机 SD 卡可能挂载在其他盘符） */
+        /* 仅读取 ZVP/CONFIG/FC.TXT（8.3 规范），优先 A: 再回退 B:..Z: */
         for (uint32_t d = 0u; d < 26u; ++d) {
             char path[32];
-            snprintf(path, sizeof(path), "%c:/ZVP/FALSECOLOR.TXT", (char)('A' + d));
+            snprintf(path, sizeof(path), "%c:/ZVP/CONFIG/FC.TXT", (char)('A' + d));
             got = 0u;
             if (ctx->ops.read_sd_file(path, buf, sizeof(buf) - 1u, &got) == 0 && got > 0u) {
                 have = true;
@@ -1139,6 +1139,89 @@ static bool slot0_matches_any_expected(const zvp_color_cal_ctx_t *ctx,
         }
     }
     return false;
+}
+
+/* 读回 VPH 忙闲标志与活跃槽位/源模板索引；若正在下发或索引越界返回 -EBUSY（避免 #204 并发抢写） */
+static int check_vph_idle_and_sample(zvp_color_cal_ctx_t *ctx,
+                                     bool *out_have_sel,
+                                     uint32_t *out_src_sel)
+{
+    ctx->last_verify_dirty_flag = 0u;
+    ctx->last_verify_active_slot = 0xFFFFFFFFu;
+    ctx->last_verify_src_sel = 0xFFFFFFFFu;
+    ctx->last_verify_src_restored = false;
+    if (out_have_sel) *out_have_sel = false;
+    if (out_src_sel) *out_src_sel = ZVP_CAL_VPH_SRC_COUNT;
+    if (!ctx->ops.phys_read) {
+        return 0;
+    }
+
+    uint8_t dirty = 0u;
+    if (ctx->ops.phys_read(ZVP_CAL_VPH_PA_DIRTY_FLAG, &dirty, sizeof(dirty)) == 0) {
+        ctx->last_verify_dirty_flag = dirty;
+        if (dirty != 0u) {
+            return -EBUSY;
+        }
+    }
+
+    uint32_t active_slot = 0u;
+    if (ctx->ops.phys_read(ZVP_CAL_VPH_PA_ACTIVE_SLOT, &active_slot, sizeof(active_slot)) == 0) {
+        ctx->last_verify_active_slot = active_slot;
+        if (active_slot > 4u) {
+            return -EBUSY;
+        }
+    }
+
+    uint32_t src_sel = 0u;
+    if (ctx->ops.phys_read(ZVP_CAL_VPH_PA_SRC_SEL, &src_sel, sizeof(src_sel)) == 0) {
+        ctx->last_verify_src_sel = src_sel;
+        if (src_sel >= ZVP_CAL_VPH_SRC_COUNT) {
+            return -EBUSY;
+        }
+        if (out_have_sel) *out_have_sel = true;
+        if (out_src_sel) *out_src_sel = src_sel;
+    }
+    return 0;
+}
+
+/* 只读比对并按需检查当前 src_sel 这 1 份源模板是否被固件还原；write_if_needed=false 时仅检测 */
+static int check_or_restore_single_source(zvp_color_cal_ctx_t *ctx,
+                                          uint32_t src_sel,
+                                          bool write_if_needed,
+                                          bool *out_mismatch,
+                                          bool *out_restored)
+{
+    if (out_mismatch) *out_mismatch = false;
+    if (out_restored) *out_restored = false;
+    if (!ctx || !ctx->ops.phys_read ||
+        src_sel >= ZVP_CAL_VPH_SRC_COUNT || !ctx->src_active[src_sel]) {
+        return 0;
+    }
+
+    zvp_cal_hw_payload_t expected;
+    build_ctx_payload(ctx, &ctx->src_factory[src_sel], &expected);
+
+    uint16_t cur_mtx[ZVP_CAL_MTX_ELEMS];
+    uint16_t cur_ch0_pt1 = 0u;
+    if (ctx->ops.phys_read(s_vph_src_pairs[src_sel].mtx_pa + 0x2au, cur_mtx, sizeof(cur_mtx)) != 0 ||
+        ctx->ops.phys_read(s_vph_src_pairs[src_sel].lut_pa + 2u, &cur_ch0_pt1, sizeof(cur_ch0_pt1)) != 0) {
+        return 0;
+    }
+    if (slot0_matches_payload(cur_mtx, cur_ch0_pt1, &expected)) {
+        return 0;
+    }
+    if (out_mismatch) *out_mismatch = true;
+    if (!write_if_needed || !ctx->ops.phys_write) {
+        return 0;
+    }
+    int rc = write_hw_payload_at(&ctx->ops, s_vph_src_pairs[src_sel].mtx_pa,
+                                 s_vph_src_pairs[src_sel].lut_pa, &expected);
+    if (rc == 0) {
+        ctx->src_applied[src_sel] = expected;
+        ctx->src_patched = true;
+        if (out_restored) *out_restored = true;
+    }
+    return rc;
 }
 
 static void set_bright_state(zvp_color_cal_ctx_t *ctx, uint8_t level)
@@ -1528,7 +1611,7 @@ int zvp_color_cal_set_false_color(zvp_color_cal_ctx_t *ctx, bool enable, bool pe
     }
     cancel_boot_reapply(ctx);
     if (enable && !ctx->false_color) {
-        /* 每次开启时重读 SD 卡配置，用户改完 FALSECOLOR.TXT 重新开关即可生效 */
+        /* 每次开启时重读 SD 卡配置，用户改完 CONFIG/FC.TXT 重新开关即可生效 */
         (void)load_falsecolor_cfg(ctx);
     }
     ctx->false_color = enable;
@@ -1780,10 +1863,28 @@ int zvp_color_cal_verify_once(zvp_color_cal_ctx_t *ctx)
     if (!ctx || !ctx->initialized) {
         return 0;
     }
-    /* #180: 唤醒自动校验最多触发一次 VPH 写入；达到上限后只更新亮度档位状态，不再写 VPH */
-    bool allow_vph_write = (ctx->wake_reapply_count < ZVP_CAL_MAX_WAKE_REAPPLY);
+    if (!cal_is_active_vph(ctx)) {
+        bool br_written = false;
+        (void)sync_external_bright_core(ctx, ctx->cfg_dirty_ms, true, &br_written);
+        if (br_written) {
+            ctx->wake_reapply_count++;
+        }
+        return 0;
+    }
+
+    /* #204: 唤醒校验前先确认 VPH dirty_flag=0 且 active_slot/src_sel 合法，忙态返回 -EBUSY 不消耗次数 */
+    bool have_sel = false;
+    uint32_t src_sel = ZVP_CAL_VPH_SRC_COUNT;
+    int idle_rc = check_vph_idle_and_sample(ctx, &have_sel, &src_sel);
+    (void)have_sel;
+    (void)src_sel;
+    if (idle_rc != 0) {
+        return idle_rc;
+    }
+
+    /* 每次唤醒允许在 VPH 稳态门禁 (dirty_flag=0) 下按需校验与恢复 (#203)，不再死锁于开机 1 次上限 */
     bool bright_vph_written = false;
-    (void)sync_external_bright_core(ctx, ctx->cfg_dirty_ms, allow_vph_write, &bright_vph_written);
+    (void)sync_external_bright_core(ctx, ctx->cfg_dirty_ms, true, &bright_vph_written);
     if (bright_vph_written) {
         ctx->wake_reapply_count++;
     }
@@ -1794,13 +1895,18 @@ int zvp_color_cal_verify_once(zvp_color_cal_ctx_t *ctx)
         return 1;
     }
     if (!ctx->factory_captured || !ctx->has_applied) {
-        if (ctx->wake_reapply_count >= ZVP_CAL_MAX_WAKE_REAPPLY) {
-            return -EAGAIN;
-        }
         int rc = apply_internal_ex(ctx, false, 0u);
         if (rc == 0) {
-            /* 唤醒恢复只写 Slot0，不再重写 16 份源模板，也不安排 settle 二次写 (#180) */
-            ctx->settle_pending = false;
+            uint8_t restored_cnt = 0u;
+            for (uint32_t i = 0u; i < ZVP_CAL_VPH_SRC_COUNT; i++) {
+                if (!ctx->src_active[i]) continue;
+                bool restored = false;
+                if (check_or_restore_single_source(ctx, i, true, NULL, &restored) == 0 && restored) {
+                    restored_cnt++;
+                }
+            }
+            ctx->last_verify_src_restored = (restored_cnt > 0u);
+            ctx->settle_pending = true;
             ctx->settle_due_ms = 0u;
             ctx->src_sync_pending = false;
             ctx->reapply_count++;
@@ -1822,15 +1928,31 @@ int zvp_color_cal_verify_once(zvp_color_cal_ctx_t *ctx)
     if (rc != 0) {
         return rc;
     }
-    if (slot0_matches_any_expected(ctx, cur_mtx, cur_ch0_pt1)) {
+    bool slot0_ok = slot0_matches_any_expected(ctx, cur_mtx, cur_ch0_pt1);
+    uint8_t mismatch_cnt = 0u;
+    for (uint32_t i = 0u; i < ZVP_CAL_VPH_SRC_COUNT; i++) {
+        if (!ctx->src_active[i]) continue;
+        bool mm = false;
+        (void)check_or_restore_single_source(ctx, i, false, &mm, NULL);
+        if (mm) {
+            mismatch_cnt++;
+        }
+    }
+    if (slot0_ok && mismatch_cnt == 0u) {
         return 0;
     }
-    /* #180: 2.03 同一会话第 2 次唤醒再次写 VPH Slot0/dirty 会触发「系统出错」断电；
-     * 每次开机只允许唤醒重刷一次，后续唤醒只做只读校验不下发。 */
-    if (ctx->wake_reapply_count >= ZVP_CAL_MAX_WAKE_REAPPLY) {
-        return -EAGAIN;
+
+    /* 逐槽核对并仅重写真正被固件还原的源模板 + Slot0，配合 80ms settle 防止单次 DIRTY_FLAG 被吞 (#29/#203/#204) */
+    uint8_t restored_cnt = 0u;
+    for (uint32_t i = 0u; i < ZVP_CAL_VPH_SRC_COUNT; i++) {
+        if (!ctx->src_active[i]) continue;
+        bool restored = false;
+        if (check_or_restore_single_source(ctx, i, true, NULL, &restored) == 0 && restored) {
+            restored_cnt++;
+        }
     }
-    /* 唤醒热路径不再重写 16 份源模板（源模板在冷启动阶段已固化），仅恢复 Slot0 */
+    ctx->last_verify_src_restored = (restored_cnt > 0u);
+
     zvp_cal_hw_payload_t target;
     zvp_cal_hw_payload_t base_pay;
     resolve_active_base_payload(ctx, &base_pay);
@@ -1838,8 +1960,77 @@ int zvp_color_cal_verify_once(zvp_color_cal_ctx_t *ctx)
     rc = write_slot0_and_trigger(&ctx->ops, &target);
     if (rc == 0) {
         ctx->applied_slot0 = target;
+        ctx->settle_pending = true;
+        ctx->settle_due_ms = 0u;
         ctx->reapply_count++;
         ctx->wake_reapply_count++;
+        return 1;
+    }
+    return rc;
+}
+
+/* 冷启动 LiveView (VdfCh 41 setYUV) 就绪事件驱动补刷 (#203)：
+ * 解决部分 2.03 机身 LiveView 晚于 +6s 固定窗口就绪导致的冷启动原厂色问题。 */
+int zvp_color_cal_on_liveview_ready(zvp_color_cal_ctx_t *ctx, uint64_t now_ms)
+{
+    if (!ctx || !ctx->initialized || !cal_is_active_vph(ctx) || ctx->compare_original) {
+        return 0;
+    }
+    bool have_sel = false;
+    uint32_t src_sel = ZVP_CAL_VPH_SRC_COUNT;
+    int idle_rc = check_vph_idle_and_sample(ctx, &have_sel, &src_sel);
+    if (idle_rc != 0) {
+        return idle_rc;
+    }
+
+    (void)zvp_color_cal_sync_external_bright(ctx, now_ms);
+    if (!ctx->factory_captured) {
+        (void)zvp_color_cal_capture_factory(ctx);
+    } else if (!ctx->src_probed) {
+        probe_and_capture_sources(ctx);
+    }
+    if (!ctx->factory_captured) {
+        return -EAGAIN;
+    }
+
+    bool need_write = !ctx->has_applied;
+    bool src_mismatch = false;
+    if (!need_write && ctx->ops.phys_read) {
+        uint16_t cur_mtx[ZVP_CAL_MTX_ELEMS];
+        uint16_t cur_ch0_pt1 = 0u;
+        if (ctx->ops.phys_read(ZVP_CAL_VPH_PA_SLOT0_MTXA, cur_mtx, sizeof(cur_mtx)) == 0 &&
+            ctx->ops.phys_read(ZVP_CAL_VPH_PA_SLOT0_LUT + 2u, &cur_ch0_pt1, sizeof(cur_ch0_pt1)) == 0) {
+            if (!slot0_matches_any_expected(ctx, cur_mtx, cur_ch0_pt1)) {
+                need_write = true;
+            }
+        }
+    }
+    if (have_sel) {
+        (void)check_or_restore_single_source(ctx, src_sel, false, &src_mismatch, NULL);
+        if (src_mismatch) {
+            need_write = true;
+        }
+    }
+    if (!need_write && ctx->src_patched) {
+        return 0;
+    }
+
+    ctx->src_patched = false;
+    sync_source_templates(ctx, true);
+    ctx->last_verify_src_restored = (ctx->src_patched);
+
+    sync_active_profile_to_ctx(ctx);
+    zvp_cal_hw_payload_t base_pay;
+    resolve_active_base_payload(ctx, &base_pay);
+    zvp_cal_hw_payload_t target;
+    build_ctx_payload(ctx, &base_pay, &target);
+    int rc = write_slot0_and_trigger(&ctx->ops, &target);
+    if (rc == 0) {
+        ctx->applied_slot0 = target;
+        ctx->has_applied = true;
+        ctx->src_sync_pending = false;
+        ctx->reapply_count++;
+        cancel_boot_reapply(ctx);
         return 1;
     }
     return rc;

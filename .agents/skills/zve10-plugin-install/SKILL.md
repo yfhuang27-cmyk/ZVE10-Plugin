@@ -163,17 +163,29 @@ uv run python tools/probe_zve10_runtime.py --cam-py <path-to-cam.py> --check
 - `preload=` 当前状态（初次为 `NONE` 或已配置值）；
 - `verify firmware bytes on disk` 与期望字节一致（`90 b5 95 b0` 与 `20`）。
 
-### Step 3：按选定版本清理旧文件与日志并推送插件到相机 `/log`
+### Step 3：安装前清理前序旧缓存并推送插件到相机 `/log`
 
-```powershell
-# 推送从 GitHub Releases / Actions 下载的 .so（示例为中文完整版）：
-uv run python tools/probe_zve10_runtime.py --so build-release/libzve10plugin-full-zh.so --stage-tmp
+1. **先显式清理前序旧缓存与历史残留（必做）**：
+   - 在推送新版本 `.so` 之前，先执行 `--clean` 清除历史旧路径插件与 `.bak` 备份、`/tmp/jiritsu/_zvp_*` 中转残留、`*.zvp_tmp_*` 未完成临时文件以及 `/log`/`/tmp` 下的历史调试日志，避免前序残留干扰本次安装或占用 `/log` 空间：
+     ```powershell
+     uv run python tools/probe_zve10_runtime.py --clean
+     ```
+   - 若此前触发过开机看门狗或异常重启，一并清零旧看门狗计数：
+     ```powershell
+     uv run python tools/probe_zve10_runtime.py --reset-boot-guard
+     ```
+   - **关于运行期旧缓存的保守处理**：默认保留用户校色 `/setting/zvc/cal.cfg`、无线共享 `/setting/zvc/share.ini` 与机内 LUT `/setting/zvp/zvp_looks.zplook`；仅当用户从**老版本跨大版本升级**或反馈设置错乱/音效异常时，先向用户确认后再额外清理 `/tmp/zvp_shutter.bin` 或旧偏好 `/tmp/zvp_prefs.bin`（或直接在机内执行 `系统 -> 安全复位`）。
 
-# 或推送本地 build-arm* 编译产物（自动按语言探测 build-arm* 与 build-release/）：
-uv run python tools/probe_zve10_runtime.py --lang zh --stage-tmp
-```
+2. **推送新版本插件（自带二次清理）**：
+   ```powershell
+   # 推送从 GitHub Releases / Actions 下载的 .so（示例为中文完整版）：
+   uv run python tools/probe_zve10_runtime.py --so build-release/libzve10plugin-full-zh.so --stage-tmp
 
-确认输出末尾显示 `[成功] 已清理旧文件与日志并安全写入 /log/libzve10plugin.so。`（支持自动先清理旧路径插件与历史日志，并通过临时文件原子替换）。
+   # 或推送本地 build-arm* 编译产物（自动按语言探测 build-arm* 与 build-release/）：
+   uv run python tools/probe_zve10_runtime.py --lang zh --stage-tmp
+   ```
+
+确认输出末尾显示 `[成功] 已清理旧文件与日志并安全写入 /log/libzve10plugin.so。`（`--stage-tmp` 会在推送前再次清理旧路径/残留/日志，并在落位后二次清空日志防止旧日志混入）。
 
 ### Step 4：启用 `preload` 注入引导
 
@@ -214,7 +226,7 @@ uv run python tools/probe_zve10_runtime.py --reboot; if ($LASTEXITCODE -eq 0) { 
 ### Step 6（可选）：导入快门音效、自定义滤镜包与人像姿势包到 SD 卡
 
 - **自定义快门音**：将 `assets/sounds/` 中的 `.WAV` 文件复制到 SD 卡 `/PRIVATE/M4ROOT/GENERAL/SOUNDS/` 目录下。
-- **自定义滤镜包**：将 `ZPLOOK01` 格式的 `.zplook` 滤镜包复制到 SD 卡 `/ZVP/` 或 `/PRIVATE/SONY/PRO/LUT/` 目录下，在主拍摄画面 **左缘向右滑** 呼出滤镜抽屉，点击顶栏 `SD导入` 图标即可热加载。如需自行从 `.cube/.xmp/.dcp`/参考图训练与打包，参见 [`.agents/skills/zve10-look-train/SKILL.md`](../zve10-look-train/SKILL.md)。
+- **自定义滤镜包**：将 `ZPLOOK01` 格式的 `.zplook` 滤镜包复制到 SD 卡 `/ZVP/LUTS/` 目录下（不再兼容旧路径），在主拍摄画面 **左缘向右滑** 呼出滤镜抽屉，点击顶栏 `SD导入` 图标即可热加载。如需自行从 `.cube/.xmp/.dcp`/参考图训练与打包，参见 [`.agents/skills/zve10-look-train/SKILL.md`](../zve10-look-train/SKILL.md)。
 - **人像姿势线稿包（`.zppose`）**：
   - 线稿支持 **AI 文生图从零生成**、**AI 图生图根据真实照片重绘并扩展 5 视角**、**本地算法 `--from-photo` 抽线** 及 **现成线稿转化**；完整视觉规格、现成提示词模板与分包验收流请参见 [`.agents/skills/zve10-pose-pack/SKILL.md`](../zve10-pose-pack/SKILL.md)。
   - 将线稿目录打包为紧凑 2-bit RLE `.zppose` 包（整包 `<= 512 KiB` 时开启期间常驻 RAM，切姿势/切角度 `< 5ms` 零卡顿，且支持 `2×3` 多预览图库缩略图）：

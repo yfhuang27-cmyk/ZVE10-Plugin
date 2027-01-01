@@ -3,11 +3,41 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "tjpgd.h"
+
+#if defined(__arm__) && !defined(ZVP_HOST_TEST)
+#include <sys/syscall.h>
+#include <unistd.h>
+#else
+#include <time.h>
+#endif
+
+static uint64_t dexp_mono_us(void)
+{
+#if defined(__arm__) && !defined(ZVP_HOST_TEST)
+    int32_t ts32[2] = { 0, 0 };
+    if (syscall(SYS_clock_gettime, 1 /* CLOCK_MONOTONIC */, ts32) == 0) {
+        return (uint64_t)(uint32_t)ts32[0] * 1000000ull + (uint64_t)((uint32_t)ts32[1] / 1000u);
+    }
+    return 0ull;
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        return (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)(ts.tv_nsec / 1000L);
+    }
+    return 0ull;
+#endif
+}
+
+static inline uint32_t dexp_us_to_ms(uint64_t t0, uint64_t t1)
+{
+    return (t1 >= t0) ? (uint32_t)((t1 - t0) / 1000ull) : 0u;
+}
 
 #if defined(__arm__) && !defined(ZVP_HOST_TEST)
 /* 交叉工具链 glibc 2.34 默认把 pthread_create/join 绑定到 GLIBC_2.34；
@@ -118,6 +148,7 @@ void zvp_dexp_default_config(zvp_dexp_config_t *cfg)
     cfg->blend_mode = (uint8_t)ZVP_DEXP_BLEND_SCREEN;
     cfg->ghost_alpha = (uint8_t)ZVP_DEXP_ALPHA_40;
     cfg->quality = (uint8_t)ZVP_DEXP_QUALITY_STANDARD;
+    cfg->ghost_alpha_pct = 40u;
 }
 
 void zvp_dexp_sanitize_config(zvp_dexp_config_t *cfg)
@@ -131,6 +162,11 @@ void zvp_dexp_sanitize_config(zvp_dexp_config_t *cfg)
     }
     if (cfg->quality >= (uint8_t)ZVP_DEXP_QUALITY_COUNT) {
         cfg->quality = (uint8_t)ZVP_DEXP_QUALITY_STANDARD;
+    }
+    if (cfg->ghost_alpha_pct > 100u) {
+        cfg->ghost_alpha_pct = zvp_dexp_alpha_enum_to_pct((zvp_dexp_alpha_t)cfg->ghost_alpha);
+    } else {
+        cfg->ghost_alpha = (uint8_t)zvp_dexp_alpha_pct_to_enum(cfg->ghost_alpha_pct);
     }
 }
 
@@ -150,6 +186,31 @@ uint8_t zvp_dexp_alpha_byte(zvp_dexp_alpha_t a)
     case ZVP_DEXP_ALPHA_60:  return ZVP_DEXP_ALPHA_60_BYTE;
     default:                 return ZVP_DEXP_ALPHA_40_BYTE;
     }
+}
+
+uint8_t zvp_dexp_alpha_pct_byte(uint8_t pct)
+{
+    if (pct > 100u) pct = 100u;
+    return (uint8_t)(((uint32_t)pct * 255u + 50u) / 100u);
+}
+
+uint8_t zvp_dexp_alpha_enum_to_pct(zvp_dexp_alpha_t a)
+{
+    switch (a) {
+    case ZVP_DEXP_ALPHA_OFF: return 0u;
+    case ZVP_DEXP_ALPHA_25:  return 25u;
+    case ZVP_DEXP_ALPHA_60:  return 60u;
+    case ZVP_DEXP_ALPHA_40:
+    default:                 return 40u;
+    }
+}
+
+zvp_dexp_alpha_t zvp_dexp_alpha_pct_to_enum(uint8_t pct)
+{
+    if (pct == 0u) return ZVP_DEXP_ALPHA_OFF;
+    if (pct <= 32u) return ZVP_DEXP_ALPHA_25;
+    if (pct <= 50u) return ZVP_DEXP_ALPHA_40;
+    return ZVP_DEXP_ALPHA_60;
 }
 
 const char *zvp_dexp_state_name(zvp_dexp_state_t st)
@@ -317,6 +378,20 @@ static void dexp_resample_row_bilinear(const uint8_t *src, int sw, int sh,
     }
 }
 
+typedef struct dexp_rgb_blend_job {
+    uint8_t *dst;
+    const uint8_t *src;
+    size_t nbytes;
+    zvp_dexp_blend_t mode;
+} dexp_rgb_blend_job_t;
+
+static void *dexp_rgb_blend_worker(void *arg)
+{
+    dexp_rgb_blend_job_t *j = (dexp_rgb_blend_job_t *)arg;
+    dexp_blend_span_rgb(j->dst, j->src, j->nbytes, j->mode);
+    return NULL;
+}
+
 void zvp_dexp_blend_inplace(uint8_t *a, int aw, int ah,
                             const uint8_t *b, int bw, int bh,
                             zvp_dexp_blend_t mode)
@@ -324,7 +399,38 @@ void zvp_dexp_blend_inplace(uint8_t *a, int aw, int ah,
     if (!a || !b || aw <= 0 || ah <= 0 || bw <= 0 || bh <= 0) return;
     if (mode >= ZVP_DEXP_BLEND_COUNT) mode = ZVP_DEXP_BLEND_SCREEN;
     if (aw == bw && ah == bh) {
-        dexp_blend_span_rgb(a, b, (size_t)aw * (size_t)ah * 3u, mode);
+        size_t total_px = (size_t)aw * (size_t)ah;
+        size_t total_bytes = total_px * 3u;
+        if (total_px >= 262144u) {
+            dexp_rgb_blend_job_t jobs[4];
+            pthread_t tids[3];
+            bool spawned[3] = { false, false, false };
+            pthread_attr_t attr;
+            pthread_attr_init(&attr);
+            (void)pthread_attr_setstacksize(&attr, 65536u);
+            for (int i = 0; i < 4; ++i) {
+                size_t p0 = (total_px * (size_t)i) / 4u;
+                size_t p1 = (total_px * (size_t)(i + 1)) / 4u;
+                jobs[i].dst = a + p0 * 3u;
+                jobs[i].src = b + p0 * 3u;
+                jobs[i].nbytes = (p1 - p0) * 3u;
+                jobs[i].mode = mode;
+            }
+            for (int i = 1; i < 4; ++i) {
+                if (pthread_create(&tids[i - 1], &attr, dexp_rgb_blend_worker, &jobs[i]) == 0) {
+                    spawned[i - 1] = true;
+                } else {
+                    (void)dexp_rgb_blend_worker(&jobs[i]);
+                }
+            }
+            pthread_attr_destroy(&attr);
+            (void)dexp_rgb_blend_worker(&jobs[0]);
+            for (int i = 1; i < 4; ++i) {
+                if (spawned[i - 1]) pthread_join(tids[i - 1], NULL);
+            }
+            return;
+        }
+        dexp_blend_span_rgb(a, b, total_bytes, mode);
         return;
     }
     const size_t aw_s = (size_t)aw;
@@ -1405,10 +1511,10 @@ static void enc_emit_huff(enc_out_t *o, const enc_huff_t *t, uint8_t sym)
     enc_write_bits(o, t->code[sym], t->size[sym]);
 }
 
-static void enc_encode_block(enc_out_t *o,
-                             const enc_huff_t *dc_t, const enc_huff_t *ac_t,
-                             const uint8_t qt_nat[64], int32_t *prev_dc,
-                             const int32_t block[64])
+static void enc_encode_block_q(enc_out_t *o,
+                               const enc_huff_t *dc_t, const enc_huff_t *ac_t,
+                               const uint8_t qt_nat[64], const uint32_t inv_q[64],
+                               int32_t *prev_dc, const int32_t block[64])
 {
     int32_t dct[64];
     enc_fdct(block, dct);
@@ -1418,10 +1524,16 @@ static void enc_encode_block(enc_out_t *o,
         int32_t q = (int32_t)qt_nat[idx];
         int32_t v = dct[idx];
         int32_t lv;
-        if (v >= 0) lv = (v + q / 2) / q;
-        else lv = -((-v + q / 2) / q);
+        /* 用 64 位定点倒数替代整张图 400 万+ 次 Cortex-A5 软件除法 */
+        if (v >= 0) {
+            uint32_t num = (uint32_t)(v + (q >> 1));
+            lv = (int32_t)(((uint64_t)num * (uint64_t)inv_q[idx]) >> 20);
+        } else {
+            uint32_t num = (uint32_t)(-v + (q >> 1));
+            lv = -(int32_t)(((uint64_t)num * (uint64_t)inv_q[idx]) >> 20);
+        }
         if (lv > 1023) lv = 1023;
-        if (lv < -1023) lv = -1023;
+        else if (lv < -1023) lv = -1023;
         qzz[k] = lv;
     }
     int32_t dc = qzz[0];
@@ -1458,6 +1570,117 @@ static void enc_encode_block(enc_out_t *o,
     if (run > 0) {
         enc_emit_huff(o, ac_t, 0x00u);
     }
+}
+
+static void enc_build_inv_q(const uint8_t qt[64], uint32_t inv_q[64])
+{
+    for (int i = 0; i < 64; ++i) {
+        uint32_t q = (uint32_t)qt[i];
+        if (q == 0u) q = 1u;
+        inv_q[i] = (uint32_t)(((1ull << 20) + (uint64_t)(q - 1u)) / (uint64_t)q);
+    }
+}
+
+/* 单遍读取 16x16 RGB，同时提取 4 个 8x8 Y 块 + Cb + Cr（消除 6 倍重复读像素与 YCbCr 计算） */
+static void enc_make_mcu_420(const uint8_t *rgb, int w, int h, int mx, int my,
+                             int32_t yblks[4][64], int32_t cbblk[64], int32_t crblk[64])
+{
+    for (int cj = 0; cj < 8; ++cj) {
+        int y0 = my + cj * 2;
+        int y1 = y0 + 1;
+        if (y0 >= h) y0 = h - 1;
+        if (y1 >= h) y1 = h - 1;
+        const uint8_t *row0 = rgb + (size_t)y0 * (size_t)w * 3u;
+        const uint8_t *row1 = rgb + (size_t)y1 * (size_t)w * 3u;
+        int yb_row = (cj >> 2) * 2; /* 0 or 2 */
+        int ly0 = (cj & 3) * 2;
+        int ly1 = ly0 + 1;
+        for (int ci = 0; ci < 8; ++ci) {
+            int x0 = mx + ci * 2;
+            int x1 = x0 + 1;
+            if (x0 >= w) x0 = w - 1;
+            if (x1 >= w) x1 = w - 1;
+            const uint8_t *p00 = row0 + (size_t)x0 * 3u;
+            const uint8_t *p01 = row0 + (size_t)x1 * 3u;
+            const uint8_t *p10 = row1 + (size_t)x0 * 3u;
+            const uint8_t *p11 = row1 + (size_t)x1 * 3u;
+
+            int r00 = p00[0], g00 = p00[1], b00 = p00[2];
+            int r01 = p01[0], g01 = p01[1], b01 = p01[2];
+            int r10 = p10[0], g10 = p10[1], b10 = p10[2];
+            int r11 = p11[0], g11 = p11[1], b11 = p11[2];
+
+            int yb_idx = yb_row + (ci >> 2); /* 0..3 */
+            int lx0 = (ci & 3) * 2;
+            int lx1 = lx0 + 1;
+            int32_t *yb = yblks[yb_idx];
+            yb[ly0 * 8 + lx0] = ((77 * r00 + 150 * g00 + 29 * b00 + 128) >> 8) - 128;
+            yb[ly0 * 8 + lx1] = ((77 * r01 + 150 * g01 + 29 * b01 + 128) >> 8) - 128;
+            yb[ly1 * 8 + lx0] = ((77 * r10 + 150 * g10 + 29 * b10 + 128) >> 8) - 128;
+            yb[ly1 * 8 + lx1] = ((77 * r11 + 150 * g11 + 29 * b11 + 128) >> 8) - 128;
+
+            int ra = (r00 + r01 + r10 + r11 + 2) >> 2;
+            int ga = (g00 + g01 + g10 + g11 + 2) >> 2;
+            int ba = (b00 + b01 + b10 + b11 + 2) >> 2;
+            int cb = ((-43 * ra - 85 * ga + 128 * ba + 128) >> 8);
+            int cr = ((128 * ra - 107 * ga - 21 * ba + 128) >> 8);
+            if (cb < -128) cb = -128; else if (cb > 127) cb = 127;
+            if (cr < -128) cr = -128; else if (cr > 127) cr = 127;
+            cbblk[cj * 8 + ci] = cb;
+            crblk[cj * 8 + ci] = cr;
+        }
+    }
+}
+
+typedef struct enc_band_job {
+    const uint8_t *rgb;
+    int w;
+    int h;
+    int row_start;
+    int row_end;
+    int total_rows;
+    const enc_huff_t *dc_l, *ac_l, *dc_c, *ac_c;
+    const uint8_t *qt_l, *qt_c;
+    const uint32_t *inv_q_l, *inv_q_c;
+    enc_out_t out;
+} enc_band_job_t;
+
+static void *enc_band_worker(void *arg)
+{
+    enc_band_job_t *j = (enc_band_job_t *)arg;
+    const int w = j->w, h = j->h;
+    int32_t yblks[4][64], cbblk[64], crblk[64];
+    size_t est = ((size_t)w * (size_t)(j->row_end - j->row_start) * 16u) / 4u;
+    if (est < 32768u) est = 32768u;
+    j->out.buf = (uint8_t *)malloc(est);
+    j->out.cap = j->out.buf ? est : 0u;
+    j->out.len = 0u;
+    j->out.err = 0;
+    j->out.bitbuf = 0u;
+    j->out.bitcnt = 0;
+
+    for (int mr = j->row_start; mr < j->row_end && !j->out.err; ++mr) {
+        int my = mr * 16;
+        int32_t prev_y = 0, prev_cb = 0, prev_cr = 0;
+        j->out.bitbuf = 0u;
+        j->out.bitcnt = 0;
+        for (int mx = 0; mx < w && !j->out.err; mx += 16) {
+            enc_make_mcu_420(j->rgb, w, h, mx, my, yblks, cbblk, crblk);
+            enc_encode_block_q(&j->out, j->dc_l, j->ac_l, j->qt_l, j->inv_q_l, &prev_y, yblks[0]);
+            enc_encode_block_q(&j->out, j->dc_l, j->ac_l, j->qt_l, j->inv_q_l, &prev_y, yblks[1]);
+            enc_encode_block_q(&j->out, j->dc_l, j->ac_l, j->qt_l, j->inv_q_l, &prev_y, yblks[2]);
+            enc_encode_block_q(&j->out, j->dc_l, j->ac_l, j->qt_l, j->inv_q_l, &prev_y, yblks[3]);
+            enc_encode_block_q(&j->out, j->dc_c, j->ac_c, j->qt_c, j->inv_q_c, &prev_cb, cbblk);
+            enc_encode_block_q(&j->out, j->dc_c, j->ac_c, j->qt_c, j->inv_q_c, &prev_cr, crblk);
+        }
+        enc_flush_bits(&j->out);
+        if (mr + 1 < j->total_rows) {
+            /* 标准 JPEG Restart Marker RST0..RST7（每 MCU 行独立重置 DC 预测与位缓冲） */
+            enc_put_byte(&j->out, 0xFFu);
+            enc_put_byte(&j->out, (uint8_t)(0xD0u + (mr & 7)));
+        }
+    }
+    return NULL;
 }
 
 static void enc_quant_table(const uint8_t base[64], int quality, uint8_t out[64])
@@ -1547,13 +1770,20 @@ int zvp_dexp_encode_jpeg(const uint8_t *rgb, int w, int h, int quality, int subs
     int y_blocks_y = is422 ? 1 : 2;
 
     uint8_t qt_l[64], qt_c[64];
+    uint32_t inv_q_l[64], inv_q_c[64];
     enc_quant_table(k_qt_luma, quality, qt_l);
     enc_quant_table(k_qt_chroma, quality, qt_c);
+    enc_build_inv_q(qt_l, inv_q_l);
+    enc_build_inv_q(qt_c, inv_q_c);
     enc_huff_t dc_l, ac_l, dc_c, ac_c;
     enc_huff_build(&dc_l, k_dc_luma_bits, k_dc_luma_vals, 12);
     enc_huff_build(&dc_c, k_dc_chroma_bits, k_dc_chroma_vals, 12);
     enc_huff_build(&ac_l, k_ac_luma_bits, k_ac_luma_vals, 162);
     enc_huff_build(&ac_c, k_ac_chroma_bits, k_ac_chroma_vals, 162);
+
+    const int mcu_cols = (w + mcu_w - 1) / mcu_w;
+    const int mcu_rows = (h + mcu_h - 1) / mcu_h;
+    const bool use_mt420 = (!is422 && w >= 640 && mcu_rows >= 8);
 
     enc_out_t o;
     memset(&o, 0, sizeof(o));
@@ -1621,6 +1851,13 @@ int zvp_dexp_encode_jpeg(const uint8_t *rgb, int w, int h, int quality, int subs
     for (int i = 1; i <= 16; ++i) enc_put_byte(&o, k_ac_chroma_bits[i]);
     for (int i = 0; i < 162; ++i) enc_put_byte(&o, k_ac_chroma_vals[i]);
 
+    if (use_mt420) {
+        /* DRI: 每 MCU 行一个 Restart Interval，允许 4 核完全无锁并行编码 */
+        enc_put_byte(&o, 0xFFu); enc_put_byte(&o, 0xDDu);
+        enc_put_u16(&o, 4u);
+        enc_put_u16(&o, (uint16_t)mcu_cols);
+    }
+
     /* SOS */
     enc_put_byte(&o, 0xFFu); enc_put_byte(&o, 0xDAu);
     enc_put_u16(&o, 12u);
@@ -1630,23 +1867,85 @@ int zvp_dexp_encode_jpeg(const uint8_t *rgb, int w, int h, int quality, int subs
     enc_put_byte(&o, 3u); enc_put_byte(&o, 0x11u);
     enc_put_byte(&o, 0u); enc_put_byte(&o, 63u); enc_put_byte(&o, 0u);
 
-    int32_t prev_y = 0, prev_cb = 0, prev_cr = 0;
-    int32_t yblk[64], cbblk[64], crblk[64];
-    for (int my = 0; my < h && !o.err; my += mcu_h) {
-        for (int mx = 0; mx < w && !o.err; mx += mcu_w) {
-            for (int by = 0; by < y_blocks_y && !o.err; ++by) {
-                for (int bx = 0; bx < y_blocks_x && !o.err; ++bx) {
-                    enc_make_y_block(rgb, w, h, mx + bx * 8, my + by * 8, yblk);
-                    enc_encode_block(&o, &dc_l, &ac_l, qt_l, &prev_y, yblk);
+    if (use_mt420 && !o.err) {
+        const int nthr = 4;
+        enc_band_job_t jobs[4];
+        pthread_t tids[3];
+        bool spawned[3] = { false, false, false };
+        memset(jobs, 0, sizeof(jobs));
+        for (int i = 0; i < nthr; ++i) {
+            jobs[i].rgb = rgb;
+            jobs[i].w = w;
+            jobs[i].h = h;
+            jobs[i].row_start = (i * mcu_rows) / nthr;
+            jobs[i].row_end = ((i + 1) * mcu_rows) / nthr;
+            jobs[i].total_rows = mcu_rows;
+            jobs[i].dc_l = &dc_l; jobs[i].ac_l = &ac_l;
+            jobs[i].dc_c = &dc_c; jobs[i].ac_c = &ac_c;
+            jobs[i].qt_l = qt_l; jobs[i].qt_c = qt_c;
+            jobs[i].inv_q_l = inv_q_l; jobs[i].inv_q_c = inv_q_c;
+        }
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        (void)pthread_attr_setstacksize(&attr, 65536u);
+        for (int i = 1; i < nthr; ++i) {
+            if (pthread_create(&tids[i - 1], &attr, enc_band_worker, &jobs[i]) == 0) {
+                spawned[i - 1] = true;
+            } else {
+                enc_band_worker(&jobs[i]);
+            }
+        }
+        pthread_attr_destroy(&attr);
+        enc_band_worker(&jobs[0]);
+        for (int i = 1; i < nthr; ++i) {
+            if (spawned[i - 1]) pthread_join(tids[i - 1], NULL);
+        }
+        for (int i = 0; i < nthr; ++i) {
+            if (jobs[i].out.err) {
+                o.err = jobs[i].out.err;
+            } else if (!o.err && jobs[i].out.buf && jobs[i].out.len > 0u) {
+                enc_grow(&o, jobs[i].out.len);
+                if (!o.err) {
+                    memcpy(o.buf + o.len, jobs[i].out.buf, jobs[i].out.len);
+                    o.len += jobs[i].out.len;
                 }
             }
-            enc_make_chroma_block(rgb, w, h, mx, my, 2, is422 ? 1 : 2, true, cbblk);
-            enc_encode_block(&o, &dc_c, &ac_c, qt_c, &prev_cb, cbblk);
-            enc_make_chroma_block(rgb, w, h, mx, my, 2, is422 ? 1 : 2, false, crblk);
-            enc_encode_block(&o, &dc_c, &ac_c, qt_c, &prev_cr, crblk);
+            free(jobs[i].out.buf);
         }
+    } else if (!is422) {
+        int32_t prev_y = 0, prev_cb = 0, prev_cr = 0;
+        int32_t yblks[4][64], cbblk[64], crblk[64];
+        for (int my = 0; my < h && !o.err; my += 16) {
+            for (int mx = 0; mx < w && !o.err; mx += 16) {
+                enc_make_mcu_420(rgb, w, h, mx, my, yblks, cbblk, crblk);
+                enc_encode_block_q(&o, &dc_l, &ac_l, qt_l, inv_q_l, &prev_y, yblks[0]);
+                enc_encode_block_q(&o, &dc_l, &ac_l, qt_l, inv_q_l, &prev_y, yblks[1]);
+                enc_encode_block_q(&o, &dc_l, &ac_l, qt_l, inv_q_l, &prev_y, yblks[2]);
+                enc_encode_block_q(&o, &dc_l, &ac_l, qt_l, inv_q_l, &prev_y, yblks[3]);
+                enc_encode_block_q(&o, &dc_c, &ac_c, qt_c, inv_q_c, &prev_cb, cbblk);
+                enc_encode_block_q(&o, &dc_c, &ac_c, qt_c, inv_q_c, &prev_cr, crblk);
+            }
+        }
+        enc_flush_bits(&o);
+    } else {
+        int32_t prev_y = 0, prev_cb = 0, prev_cr = 0;
+        int32_t yblk[64], cbblk[64], crblk[64];
+        for (int my = 0; my < h && !o.err; my += mcu_h) {
+            for (int mx = 0; mx < w && !o.err; mx += mcu_w) {
+                for (int by = 0; by < y_blocks_y && !o.err; ++by) {
+                    for (int bx = 0; bx < y_blocks_x && !o.err; ++bx) {
+                        enc_make_y_block(rgb, w, h, mx + bx * 8, my + by * 8, yblk);
+                        enc_encode_block_q(&o, &dc_l, &ac_l, qt_l, inv_q_l, &prev_y, yblk);
+                    }
+                }
+                enc_make_chroma_block(rgb, w, h, mx, my, 2, 1, true, cbblk);
+                enc_encode_block_q(&o, &dc_c, &ac_c, qt_c, inv_q_c, &prev_cb, cbblk);
+                enc_make_chroma_block(rgb, w, h, mx, my, 2, 1, false, crblk);
+                enc_encode_block_q(&o, &dc_c, &ac_c, qt_c, inv_q_c, &prev_cr, crblk);
+            }
+        }
+        enc_flush_bits(&o);
     }
-    enc_flush_bits(&o);
     enc_put_byte(&o, 0xFFu); enc_put_byte(&o, 0xD9u); /* EOI */
 
     if (o.err || !o.buf) {
@@ -1677,6 +1976,7 @@ typedef struct jd_dec_ctx {
     uint8_t *rgb;
     int w;
     int h;
+    int ds_shift; /* 1 或 2：绕过 LVGL tjpgd 残缺 scale=1/2，在回调内精确 Box 平均降采样 */
     bool blend_inplace;
     zvp_dexp_blend_t blend_mode;
     int err;
@@ -1708,6 +2008,56 @@ static int jd_out_rgb(JDEC *jd, void *bitmap, JRECT *rect)
     const uint8_t *src = (const uint8_t *)bitmap;
     int rw = (int)rect->right - (int)rect->left + 1;
     int rh = (int)rect->bottom - (int)rect->top + 1;
+    if (c->ds_shift > 0) {
+        /* 精确 Box 平均降采样（scale=1 -> 2x2，scale=2 -> 4x4），消除 LVGL tjpgd scale=1/2 横纹花屏 */
+        int step = 1 << c->ds_shift;
+        int out_y0 = (int)rect->top >> c->ds_shift;
+        int out_x0 = (int)rect->left >> c->ds_shift;
+        int out_rh = (rh + step - 1) >> c->ds_shift;
+        int out_rw = (rw + step - 1) >> c->ds_shift;
+        zvp_dexp_blend_t mode = c->blend_mode;
+        for (int oy = 0; oy < out_rh; ++oy) {
+            int dy = out_y0 + oy;
+            if (dy < 0 || dy >= c->h) continue;
+            int sy0 = oy * step;
+            int sy1 = sy0 + step;
+            if (sy1 > rh) sy1 = rh;
+            for (int ox = 0; ox < out_rw; ++ox) {
+                int dx = out_x0 + ox;
+                if (dx < 0 || dx >= c->w) continue;
+                int sx0 = ox * step;
+                int sx1 = sx0 + step;
+                if (sx1 > rw) sx1 = rw;
+                uint32_t sr = 0u, sg = 0u, sb = 0u, cnt = 0u;
+                for (int sy = sy0; sy < sy1; ++sy) {
+                    const uint8_t *sp = src + ((size_t)sy * (size_t)rw + (size_t)sx0) * 3u;
+                    for (int sx = sx0; sx < sx1; ++sx) {
+                        /* ChaN TJpgDec JD_FORMAT=0 按 B,G,R 字节序输出 */
+                        sb += sp[0];
+                        sg += sp[1];
+                        sr += sp[2];
+                        sp += 3;
+                        cnt++;
+                    }
+                }
+                if (cnt == 0u) continue;
+                uint8_t r = (uint8_t)((sr + (cnt >> 1)) / cnt);
+                uint8_t g = (uint8_t)((sg + (cnt >> 1)) / cnt);
+                uint8_t b = (uint8_t)((sb + (cnt >> 1)) / cnt);
+                uint8_t *dp = c->rgb + ((size_t)dy * (size_t)c->w + (size_t)dx) * 3u;
+                if (c->blend_inplace) {
+                    dp[0] = zvp_dexp_blend_channel(dp[0], r, mode);
+                    dp[1] = zvp_dexp_blend_channel(dp[1], g, mode);
+                    dp[2] = zvp_dexp_blend_channel(dp[2], b, mode);
+                } else {
+                    dp[0] = r;
+                    dp[1] = g;
+                    dp[2] = b;
+                }
+            }
+        }
+        return 1;
+    }
     if (c->blend_inplace) {
         zvp_dexp_blend_t mode = c->blend_mode;
         for (int y = 0; y < rh; ++y) {
@@ -1722,6 +2072,25 @@ static int jd_out_rgb(JDEC *jd, void *bitmap, JRECT *rect)
                 dp[1] = zvp_dexp_blend_channel(dp[1], sp[1], mode);
                 dp[2] = zvp_dexp_blend_channel(dp[2], sp[0], mode);
             }
+        }
+        return 1;
+    }
+    if ((int)rect->right < c->w && (int)rect->bottom < c->h) {
+        /* 内部完整 MCU 块快速路径：行指针递增，零边界判断、零乘法 */
+        const uint8_t *sp = src;
+        uint8_t *drow = c->rgb + ((size_t)rect->top * (size_t)c->w + (size_t)rect->left) * 3u;
+        const size_t stride = (size_t)c->w * 3u;
+        for (int y = 0; y < rh; ++y) {
+            uint8_t *dp = drow;
+            for (int x = 0; x < rw; ++x) {
+                /* ChaN TJpgDec JD_FORMAT=0 实际按 B,G,R 字节序输出，这里统一归一化为 RGB888 */
+                dp[0] = sp[2];
+                dp[1] = sp[1];
+                dp[2] = sp[0];
+                sp += 3;
+                dp += 3;
+            }
+            drow += stride;
         }
         return 1;
     }
@@ -1760,8 +2129,10 @@ static int jd_decode_common(JDEC *jd, int scale, jd_dec_ctx_t *c,
     c->rgb = rgb;
     c->w = ow;
     c->h = oh;
+    c->ds_shift = (scale == 1 || scale == 2) ? scale : 0;
     c->err = 0;
-    JRESULT jr = jd_decomp(jd, jd_out_rgb, (uint8_t)scale);
+    uint8_t jd_sc = (scale == 1 || scale == 2) ? 0u : (uint8_t)scale;
+    JRESULT jr = jd_decomp(jd, jd_out_rgb, jd_sc);
     if (jr != JDR_OK) {
         free(rgb);
         return (jr == JDR_INTR) ? -ECANCELED : -EINVAL;
@@ -1784,10 +2155,17 @@ int zvp_dexp_decode_jpeg_rgb(const uint8_t *jpg, size_t len, int scale,
     c.src.data = jpg;
     c.src.len = len;
     JDEC jd;
-    uint8_t pool[16384];
-    JRESULT jr = jd_prepare(&jd, jd_mem_in, pool, sizeof(pool), &c);
-    if (jr != JDR_OK) return -EINVAL;
-    return jd_decode_common(&jd, scale, &c, out_rgb, out_w, out_h);
+    const size_t pool_sz = 20480u;
+    uint8_t *pool = (uint8_t *)malloc(pool_sz);
+    if (!pool) return -ENOMEM;
+    JRESULT jr = jd_prepare(&jd, jd_mem_in, pool, pool_sz, &c);
+    if (jr != JDR_OK) {
+        free(pool);
+        return -EINVAL;
+    }
+    int drc = jd_decode_common(&jd, scale, &c, out_rgb, out_w, out_h);
+    free(pool);
+    return drc;
 }
 
 /* ============================================================================
@@ -1877,7 +2255,7 @@ static int dexp_stream_decode_rgb(zvp_dexp_ctx_t *ctx,
     st->base_offset = base_offset;
     st->total_limit = limit;
     JDEC jd;
-    uint8_t *pool = (uint8_t *)dexp_alloc(ctx, 16384u);
+    uint8_t *pool = (uint8_t *)dexp_alloc(ctx, 20480u);
     if (!pool) {
         dexp_free(ctx, st);
         return -ENOMEM;
@@ -1886,7 +2264,7 @@ static int dexp_stream_decode_rgb(zvp_dexp_ctx_t *ctx,
     memset(&c, 0, sizeof(c));
     c.stream = st;
     c.cancel = &ctx->job_cancel;
-    JRESULT jr = jd_prepare(&jd, jd_mem_in, pool, 16384u, &c);
+    JRESULT jr = jd_prepare(&jd, jd_mem_in, pool, 20480u, &c);
     if (jr != JDR_OK) {
         dexp_free(ctx, pool);
         dexp_free(ctx, st);
@@ -1908,7 +2286,9 @@ static int dexp_stream_decode_rgb(zvp_dexp_ctx_t *ctx,
     c.rgb = rgb;
     c.w = ow;
     c.h = oh;
-    JRESULT dr = jd_decomp(&jd, jd_out_rgb, (uint8_t)scale);
+    c.ds_shift = (scale == 1 || scale == 2) ? scale : 0;
+    uint8_t jd_sc = (scale == 1 || scale == 2) ? 0u : (uint8_t)scale;
+    JRESULT dr = jd_decomp(&jd, jd_out_rgb, jd_sc);
     dexp_free(ctx, pool);
     dexp_free(ctx, st);
     if (dr != JDR_OK) {
@@ -2282,7 +2662,7 @@ static int dexp_stream_decode_and_blend_inplace(zvp_dexp_ctx_t *ctx,
     snprintf(st->path, sizeof(st->path), "%s", path);
     st->base_offset = base_offset;
     st->total_limit = limit;
-    uint8_t *pool = (uint8_t *)dexp_alloc(ctx, 16384u);
+    uint8_t *pool = (uint8_t *)dexp_alloc(ctx, 20480u);
     if (!pool) {
         dexp_free(ctx, st);
         return -ENOMEM;
@@ -2292,7 +2672,7 @@ static int dexp_stream_decode_and_blend_inplace(zvp_dexp_ctx_t *ctx,
     memset(&c, 0, sizeof(c));
     c.stream = st;
     c.cancel = &ctx->job_cancel;
-    JRESULT jr = jd_prepare(&jd, jd_mem_in, pool, 16384u, &c);
+    JRESULT jr = jd_prepare(&jd, jd_mem_in, pool, 20480u, &c);
     if (jr != JDR_OK) {
         dexp_free(ctx, pool);
         dexp_free(ctx, st);
@@ -2308,9 +2688,11 @@ static int dexp_stream_decode_and_blend_inplace(zvp_dexp_ctx_t *ctx,
     c.rgb = a;
     c.w = aw;
     c.h = ah;
+    c.ds_shift = (scale == 1 || scale == 2) ? scale : 0;
     c.blend_inplace = true;
     c.blend_mode = mode;
-    JRESULT dr = jd_decomp(&jd, jd_out_rgb, (uint8_t)scale);
+    uint8_t jd_sc = (scale == 1 || scale == 2) ? 0u : (uint8_t)scale;
+    JRESULT dr = jd_decomp(&jd, jd_out_rgb, jd_sc);
     dexp_free(ctx, pool);
     dexp_free(ctx, st);
     if (dr != JDR_OK) {
@@ -2359,9 +2741,34 @@ static int dexp_blend_second_photo(zvp_dexp_ctx_t *ctx, const char *path2,
     return 0;
 }
 
+static int dexp_blend_uyvy_cb(uint8_t *dst_uyvy, const uint8_t *src_uyvy,
+                              int w, int h, void *ctx)
+{
+    zvp_dexp_blend_t mode = *(const zvp_dexp_blend_t *)ctx;
+    zvp_dexp_blend_uyvy_inplace(dst_uyvy, src_uyvy, w, h, mode);
+    return 0;
+}
+
+static uint8_t *dexp_wrap_app1_segment(const uint8_t *payload, size_t plen, size_t *out_len)
+{
+    if (out_len) *out_len = 0u;
+    if (!payload || plen < 6u || plen > 65533u) return NULL;
+    uint8_t *seg = (uint8_t *)malloc(plen + 4u);
+    if (!seg) return NULL;
+    uint16_t seglen = (uint16_t)(plen + 2u);
+    seg[0] = 0xFFu;
+    seg[1] = 0xE1u;
+    seg[2] = (uint8_t)(seglen >> 8);
+    seg[3] = (uint8_t)(seglen & 0xFFu);
+    memcpy(seg + 4u, payload, plen);
+    if (out_len) *out_len = plen + 4u;
+    return seg;
+}
+
 static int dexp_job_decode_ghost(zvp_dexp_ctx_t *ctx)
 {
-    uint8_t alpha = zvp_dexp_alpha_byte((zvp_dexp_alpha_t)ctx->job_cfg.ghost_alpha);
+    uint64_t t0 = dexp_mono_us();
+    uint8_t alpha = zvp_dexp_alpha_pct_byte(ctx->job_cfg.ghost_alpha_pct);
     if (alpha == 0u) {
         /* 后台线程不触碰 UI 回调；ghost_buf 释放与 LVGL 解绑统一留在 UI 线程执行 */
         ctx->ghost_ready = false;
@@ -2375,6 +2782,8 @@ static int dexp_job_decode_ghost(zvp_dexp_ctx_t *ctx)
 
     uint8_t *rgb = NULL;
     int dw = 0, dh = 0;
+    int used_hw = 0;
+    uint64_t t_rd = t0, t_dec = t0;
     if (meta.has_preview && meta.preview_len > 0u &&
         meta.preview_len <= 2u * 1024u * 1024u) {
         /* 整块一次读内嵌预览，减少 Fsys_Open/Seek/Close 次数 */
@@ -2383,9 +2792,25 @@ static int dexp_job_decode_ghost(zvp_dexp_ctx_t *ctx)
         size_t got = 0u;
         rc = ctx->ops.read_sd_range(ctx->job_path1, meta.preview_offset,
                                     preview, meta.preview_len, &got);
+        t_rd = dexp_mono_us();
         if (rc == 0 && got == meta.preview_len &&
             __atomic_load_n(&ctx->job_cancel, __ATOMIC_ACQUIRE) == 0) {
-            rc = zvp_dexp_decode_jpeg_rgb(preview, got, 0, &rgb, &dw, &dh);
+            if (ctx->ops.hw_decode_jpg_rgb &&
+                meta.preview_w == 1920u && meta.preview_h == 1080u &&
+                got > 4096u && got <= 0x0fff00u) {
+                if (ctx->ops.hw_decode_jpg_rgb(preview, got, 480, 270, &rgb, &dw, &dh) == 0 &&
+                    rgb && dw > 0 && dh > 0) {
+                    used_hw = 1;
+                    rc = 0;
+                } else {
+                    rc = -1;
+                }
+            } else {
+                rc = -1;
+            }
+            if (rc != 0) {
+                rc = zvp_dexp_decode_jpeg_rgb(preview, got, 0, &rgb, &dw, &dh);
+            }
         } else if (rc == 0) {
             rc = -EIO;
         }
@@ -2411,6 +2836,7 @@ static int dexp_job_decode_ghost(zvp_dexp_ctx_t *ctx)
         rc = dexp_stream_decode_rgb(ctx, ctx->job_path1, base_off, limit, scale, &rgb, &dw, &dh);
         if (rc != 0) return rc;
     }
+    t_dec = dexp_mono_us();
     if (__atomic_load_n(&ctx->job_cancel, __ATOMIC_ACQUIRE)) {
         dexp_free(ctx, rgb);
         return -ECANCELED;
@@ -2423,11 +2849,25 @@ static int dexp_job_decode_ghost(zvp_dexp_ctx_t *ctx)
         }
     }
     int gw = 0, gh = 0, gox = 0, goy = 0;
-    int brc = zvp_dexp_build_ghost_rgb565(rgb, dw, dh, meta.orientation,
+    /* Live View 始终以传感器物理方向显示，鬼影必须按 orientation=1 生成才能与实时取景重合（Issue #197） */
+    int brc = zvp_dexp_build_ghost_rgb565(rgb, dw, dh, 1,
                                           (int)ZVP_DEXP_GHOST_W, (int)ZVP_DEXP_GHOST_H,
                                           ctx->ghost_buf, &gw, &gh, &gox, &goy);
     dexp_free(ctx, rgb);
     if (brc != 0) return brc;
+    uint64_t t_end = dexp_mono_us();
+    if (ctx->ops.log_msg) {
+        char logb[160];
+        snprintf(logb, sizeof(logb),
+                 "[dexp] ghost %dx%d->%dx%d orient=%u(raw) (rd=%u dec=%u bld=%u total=%u) hw=%d",
+                 dw, dh, gw, gh, (unsigned)meta.orientation,
+                 (unsigned)dexp_us_to_ms(t0, t_rd),
+                 (unsigned)dexp_us_to_ms(t_rd, t_dec),
+                 (unsigned)dexp_us_to_ms(t_dec, t_end),
+                 (unsigned)dexp_us_to_ms(t0, t_end),
+                 used_hw);
+        ctx->ops.log_msg(logb);
+    }
     ctx->ghost_alpha_byte = alpha;
     ctx->ghost_orientation = meta.orientation;
     ctx->ghost_src_w = (uint16_t)(dw > 65535 ? 65535 : dw);
@@ -2441,8 +2881,96 @@ static int dexp_job_decode_ghost(zvp_dexp_ctx_t *ctx)
     return 0;
 }
 
+static int dexp_try_hw_blend_uyvy(zvp_dexp_ctx_t *ctx,
+                                  const zvp_dexp_jpeg_meta_t *m1,
+                                  const zvp_dexp_jpeg_meta_t *m2,
+                                  const uint8_t *exif_src, size_t exif_src_len,
+                                  zvp_dexp_blend_t mode,
+                                  uint64_t t0, uint64_t t_meta,
+                                  bool used_fallback,
+                                  int *out_rc)
+{
+    if (!ctx->ops.hw_blend_jpg_uyvy ||
+        !m1->has_preview || !m2->has_preview ||
+        m1->preview_w != 1920u || m1->preview_h != 1080u ||
+        m2->preview_w != 1920u || m2->preview_h != 1080u ||
+        m1->preview_len <= 4096u || m1->preview_len > 0x0fff00u ||
+        m2->preview_len <= 4096u || m2->preview_len > 0x0fff00u) {
+        return -1;
+    }
+    uint8_t *p1 = (uint8_t *)dexp_alloc(ctx, m1->preview_len);
+    uint8_t *p2 = (uint8_t *)dexp_alloc(ctx, m2->preview_len);
+    if (!p1 || !p2) {
+        dexp_free(ctx, p1);
+        dexp_free(ctx, p2);
+        return -1;
+    }
+    size_t g1 = 0u, g2 = 0u;
+    uint64_t t_r0 = dexp_mono_us();
+    int r1 = ctx->ops.read_sd_range(ctx->job_path1, m1->preview_offset, p1, m1->preview_len, &g1);
+    int r2 = ctx->ops.read_sd_range(ctx->job_path2, m2->preview_offset, p2, m2->preview_len, &g2);
+    uint64_t t_rd = dexp_mono_us();
+    if (r1 != 0 || g1 != m1->preview_len || r2 != 0 || g2 != m2->preview_len ||
+        __atomic_load_n(&ctx->job_cancel, __ATOMIC_ACQUIRE) != 0) {
+        dexp_free(ctx, p1);
+        dexp_free(ctx, p2);
+        return -1;
+    }
+    uint8_t *exif_out = NULL;
+    size_t exif_out_len = 0u;
+    (void)zvp_dexp_exif_build_app1(exif_src, exif_src_len, 1920u, 1080u,
+                                   ZVP_DEXP_SOFTWARE_TAG, &exif_out, &exif_out_len);
+    size_t app1_seg_len = 0u;
+    uint8_t *app1_seg = dexp_wrap_app1_segment(exif_out, exif_out_len, &app1_seg_len);
+    free(exif_out);
+
+    uint8_t *jpg = NULL;
+    size_t jpg_len = 0u;
+    uint64_t t_xc0 = dexp_mono_us();
+    int xrc = ctx->ops.hw_blend_jpg_uyvy(p1, g1, p2, g2, 90,
+                                         app1_seg, app1_seg_len,
+                                         dexp_blend_uyvy_cb, &mode,
+                                         &jpg, &jpg_len);
+    uint64_t t_xc1 = dexp_mono_us();
+    free(app1_seg);
+    dexp_free(ctx, p1);
+    dexp_free(ctx, p2);
+    if (xrc != 0 || !jpg || jpg_len == 0u) {
+        free(jpg);
+        return -1;
+    }
+    if (__atomic_load_n(&ctx->job_cancel, __ATOMIC_ACQUIRE)) {
+        free(jpg);
+        *out_rc = -ECANCELED;
+        return 0;
+    }
+    uint64_t t_w0 = dexp_mono_us();
+    int rc = dexp_write_output(ctx, ctx->job_path1, ctx->job_path2, jpg, jpg_len,
+                               ctx->job_out_name, sizeof(ctx->job_out_name),
+                               ctx->job_out_path, sizeof(ctx->job_out_path));
+    uint64_t t_w1 = dexp_mono_us();
+    free(jpg);
+    ctx->job_used_fallback = used_fallback;
+    if (ctx->ops.log_msg) {
+        char logb[220];
+        snprintf(logb, sizeof(logb),
+                 "[dexp] blend 1920x1080 mode=%s (meta=%u rd=%u xc=%u wr=%u total=%u) hw=1 ehw=1 xc=1 fb=%d rc=%d",
+                 zvp_dexp_blend_name(mode),
+                 (unsigned)dexp_us_to_ms(t0, t_meta),
+                 (unsigned)dexp_us_to_ms(t_r0, t_rd),
+                 (unsigned)dexp_us_to_ms(t_xc0, t_xc1),
+                 (unsigned)dexp_us_to_ms(t_w0, t_w1),
+                 (unsigned)dexp_us_to_ms(t0, t_w1),
+                 used_fallback ? 1 : 0, rc);
+        ctx->ops.log_msg(logb);
+    }
+    *out_rc = rc;
+    return 0;
+}
+
 static int dexp_job_blend(zvp_dexp_ctx_t *ctx)
 {
+    uint64_t t0 = dexp_mono_us();
     zvp_dexp_jpeg_meta_t m1, m2;
     int rc = dexp_read_file_meta(ctx, ctx->job_path1, &m1);
     if (rc != 0) return rc;
@@ -2456,9 +2984,24 @@ static int dexp_job_blend(zvp_dexp_ctx_t *ctx)
 
     zvp_dexp_quality_t q = (zvp_dexp_quality_t)ctx->job_cfg.quality;
     zvp_dexp_blend_t mode = (zvp_dexp_blend_t)ctx->job_cfg.blend_mode;
+    uint64_t t_meta = dexp_mono_us();
+    int hw_dec = 0, hw_enc = 0, hw_xc = 0;
+    uint32_t ms_dec = 0u, ms_bld = 0u, ms_enc = 0u, ms_wr = 0u;
+
+    /* 快速通道 1：STANDARD 档且两图均为 1920x1080 内嵌预览 -> 全链路 BIONZ X 硬件 UYVY 直通 */
+    if (q == ZVP_DEXP_QUALITY_STANDARD) {
+        int hrc = 0;
+        if (dexp_try_hw_blend_uyvy(ctx, &m1, &m2, exif_src, exif_src_len, mode,
+                                   t0, t_meta, false, &hrc) == 0) {
+            if (exif_src) dexp_free(ctx, exif_src);
+            return hrc;
+        }
+    }
+
     uint8_t *a = NULL;
     int aw = 0, ah = 0;
     bool used_fallback = false;
+    uint64_t t_d0 = dexp_mono_us();
     if (q == ZVP_DEXP_QUALITY_HD) {
         int r1 = dexp_decode_photo(ctx, ctx->job_path1, &m1, ZVP_DEXP_QUALITY_HD, &a, &aw, &ah);
         if (r1 == -ECANCELED) {
@@ -2483,6 +3026,15 @@ static int dexp_job_blend(zvp_dexp_ctx_t *ctx)
             q = ZVP_DEXP_QUALITY_STANDARD;
         }
     }
+    /* HD 回退到 STANDARD 时，同样优先尝试全链路 BIONZ X 硬件直通，避免掉回慢速软解 */
+    if (!a && used_fallback && q == ZVP_DEXP_QUALITY_STANDARD) {
+        int hrc = 0;
+        if (dexp_try_hw_blend_uyvy(ctx, &m1, &m2, exif_src, exif_src_len, mode,
+                                   t0, t_meta, true, &hrc) == 0) {
+            if (exif_src) dexp_free(ctx, exif_src);
+            return hrc;
+        }
+    }
     if (!a) {
         rc = dexp_decode_photo(ctx, ctx->job_path1, &m1, q, &a, &aw, &ah);
         if (rc != 0) {
@@ -2496,6 +3048,8 @@ static int dexp_job_blend(zvp_dexp_ctx_t *ctx)
             return rc;
         }
     }
+    uint64_t t_d1 = dexp_mono_us();
+    ms_dec = dexp_us_to_ms(t_d0, t_d1);
     if (__atomic_load_n(&ctx->job_cancel, __ATOMIC_ACQUIRE)) {
         dexp_free(ctx, a);
         if (exif_src) dexp_free(ctx, exif_src);
@@ -2519,7 +3073,29 @@ static int dexp_job_blend(zvp_dexp_ctx_t *ctx)
 
     uint8_t *jpg = NULL;
     size_t jpg_len = 0u;
-    rc = zvp_dexp_encode_jpeg(a, aw, ah, 90, 420, exif_out, exif_out_len, &jpg, &jpg_len);
+    uint64_t t_e0 = dexp_mono_us();
+    if (aw == 1920 && ah == 1080 && ctx->ops.hw_encode_jpg_rgb) {
+        size_t app1_seg_len = 0u;
+        uint8_t *app1_seg = dexp_wrap_app1_segment(exif_out, exif_out_len, &app1_seg_len);
+        if (ctx->ops.hw_encode_jpg_rgb(a, aw, ah, 90, app1_seg, app1_seg_len, &jpg, &jpg_len) == 0 &&
+            jpg && jpg_len > 0u) {
+            hw_enc = 1;
+            rc = 0;
+        } else {
+            free(jpg);
+            jpg = NULL;
+            jpg_len = 0u;
+            rc = -1;
+        }
+        free(app1_seg);
+    } else {
+        rc = -1;
+    }
+    if (rc != 0) {
+        rc = zvp_dexp_encode_jpeg(a, aw, ah, 90, 420, exif_out, exif_out_len, &jpg, &jpg_len);
+    }
+    uint64_t t_e1 = dexp_mono_us();
+    ms_enc = dexp_us_to_ms(t_e0, t_e1);
     dexp_free(ctx, a);
     free(exif_out);
     if (rc != 0 || !jpg) return rc ? rc : -ENOMEM;
@@ -2527,11 +3103,25 @@ static int dexp_job_blend(zvp_dexp_ctx_t *ctx)
         free(jpg);
         return -ECANCELED;
     }
+    uint64_t t_w0 = dexp_mono_us();
     rc = dexp_write_output(ctx, ctx->job_path1, ctx->job_path2, jpg, jpg_len,
                            ctx->job_out_name, sizeof(ctx->job_out_name),
                            ctx->job_out_path, sizeof(ctx->job_out_path));
+    uint64_t t_w1 = dexp_mono_us();
+    ms_wr = dexp_us_to_ms(t_w0, t_w1);
     free(jpg);
     ctx->job_used_fallback = used_fallback;
+    if (ctx->ops.log_msg) {
+        char logb[200];
+        snprintf(logb, sizeof(logb),
+                 "[dexp] blend %dx%d mode=%s (meta=%u decbld=%u bld=%u enc=%u wr=%u total=%u) hw=%d ehw=%d xc=%d rc=%d",
+                 aw, ah, zvp_dexp_blend_name(mode),
+                 (unsigned)dexp_us_to_ms(t0, t_meta),
+                 (unsigned)ms_dec, (unsigned)ms_bld, (unsigned)ms_enc, (unsigned)ms_wr,
+                 (unsigned)dexp_us_to_ms(t0, t_w1),
+                 hw_dec, hw_enc, hw_xc, rc);
+        ctx->ops.log_msg(logb);
+    }
     return rc;
 }
 
@@ -2613,6 +3203,7 @@ static int dexp_start_job(zvp_dexp_ctx_t *ctx, int kind, uint64_t now_ms)
     if (rc != 0) return rc;
     pthread_mutex_lock(&ctx->sync_mutex);
     ctx->job_kind = kind;
+    ctx->job_is_manual = false;
     ctx->job_done = false;
     ctx->job_rc = 0;
     ctx->job_out_name[0] = '\0';
@@ -2627,6 +3218,44 @@ static int dexp_start_job(zvp_dexp_ctx_t *ctx, int kind, uint64_t now_ms)
         snprintf(ctx->job_path2, sizeof(ctx->job_path2), "%s", ctx->second_path);
     }
     ctx->job_start_ms = now_ms;
+    __atomic_store_n(&ctx->job_cancel, 0, __ATOMIC_RELEASE);
+    ctx->job_pending = true;
+    pthread_cond_broadcast(&ctx->sync_cond);
+    pthread_mutex_unlock(&ctx->sync_mutex);
+    return 0;
+}
+
+int zvp_dexp_start_preview_blend(zvp_dexp_ctx_t *ctx, const char *path1,
+                                  const char *path2, uint64_t now_ms)
+{
+    if (!ctx || !ctx->initialized || !path1 || !path1[0] || !path2 || !path2[0]) {
+        return -EINVAL;
+    }
+    if (ctx->manual_blending || ctx->state == ZVP_DEXP_BLENDING ||
+        ctx->state == ZVP_DEXP_DECODE_GHOST) {
+        return -EBUSY;
+    }
+    int rc = dexp_ensure_worker(ctx);
+    if (rc != 0) return rc;
+    pthread_mutex_lock(&ctx->sync_mutex);
+    if (ctx->job_active || ctx->job_pending) {
+        pthread_mutex_unlock(&ctx->sync_mutex);
+        return -EBUSY;
+    }
+    ctx->job_kind = 2;
+    ctx->job_is_manual = true;
+    ctx->job_done = false;
+    ctx->job_rc = 0;
+    ctx->job_out_name[0] = '\0';
+    ctx->job_out_path[0] = '\0';
+    ctx->job_used_fallback = false;
+    ctx->job_cfg = ctx->cfg;
+    snprintf(ctx->job_path1, sizeof(ctx->job_path1), "%s", path1);
+    snprintf(ctx->job_path2, sizeof(ctx->job_path2), "%s", path2);
+    ctx->job_start_ms = now_ms;
+    ctx->blend_start_ms = now_ms;
+    ctx->manual_blending = true;
+    ctx->manual_done_flag = false;
     __atomic_store_n(&ctx->job_cancel, 0, __ATOMIC_RELEASE);
     ctx->job_pending = true;
     pthread_cond_broadcast(&ctx->sync_cond);
@@ -2773,6 +3402,9 @@ void zvp_dexp_shutdown(zvp_dexp_ctx_t *ctx)
     if (!ctx || !ctx->initialized) return;
     dexp_stop_worker(ctx);
     dexp_release_ghost(ctx);
+    zvp_dexp_preview_clear_cache();
+    ctx->manual_blending = false;
+    ctx->manual_done_flag = false;
     if (ctx->sync_ready) {
         pthread_cond_destroy(&ctx->sync_cond);
         pthread_mutex_destroy(&ctx->sync_mutex);
@@ -2800,12 +3432,14 @@ bool zvp_dexp_is_active(const zvp_dexp_ctx_t *ctx)
 bool zvp_dexp_ghost_visible(const zvp_dexp_ctx_t *ctx)
 {
     return ctx && ctx->initialized && ctx->state == ZVP_DEXP_ARMED_2 &&
-           ctx->ghost_ready && ctx->ghost_buf != NULL && ctx->ghost_alpha_byte != 0u;
+           ctx->ghost_ready && ctx->ghost_buf != NULL &&
+           ctx->ghost_alpha_byte != 0u && ctx->cfg.ghost_alpha_pct != 0u;
 }
 
 bool zvp_dexp_needs_fast_tick(const zvp_dexp_ctx_t *ctx, uint64_t now_ms)
 {
     if (!ctx || !ctx->initialized) return false;
+    if (ctx->manual_blending) return true;
     if (ctx->state == ZVP_DEXP_DECODE_GHOST || ctx->state == ZVP_DEXP_BLENDING) return true;
     if (ctx->toast_until_ms != 0u && now_ms < ctx->toast_until_ms) return true;
     return false;
@@ -2916,6 +3550,49 @@ bool zvp_dexp_tick(zvp_dexp_ctx_t *ctx, uint64_t now_ms)
     if (ctx->toast_until_ms != 0u && now_ms >= ctx->toast_until_ms) {
         ctx->toast_until_ms = 0u;
     }
+
+    /* 机内预览台手动发起的后台合成完成收尾（独立于拍摄武装状态机） */
+    if (ctx->manual_blending) {
+        bool mdone = false;
+        int mrc = 0;
+        char oname[ZVP_DEXP_NAME_MAX];
+        char opath[ZVP_DEXP_PATH_MAX];
+        pthread_mutex_lock(&ctx->sync_mutex);
+        if (ctx->job_done && ctx->job_is_manual) {
+            mdone = true;
+            mrc = ctx->job_rc;
+            snprintf(oname, sizeof(oname), "%s", ctx->job_out_name);
+            snprintf(opath, sizeof(opath), "%s", ctx->job_out_path);
+            ctx->job_done = false;
+            ctx->job_is_manual = false;
+        }
+        pthread_mutex_unlock(&ctx->sync_mutex);
+        if (mdone) {
+            ctx->manual_blending = false;
+            ctx->manual_done_flag = true;
+            if (mrc == 0) {
+                ctx->last_err = ZVP_DEXP_ERR_NONE;
+                snprintf(ctx->last_output_name, sizeof(ctx->last_output_name), "%s", oname);
+                snprintf(ctx->last_output_path, sizeof(ctx->last_output_path), "%s", opath);
+                ctx->last_blend_ms = (now_ms >= ctx->blend_start_ms)
+                                         ? (uint32_t)(now_ms - ctx->blend_start_ms)
+                                         : 0u;
+                char toast[128];
+                snprintf(toast, sizeof(toast), "%s (%ums)", oname, (unsigned)ctx->last_blend_ms);
+                dexp_set_toast(ctx, now_ms, toast);
+                char logb[ZVP_DEXP_PATH_MAX + 64u];
+                snprintf(logb, sizeof(logb), "[dexp] preview blended -> %s (%ums)",
+                         opath, (unsigned)ctx->last_blend_ms);
+                dexp_log(ctx, logb);
+            } else {
+                ctx->last_err = (mrc == -ENOMEM) ? ZVP_DEXP_ERR_ALLOC_FAILED : ZVP_DEXP_ERR_WRITE_FAILED;
+                dexp_set_toast(ctx, now_ms, "预览合成保存失败");
+                dexp_log(ctx, "[dexp] preview blend failed");
+            }
+            return true;
+        }
+    }
+
     if (ctx->state == ZVP_DEXP_IDLE) {
         return prev_toast != ctx->toast_until_ms;
     }
@@ -3078,4 +3755,668 @@ bool zvp_dexp_tick(zvp_dexp_ctx_t *ctx, uint64_t now_ms)
 
     return (ctx->state != prev_state) || (ctx->last_err != prev_err) ||
            (ctx->ghost_ready != prev_ghost) || (ctx->toast_until_ms != prev_toast);
+}
+
+/* ============================================================================
+ * 11. UYVY 4:2:2 packed <-> RGB888 定点转换与 4 核 UYVY 域双图混合
+ *     （BT.601 Full-Range，精确匹配 BIONZ X 硬件编码器 cs_1_0_0_0, MAE=0.542/255）
+ * ========================================================================== */
+
+static inline uint8_t dexp_u8(int v)
+{
+    if (v < 0) return 0u;
+    if (v > 255) return 255u;
+    return (uint8_t)v;
+}
+
+typedef struct dexp_uyvy_job {
+    const uint8_t *src;
+    uint8_t       *dst;
+    int            w;
+    int            y0;
+    int            y1;
+    zvp_dexp_blend_t mode;
+} dexp_uyvy_job_t;
+
+static void *dexp_uyvy_full_worker(void *arg)
+{
+    const dexp_uyvy_job_t *j = (const dexp_uyvy_job_t *)arg;
+    const size_t src_stride = (size_t)j->w * 2u;
+    const size_t dst_stride = (size_t)j->w * 3u;
+    for (int y = j->y0; y < j->y1; ++y) {
+        const uint8_t *sp = j->src + (size_t)y * src_stride;
+        uint8_t *dp = j->dst + (size_t)y * dst_stride;
+        for (int x = 0; x < j->w; x += 2) {
+            int cb = (int)sp[0] - 128;
+            int y0 = (int)sp[1];
+            int cr = (int)sp[2] - 128;
+            int y1 = (int)sp[3];
+            int rd = (359 * cr + 128) >> 8;
+            int gd = (88 * cb + 183 * cr + 128) >> 8;
+            int bd = (454 * cb + 128) >> 8;
+            dp[0] = dexp_u8(y0 + rd);
+            dp[1] = dexp_u8(y0 - gd);
+            dp[2] = dexp_u8(y0 + bd);
+            dp[3] = dexp_u8(y1 + rd);
+            dp[4] = dexp_u8(y1 - gd);
+            dp[5] = dexp_u8(y1 + bd);
+            sp += 4;
+            dp += 6;
+        }
+    }
+    return NULL;
+}
+
+void zvp_dexp_uyvy_to_rgb_full(const uint8_t *uyvy, int w, int h, uint8_t *out_rgb)
+{
+    if (!uyvy || !out_rgb || w <= 0 || (w & 1) != 0 || h <= 0) return;
+    if (h < 128 || w < 320) {
+        dexp_uyvy_job_t j = { uyvy, out_rgb, w, 0, h, ZVP_DEXP_BLEND_SCREEN };
+        (void)dexp_uyvy_full_worker(&j);
+        return;
+    }
+    dexp_uyvy_job_t jobs[4];
+    pthread_t tids[3];
+    bool spawned[3] = { false, false, false };
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    (void)pthread_attr_setstacksize(&attr, 65536u);
+    for (int i = 0; i < 4; ++i) {
+        jobs[i].src = uyvy; jobs[i].dst = out_rgb; jobs[i].w = w;
+        jobs[i].y0 = (i * h) / 4; jobs[i].y1 = ((i + 1) * h) / 4;
+        jobs[i].mode = ZVP_DEXP_BLEND_SCREEN;
+    }
+    for (int i = 1; i < 4; ++i) {
+        if (pthread_create(&tids[i - 1], &attr, dexp_uyvy_full_worker, &jobs[i]) == 0) spawned[i - 1] = true;
+        else (void)dexp_uyvy_full_worker(&jobs[i]);
+    }
+    pthread_attr_destroy(&attr);
+    (void)dexp_uyvy_full_worker(&jobs[0]);
+    for (int i = 1; i < 4; ++i) if (spawned[i - 1]) pthread_join(tids[i - 1], NULL);
+}
+
+static void *dexp_uyvy_480_worker(void *arg)
+{
+    const dexp_uyvy_job_t *j = (const dexp_uyvy_job_t *)arg;
+    const size_t stride = 1920u * 2u;
+    for (int dy = j->y0; dy < j->y1; ++dy) {
+        const uint8_t *r0 = j->src + (size_t)(dy * 4) * stride;
+        const uint8_t *r1 = r0 + stride;
+        const uint8_t *r2 = r1 + stride;
+        const uint8_t *r3 = r2 + stride;
+        uint8_t *dp = j->dst + (size_t)dy * 480u * 3u;
+        for (int dx = 0; dx < 480; ++dx) {
+            uint32_t su = (uint32_t)r0[0] + r0[4] + r1[0] + r1[4] +
+                          r2[0] + r2[4] + r3[0] + r3[4];
+            uint32_t sv = (uint32_t)r0[2] + r0[6] + r1[2] + r1[6] +
+                          r2[2] + r2[6] + r3[2] + r3[6];
+            uint32_t sy = (uint32_t)r0[1] + r0[3] + r0[5] + r0[7] +
+                          r1[1] + r1[3] + r1[5] + r1[7] +
+                          r2[1] + r2[3] + r2[5] + r2[7] +
+                          r3[1] + r3[3] + r3[5] + r3[7];
+            int y_v = (int)((sy + 8u) >> 4);
+            int cb  = (int)((su + 4u) >> 3) - 128;
+            int cr  = (int)((sv + 4u) >> 3) - 128;
+            dp[0] = dexp_u8(y_v + ((359 * cr + 128) >> 8));
+            dp[1] = dexp_u8(y_v - ((88 * cb + 183 * cr + 128) >> 8));
+            dp[2] = dexp_u8(y_v + ((454 * cb + 128) >> 8));
+            r0 += 8; r1 += 8; r2 += 8; r3 += 8;
+            dp += 3;
+        }
+    }
+    return NULL;
+}
+
+void zvp_dexp_uyvy_1080_to_480x270(const uint8_t *uyvy, uint8_t *out_rgb)
+{
+    if (!uyvy || !out_rgb) return;
+    dexp_uyvy_job_t jobs[4];
+    pthread_t tids[3];
+    bool spawned[3] = { false, false, false };
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    (void)pthread_attr_setstacksize(&attr, 65536u);
+    for (int i = 0; i < 4; ++i) {
+        jobs[i].src = uyvy; jobs[i].dst = out_rgb; jobs[i].w = 1920;
+        jobs[i].y0 = (i * 270) / 4; jobs[i].y1 = ((i + 1) * 270) / 4;
+        jobs[i].mode = ZVP_DEXP_BLEND_SCREEN;
+    }
+    for (int i = 1; i < 4; ++i) {
+        if (pthread_create(&tids[i - 1], &attr, dexp_uyvy_480_worker, &jobs[i]) == 0) spawned[i - 1] = true;
+        else (void)dexp_uyvy_480_worker(&jobs[i]);
+    }
+    pthread_attr_destroy(&attr);
+    (void)dexp_uyvy_480_worker(&jobs[0]);
+    for (int i = 1; i < 4; ++i) if (spawned[i - 1]) pthread_join(tids[i - 1], NULL);
+}
+
+static void *dexp_uyvy_640_worker(void *arg)
+{
+    const dexp_uyvy_job_t *j = (const dexp_uyvy_job_t *)arg;
+    const size_t stride = 1920u * 2u;
+    for (int dy = j->y0; dy < j->y1; ++dy) {
+        const uint8_t *r0 = j->src + (size_t)(dy * 3) * stride;
+        const uint8_t *r1 = r0 + stride;
+        const uint8_t *r2 = r1 + stride;
+        uint8_t *dp = j->dst + (size_t)dy * 640u * 3u;
+        for (int dx = 0; dx < 640; dx += 2) {
+            /* 两个相邻输出像素覆盖 6x3 源像素 = 3 个 UYVY macropixel（12 字节） */
+            int sx = dx * 3;
+            const uint8_t *p0 = r0 + (size_t)sx * 2u;
+            const uint8_t *p1 = r1 + (size_t)sx * 2u;
+            const uint8_t *p2 = r2 + (size_t)sx * 2u;
+
+            /* 像素 0: 源 x=0,1,2 -> U0,V0 权重 2 + U1,V1 权重 1 */
+            uint32_t sy0 = (uint32_t)p0[1] + p0[3] + p0[5] +
+                           p1[1] + p1[3] + p1[5] +
+                           p2[1] + p2[3] + p2[5];
+            uint32_t su0 = ((uint32_t)p0[0] + p1[0] + p2[0]) * 2u + p0[4] + p1[4] + p2[4];
+            uint32_t sv0 = ((uint32_t)p0[2] + p1[2] + p2[2]) * 2u + p0[6] + p1[6] + p2[6];
+            int yv0 = (int)((sy0 + 4u) / 9u);
+            int cb0 = (int)((su0 + 4u) / 9u) - 128;
+            int cr0 = (int)((sv0 + 4u) / 9u) - 128;
+            dp[0] = dexp_u8(yv0 + ((359 * cr0 + 128) >> 8));
+            dp[1] = dexp_u8(yv0 - ((88 * cb0 + 183 * cr0 + 128) >> 8));
+            dp[2] = dexp_u8(yv0 + ((454 * cb0 + 128) >> 8));
+
+            /* 像素 1: 源 x=3,4,5 -> U1,V1 权重 1 + U2,V2 权重 2 */
+            uint32_t sy1 = (uint32_t)p0[7] + p0[9] + p0[11] +
+                           p1[7] + p1[9] + p1[11] +
+                           p2[7] + p2[9] + p2[11];
+            uint32_t su1 = (uint32_t)p0[4] + p1[4] + p2[4] + ((uint32_t)p0[8] + p1[8] + p2[8]) * 2u;
+            uint32_t sv1 = (uint32_t)p0[6] + p1[6] + p2[6] + ((uint32_t)p0[10] + p1[10] + p2[10]) * 2u;
+            int yv1 = (int)((sy1 + 4u) / 9u);
+            int cb1 = (int)((su1 + 4u) / 9u) - 128;
+            int cr1 = (int)((sv1 + 4u) / 9u) - 128;
+            dp[3] = dexp_u8(yv1 + ((359 * cr1 + 128) >> 8));
+            dp[4] = dexp_u8(yv1 - ((88 * cb1 + 183 * cr1 + 128) >> 8));
+            dp[5] = dexp_u8(yv1 + ((454 * cb1 + 128) >> 8));
+            dp += 6;
+        }
+    }
+    return NULL;
+}
+
+void zvp_dexp_uyvy_1080_to_640x360(const uint8_t *uyvy, uint8_t *out_rgb)
+{
+    if (!uyvy || !out_rgb) return;
+    dexp_uyvy_job_t jobs[4];
+    pthread_t tids[3];
+    bool spawned[3] = { false, false, false };
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    (void)pthread_attr_setstacksize(&attr, 65536u);
+    for (int i = 0; i < 4; ++i) {
+        jobs[i].src = uyvy; jobs[i].dst = out_rgb; jobs[i].w = 1920;
+        jobs[i].y0 = (i * 360) / 4; jobs[i].y1 = ((i + 1) * 360) / 4;
+        jobs[i].mode = ZVP_DEXP_BLEND_SCREEN;
+    }
+    for (int i = 1; i < 4; ++i) {
+        if (pthread_create(&tids[i - 1], &attr, dexp_uyvy_640_worker, &jobs[i]) == 0) spawned[i - 1] = true;
+        else (void)dexp_uyvy_640_worker(&jobs[i]);
+    }
+    pthread_attr_destroy(&attr);
+    (void)dexp_uyvy_640_worker(&jobs[0]);
+    for (int i = 1; i < 4; ++i) if (spawned[i - 1]) pthread_join(tids[i - 1], NULL);
+}
+
+static void *dexp_rgb2uyvy_worker(void *arg)
+{
+    const dexp_uyvy_job_t *j = (const dexp_uyvy_job_t *)arg;
+    const size_t dst_stride = 1920u * 2u;
+    for (int y = j->y0; y < j->y1; ++y) {
+        const uint8_t *sp = j->src + (size_t)y * 1920u * 3u;
+        uint8_t *dp = j->dst + (size_t)y * dst_stride;
+        for (int x = 0; x < 1920; x += 2) {
+            int r0 = sp[0], g0 = sp[1], b0 = sp[2];
+            int r1 = sp[3], g1 = sp[4], b1 = sp[5];
+            int y0 = (19595 * r0 + 38470 * g0 + 7471 * b0 + 32768) >> 16;
+            int y1 = (19595 * r1 + 38470 * g1 + 7471 * b1 + 32768) >> 16;
+            int rm = (r0 + r1 + 1) >> 1;
+            int gm = (g0 + g1 + 1) >> 1;
+            int bm = (b0 + b1 + 1) >> 1;
+            int cb = ((-11056 * rm - 21712 * gm + 32768 * bm + 32768) >> 16) + 128;
+            int cr = (( 32768 * rm - 27440 * gm -  5328 * bm + 32768) >> 16) + 128;
+            dp[0] = dexp_u8(cb);
+            dp[1] = dexp_u8(y0);
+            dp[2] = dexp_u8(cr);
+            dp[3] = dexp_u8(y1);
+            sp += 6;
+            dp += 4;
+        }
+    }
+    return NULL;
+}
+
+void zvp_dexp_rgb_to_uyvy_1080(const uint8_t *rgb, int w, int h, uint8_t *out_uyvy_1088)
+{
+    if (!rgb || !out_uyvy_1088 || w != 1920 || h != 1080) return;
+    dexp_uyvy_job_t jobs[4];
+    pthread_t tids[3];
+    bool spawned[3] = { false, false, false };
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    (void)pthread_attr_setstacksize(&attr, 65536u);
+    for (int i = 0; i < 4; ++i) {
+        jobs[i].src = rgb; jobs[i].dst = out_uyvy_1088; jobs[i].w = 1920;
+        jobs[i].y0 = (i * 1080) / 4; jobs[i].y1 = ((i + 1) * 1080) / 4;
+        jobs[i].mode = ZVP_DEXP_BLEND_SCREEN;
+    }
+    for (int i = 1; i < 4; ++i) {
+        if (pthread_create(&tids[i - 1], &attr, dexp_rgb2uyvy_worker, &jobs[i]) == 0) spawned[i - 1] = true;
+        else (void)dexp_rgb2uyvy_worker(&jobs[i]);
+    }
+    pthread_attr_destroy(&attr);
+    (void)dexp_rgb2uyvy_worker(&jobs[0]);
+    for (int i = 1; i < 4; ++i) if (spawned[i - 1]) pthread_join(tids[i - 1], NULL);
+    const uint8_t *last_row = out_uyvy_1088 + 1079u * 1920u * 2u;
+    for (int y = 1080; y < 1088; ++y) {
+        memcpy(out_uyvy_1088 + (size_t)y * 1920u * 2u, last_row, 1920u * 2u);
+    }
+}
+
+static void *dexp_blend_uyvy_worker(void *arg)
+{
+    const dexp_uyvy_job_t *j = (const dexp_uyvy_job_t *)arg;
+    const size_t stride = (size_t)j->w * 2u;
+    const zvp_dexp_blend_t mode = j->mode;
+    if (mode == ZVP_DEXP_BLEND_AVERAGE) {
+        for (int y = j->y0; y < j->y1; ++y) {
+            uint8_t *dp = j->dst + (size_t)y * stride;
+            const uint8_t *sp = j->src + (size_t)y * stride;
+            for (size_t i = 0u; i < stride; ++i) {
+                dp[i] = (uint8_t)(((uint32_t)dp[i] + (uint32_t)sp[i] + 1u) >> 1);
+            }
+        }
+        return NULL;
+    }
+    if (mode == ZVP_DEXP_BLEND_WEIGHTED) {
+        for (int y = j->y0; y < j->y1; ++y) {
+            uint8_t *dp = j->dst + (size_t)y * stride;
+            const uint8_t *sp = j->src + (size_t)y * stride;
+            for (size_t i = 0u; i < stride; ++i) {
+                dp[i] = (uint8_t)(((uint32_t)dp[i] * 166u + (uint32_t)sp[i] * 90u + 128u) >> 8);
+            }
+        }
+        return NULL;
+    }
+    /* Screen / Lighten / Multiply：2 像素局部 BT.601 Full-Range 精确 RGB 混合 */
+    for (int y = j->y0; y < j->y1; ++y) {
+        uint8_t *dp = j->dst + (size_t)y * stride;
+        const uint8_t *sp = j->src + (size_t)y * stride;
+        for (int x = 0; x < j->w; x += 2) {
+            int acb = (int)dp[0] - 128, ay0 = (int)dp[1], acr = (int)dp[2] - 128, ay1 = (int)dp[3];
+            int bcb = (int)sp[0] - 128, by0 = (int)sp[1], bcr = (int)sp[2] - 128, by1 = (int)sp[3];
+            int ard = (359 * acr + 128) >> 8, agd = (88 * acb + 183 * acr + 128) >> 8, abd = (454 * acb + 128) >> 8;
+            int brd = (359 * bcr + 128) >> 8, bgd = (88 * bcb + 183 * bcr + 128) >> 8, bbd = (454 * bcb + 128) >> 8;
+
+            uint8_t r0 = zvp_dexp_blend_channel(dexp_u8(ay0 + ard), dexp_u8(by0 + brd), mode);
+            uint8_t g0 = zvp_dexp_blend_channel(dexp_u8(ay0 - agd), dexp_u8(by0 - bgd), mode);
+            uint8_t b0 = zvp_dexp_blend_channel(dexp_u8(ay0 + abd), dexp_u8(by0 + bbd), mode);
+            uint8_t r1 = zvp_dexp_blend_channel(dexp_u8(ay1 + ard), dexp_u8(by1 + brd), mode);
+            uint8_t g1 = zvp_dexp_blend_channel(dexp_u8(ay1 - agd), dexp_u8(by1 - bgd), mode);
+            uint8_t b1 = zvp_dexp_blend_channel(dexp_u8(ay1 + abd), dexp_u8(by1 + bbd), mode);
+
+            int oy0 = (19595 * r0 + 38470 * g0 + 7471 * b0 + 32768) >> 16;
+            int oy1 = (19595 * r1 + 38470 * g1 + 7471 * b1 + 32768) >> 16;
+            int rm = ((int)r0 + (int)r1 + 1) >> 1;
+            int gm = ((int)g0 + (int)g1 + 1) >> 1;
+            int bm = ((int)b0 + (int)b1 + 1) >> 1;
+            int ocb = ((-11056 * rm - 21712 * gm + 32768 * bm + 32768) >> 16) + 128;
+            int ocr = (( 32768 * rm - 27440 * gm -  5328 * bm + 32768) >> 16) + 128;
+            dp[0] = dexp_u8(ocb);
+            dp[1] = dexp_u8(oy0);
+            dp[2] = dexp_u8(ocr);
+            dp[3] = dexp_u8(oy1);
+            dp += 4;
+            sp += 4;
+        }
+    }
+    return NULL;
+}
+
+void zvp_dexp_blend_uyvy_inplace(uint8_t *dst_uyvy, const uint8_t *src_uyvy,
+                                 int w, int h, zvp_dexp_blend_t mode)
+{
+    if (!dst_uyvy || !src_uyvy || w <= 0 || (w & 1) != 0 || h <= 0) return;
+    if (mode >= ZVP_DEXP_BLEND_COUNT) mode = ZVP_DEXP_BLEND_SCREEN;
+    if (h < 128 || w < 320) {
+        dexp_uyvy_job_t j = { src_uyvy, dst_uyvy, w, 0, h, mode };
+        (void)dexp_blend_uyvy_worker(&j);
+        return;
+    }
+    dexp_uyvy_job_t jobs[4];
+    pthread_t tids[3];
+    bool spawned[3] = { false, false, false };
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    (void)pthread_attr_setstacksize(&attr, 65536u);
+    for (int i = 0; i < 4; ++i) {
+        jobs[i].src = src_uyvy; jobs[i].dst = dst_uyvy; jobs[i].w = w;
+        jobs[i].y0 = (i * h) / 4; jobs[i].y1 = ((i + 1) * h) / 4;
+        jobs[i].mode = mode;
+    }
+    for (int i = 1; i < 4; ++i) {
+        if (pthread_create(&tids[i - 1], &attr, dexp_blend_uyvy_worker, &jobs[i]) == 0) spawned[i - 1] = true;
+        else (void)dexp_blend_uyvy_worker(&jobs[i]);
+    }
+    pthread_attr_destroy(&attr);
+    (void)dexp_blend_uyvy_worker(&jobs[0]);
+    for (int i = 1; i < 4; ++i) if (spawned[i - 1]) pthread_join(tids[i - 1], NULL);
+}
+
+/* ============================================================================
+ * 12. 机内合成预览台：8 槽 LRU 缩略图缓存 + 加载 + 实时合成渲染 RGB565
+ * ========================================================================== */
+
+#define DEXP_PREV_CACHE_SLOTS 8u
+typedef struct dexp_prev_cache_entry {
+    char     path[ZVP_DEXP_PATH_MAX];
+    uint8_t *rgb;
+    int      w;
+    int      h;
+    uint8_t  orient;
+    uint32_t stamp;
+} dexp_prev_cache_entry_t;
+
+static dexp_prev_cache_entry_t s_dexp_pcache[DEXP_PREV_CACHE_SLOTS];
+static uint32_t                s_dexp_pcache_clock = 0u;
+
+void zvp_dexp_preview_clear_cache(void)
+{
+    for (unsigned i = 0u; i < DEXP_PREV_CACHE_SLOTS; ++i) {
+        free(s_dexp_pcache[i].rgb);
+        memset(&s_dexp_pcache[i], 0, sizeof(s_dexp_pcache[i]));
+    }
+    s_dexp_pcache_clock = 0u;
+}
+
+static bool dexp_pcache_get(const char *path, int max_w, int max_h,
+                            uint8_t **out_rgb, int *out_w, int *out_h, uint8_t *out_orient)
+{
+    for (unsigned i = 0u; i < DEXP_PREV_CACHE_SLOTS; ++i) {
+        dexp_prev_cache_entry_t *e = &s_dexp_pcache[i];
+        if (!e->rgb || strcmp(e->path, path) != 0) continue;
+        if (e->w > max_w || e->h > max_h) continue;
+        size_t bytes = (size_t)e->w * (size_t)e->h * 3u;
+        uint8_t *cp = (uint8_t *)malloc(bytes);
+        if (!cp) return false;
+        memcpy(cp, e->rgb, bytes);
+        e->stamp = ++s_dexp_pcache_clock;
+        *out_rgb = cp;
+        *out_w = e->w;
+        *out_h = e->h;
+        if (out_orient) *out_orient = e->orient;
+        return true;
+    }
+    return false;
+}
+
+static void dexp_pcache_put(const char *path, const uint8_t *rgb, int w, int h, uint8_t orient)
+{
+    if (!path || !path[0] || !rgb || w <= 0 || h <= 0) return;
+    unsigned victim = 0u;
+    uint32_t oldest = UINT32_MAX;
+    for (unsigned i = 0u; i < DEXP_PREV_CACHE_SLOTS; ++i) {
+        if (s_dexp_pcache[i].rgb && strcmp(s_dexp_pcache[i].path, path) == 0) {
+            victim = i;
+            break;
+        }
+        if (!s_dexp_pcache[i].rgb) {
+            victim = i;
+            break;
+        }
+        if (s_dexp_pcache[i].stamp < oldest) {
+            oldest = s_dexp_pcache[i].stamp;
+            victim = i;
+        }
+    }
+    size_t bytes = (size_t)w * (size_t)h * 3u;
+    uint8_t *cp = (uint8_t *)malloc(bytes);
+    if (!cp) return;
+    memcpy(cp, rgb, bytes);
+    dexp_prev_cache_entry_t *e = &s_dexp_pcache[victim];
+    free(e->rgb);
+    e->rgb = cp;
+    snprintf(e->path, sizeof(e->path), "%s", path);
+    e->w = w;
+    e->h = h;
+    e->orient = orient;
+    e->stamp = ++s_dexp_pcache_clock;
+}
+
+int zvp_dexp_list_jpgs(zvp_dexp_ctx_t *ctx, char (*out_paths)[ZVP_DEXP_PATH_MAX], int max_cnt)
+{
+    if (!ctx || !ctx->ops.list_jpgs || !out_paths || max_cnt <= 0) return 0;
+    return ctx->ops.list_jpgs(out_paths, max_cnt);
+}
+
+static uint8_t *dexp_scale_orient_rgb(const uint8_t *src, int sw, int sh,
+                                      uint8_t orient, int max_w, int max_h,
+                                      int *out_dw, int *out_dh)
+{
+    if (orient < 1 || orient > 8) orient = 1;
+    int ow = exif_orient_swaps(orient) ? sh : sw;
+    int oh = exif_orient_swaps(orient) ? sw : sh;
+    int dw = 0, dh = 0, ox = 0, oy = 0;
+    calc_fit_rect(ow, oh, max_w, max_h, &dw, &dh, &ox, &oy);
+    (void)ox; (void)oy;
+    uint8_t *dst = (uint8_t *)malloc((size_t)dw * (size_t)dh * 3u);
+    if (!dst) return NULL;
+    if (orient == 1 && dw == sw && dh == sh) {
+        memcpy(dst, src, (size_t)dw * (size_t)dh * 3u);
+    } else {
+        /* 精确 Area/Box 平均缩小（消除最近邻摩尔纹与锯齿） */
+        for (int dy = 0; dy < dh; ++dy) {
+            int oy0 = (int)(((int64_t)dy * oh) / dh);
+            int oy1 = (int)(((int64_t)(dy + 1) * oh) / dh);
+            if (oy1 <= oy0) oy1 = oy0 + 1;
+            if (oy1 > oh) oy1 = oh;
+            uint8_t *drow = dst + (size_t)dy * (size_t)dw * 3u;
+            for (int dx = 0; dx < dw; ++dx) {
+                int ox0 = (int)(((int64_t)dx * ow) / dw);
+                int ox1 = (int)(((int64_t)(dx + 1) * ow) / dw);
+                if (ox1 <= ox0) ox1 = ox0 + 1;
+                if (ox1 > ow) ox1 = ow;
+                uint32_t sr = 0u, sg = 0u, sb = 0u, cnt = 0u;
+                for (int oy_i = oy0; oy_i < oy1; ++oy_i) {
+                    for (int ox_i = ox0; ox_i < ox1; ++ox_i) {
+                        int sx = 0, sy = 0;
+                        orient_inverse(orient, sw, sh, ox_i, oy_i, &sx, &sy);
+                        if (sx < 0) sx = 0; else if (sx >= sw) sx = sw - 1;
+                        if (sy < 0) sy = 0; else if (sy >= sh) sy = sh - 1;
+                        const uint8_t *sp = src + ((size_t)sy * (size_t)sw + (size_t)sx) * 3u;
+                        sr += sp[0]; sg += sp[1]; sb += sp[2];
+                        cnt++;
+                    }
+                }
+                drow[0] = (uint8_t)((sr + (cnt >> 1)) / cnt);
+                drow[1] = (uint8_t)((sg + (cnt >> 1)) / cnt);
+                drow[2] = (uint8_t)((sb + (cnt >> 1)) / cnt);
+                drow += 3;
+            }
+        }
+    }
+    *out_dw = dw;
+    *out_dh = dh;
+    return dst;
+}
+
+int zvp_dexp_preview_load(zvp_dexp_ctx_t *ctx, const char *path, int max_w, int max_h,
+                          uint8_t **out_rgb, int *out_w, int *out_h, uint8_t *out_orient)
+{
+    if (!ctx || !path || !path[0] || !out_rgb || !out_w || !out_h || max_w <= 0 || max_h <= 0) {
+        return -EINVAL;
+    }
+    *out_rgb = NULL;
+    *out_w = 0;
+    *out_h = 0;
+    if (dexp_pcache_get(path, max_w, max_h, out_rgb, out_w, out_h, out_orient)) {
+        if (ctx->ops.log_msg) {
+            char logb[160];
+            snprintf(logb, sizeof(logb), "[dexp] preview cache hit %s %dx%d (0ms)",
+                     path, *out_w, *out_h);
+            ctx->ops.log_msg(logb);
+        }
+        return 0;
+    }
+    uint64_t t0 = dexp_mono_us();
+    zvp_dexp_jpeg_meta_t meta;
+    int rc = dexp_read_file_meta(ctx, path, &meta);
+    if (rc != 0) return rc;
+
+    uint8_t *raw = NULL;
+    int rw = 0, rh = 0;
+    int used_hw = 0;
+    int hw_tw = (max_w >= 640 && max_h >= 360) ? 640 : 480;
+    int hw_th = (max_w >= 640 && max_h >= 360) ? 360 : 270;
+    if (meta.has_preview && meta.preview_len > 0u && meta.preview_len <= 2u * 1024u * 1024u) {
+        uint8_t *prev = (uint8_t *)dexp_alloc(ctx, meta.preview_len);
+        if (prev) {
+            size_t got = 0u;
+            if (ctx->ops.read_sd_range(path, meta.preview_offset, prev, meta.preview_len, &got) == 0 &&
+                got == meta.preview_len) {
+                if (ctx->ops.hw_decode_jpg_rgb &&
+                    meta.preview_w == 1920u && meta.preview_h == 1080u &&
+                    got > 4096u && got <= 0x0fff00u &&
+                    ctx->ops.hw_decode_jpg_rgb(prev, got, hw_tw, hw_th, &raw, &rw, &rh) == 0 &&
+                    raw && rw > 0 && rh > 0) {
+                    used_hw = 1;
+                } else {
+                    int sc = 0;
+                    while (sc < 3 && (((int)meta.preview_w >> sc) > max_w * 2 ||
+                                      ((int)meta.preview_h >> sc) > max_h * 2)) {
+                        sc++;
+                    }
+                    (void)zvp_dexp_decode_jpeg_rgb(prev, got, sc, &raw, &rw, &rh);
+                }
+            }
+            dexp_free(ctx, prev);
+        }
+    } else if (!meta.has_preview && ctx->ops.hw_decode_jpg_rgb &&
+               meta.width == 1920u && meta.height == 1080u) {
+        /* 合成成片（ZVP/DOUBLE/DE_xxxx.JPG）无内嵌 MPF，直接整块读主图走 BIONZ X 硬解 */
+        const size_t cap = 0x0fff00u;
+        uint8_t *mbuf = (uint8_t *)dexp_alloc(ctx, cap);
+        if (mbuf) {
+            size_t got = 0u;
+            if (ctx->ops.read_sd_range(path, 0u, mbuf, cap, &got) == 0 &&
+                got > 4096u && got < cap) {
+                if (ctx->ops.hw_decode_jpg_rgb(mbuf, got, hw_tw, hw_th, &raw, &rw, &rh) == 0 &&
+                    raw && rw > 0 && rh > 0) {
+                    used_hw = 1;
+                }
+            }
+            dexp_free(ctx, mbuf);
+        }
+    }
+    if (!raw) {
+        int sc = 0;
+        while (sc < 3 && (((int)meta.width >> sc) > max_w * 2 ||
+                          ((int)meta.height >> sc) > max_h * 2)) {
+            sc++;
+        }
+        size_t off = meta.has_preview ? meta.preview_offset : 0u;
+        size_t lim = meta.has_preview ? meta.preview_len : 0u;
+        if (dexp_stream_decode_rgb(ctx, path, off, lim, sc, &raw, &rw, &rh) != 0) {
+            return -EIO;
+        }
+    }
+
+    int dw = 0, dh = 0;
+    uint8_t *scaled = dexp_scale_orient_rgb(raw, rw, rh, meta.orientation, max_w, max_h, &dw, &dh);
+    dexp_free(ctx, raw);
+    if (!scaled) return -ENOMEM;
+
+    dexp_pcache_put(path, scaled, dw, dh, meta.orientation);
+    *out_rgb = scaled;
+    *out_w = dw;
+    *out_h = dh;
+    if (out_orient) *out_orient = meta.orientation;
+    if (ctx->ops.log_msg) {
+        char logb[200];
+        if (used_hw) {
+            snprintf(logb, sizeof(logb), "[dexp] preview load %s %dx%d (%ums) hw=1",
+                     path, dw, dh, (unsigned)dexp_us_to_ms(t0, dexp_mono_us()));
+        } else {
+            snprintf(logb, sizeof(logb), "[dexp] preview load %s %dx%d (%ums) hw=0 main=%ux%u prev=%ux%u plen=%zu",
+                     path, dw, dh, (unsigned)dexp_us_to_ms(t0, dexp_mono_us()),
+                     (unsigned)meta.width, (unsigned)meta.height,
+                     (unsigned)meta.preview_w, (unsigned)meta.preview_h,
+                     meta.preview_len);
+        }
+        ctx->ops.log_msg(logb);
+    }
+    return 0;
+}
+
+static inline uint16_t dexp_pack_rgb565_dither(int r, int g, int b, int d)
+{
+    int rd = (r > 8 && r < 247) ? (r + d) : r;
+    int gd = (g > 8 && g < 247) ? (g + d) : g;
+    int bd = (b > 8 && b < 247) ? (b + d) : b;
+    if (rd < 0) rd = 0; else if (rd > 255) rd = 255;
+    if (gd < 0) gd = 0; else if (gd > 255) gd = 255;
+    if (bd < 0) bd = 0; else if (bd > 255) bd = 255;
+    return pack_rgb565((uint8_t)rd, (uint8_t)gd, (uint8_t)bd);
+}
+
+void zvp_dexp_preview_render_rgb565(const uint8_t *a_rgb, int aw, int ah,
+                                    const uint8_t *b_rgb, int bw, int bh,
+                                    zvp_dexp_blend_t mode, int view_mode,
+                                    uint16_t *out_565)
+{
+    if (!a_rgb || aw <= 0 || ah <= 0 || !out_565) return;
+    if (mode >= ZVP_DEXP_BLEND_COUNT) mode = ZVP_DEXP_BLEND_SCREEN;
+    /* 4x4 Bayer 有序抖动：消除相机 RGBA4444 画布 16 阶色带纹（仅作用于预览显示，不影响保存 JPG） */
+    static const int8_t k_bayer4[4][4] = {
+        { -8,  0, -6,  2 },
+        {  4, -4,  6, -2 },
+        { -5,  3, -7,  1 },
+        {  7, -1,  5, -3 },
+    };
+    if (!b_rgb || bw <= 0 || bh <= 0) {
+        for (int y = 0; y < ah; ++y) {
+            const int8_t *brow = k_bayer4[y & 3];
+            const uint8_t *ra = a_rgb + (size_t)y * (size_t)aw * 3u;
+            uint16_t *out = out_565 + (size_t)y * (size_t)aw;
+            for (int x = 0; x < aw; ++x) {
+                const uint8_t *pa = ra + (size_t)x * 3u;
+                out[x] = dexp_pack_rgb565_dither(pa[0], pa[1], pa[2], (int)brow[x & 3]);
+            }
+        }
+        return;
+    }
+    int split_x = (view_mode == 3) ? (aw / 2) : -1;
+    for (int y = 0; y < ah; ++y) {
+        const int8_t *brow = k_bayer4[y & 3];
+        const uint8_t *ra = a_rgb + (size_t)y * (size_t)aw * 3u;
+        int by = (ah == bh) ? y
+                            : ((ah > 1) ? (int)(((int64_t)y * (int64_t)(bh - 1)) / (int64_t)(ah - 1)) : 0);
+        if (by >= bh) by = bh - 1;
+        const uint8_t *rb = b_rgb + (size_t)by * (size_t)bw * 3u;
+        uint16_t *out = out_565 + (size_t)y * (size_t)aw;
+        for (int x = 0; x < aw; ++x) {
+            int d = (int)brow[x & 3];
+            const uint8_t *pa = ra + (size_t)x * 3u;
+            if (view_mode == 1 || (view_mode == 3 && x < split_x)) {
+                out[x] = dexp_pack_rgb565_dither(pa[0], pa[1], pa[2], d);
+            } else {
+                int bx = (aw == bw) ? x
+                                    : ((aw > 1) ? (int)(((int64_t)x * (int64_t)(bw - 1)) / (int64_t)(aw - 1)) : 0);
+                if (bx >= bw) bx = bw - 1;
+                const uint8_t *pb = rb + (size_t)bx * 3u;
+                if (view_mode == 2) {
+                    out[x] = dexp_pack_rgb565_dither(pb[0], pb[1], pb[2], d);
+                } else if (view_mode == 3 && x == split_x) {
+                    out[x] = 0xFFFFu; /* 分屏中线 */
+                } else {
+                    uint8_t r = zvp_dexp_blend_channel(pa[0], pb[0], mode);
+                    uint8_t g = zvp_dexp_blend_channel(pa[1], pb[1], mode);
+                    uint8_t b = zvp_dexp_blend_channel(pa[2], pb[2], mode);
+                    out[x] = dexp_pack_rgb565_dither(r, g, b, d);
+                }
+            }
+        }
+    }
 }

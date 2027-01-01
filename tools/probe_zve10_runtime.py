@@ -93,14 +93,16 @@ REMOTE_LOG_PATHS = (
     "/tmp/zvp_w0.log",
 )
 
-# 历史旧路径上的插件二进制
+# 历史旧路径上的插件二进制与旧备份
 REMOTE_LEGACY_SO_PATHS = (
     "/tmp/libzve10plugin.so",
     "/tmp/zve10plugin.so",
     "/log/zve10plugin.so",
+    "/log/libzve10plugin.so.bak",
+    "/tmp/libzve10plugin.so.bak",
 )
 
-# 历史中转与未完成原子写入残留通配符
+# 历史中转、旧调试日志与未完成原子写入残留通配符
 REMOTE_STALE_GLOBS = (
     "/tmp/jiritsu/_zvp_stage_*",
     "/tmp/jiritsu/_zvp_pull_*",
@@ -108,6 +110,8 @@ REMOTE_STALE_GLOBS = (
     "/tmp/.*.zvp_tmp_*",
     "/log/*.zvp_tmp_*",
     "/tmp/*.zvp_tmp_*",
+    "/log/zvp_*.log",
+    "/tmp/zvp_*.log",
 )
 
 # 插件私有持久化配置文件与开关标记（均位于 /tmp 或 /setting，原厂出厂复位不会自动清除）

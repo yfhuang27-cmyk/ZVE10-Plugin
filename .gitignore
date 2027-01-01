@@ -3,12 +3,7 @@ build-host/
 build-host-en/
 build-host-wsl/
 build-arm/
-build-arm-en/
-build-arm-vi/
-build-arm-ja/
-build-arm-th/
-build-arm-id/
-build-arm-tw/
+build-arm-*/
 build-release/
 build-tmp-*/
 build-looks/
@@ -29,6 +24,8 @@ __pycache__/
 *$py.class
 
 # Temporary & editor files
+.env
+.pytest_cache/
 *.log
 *.tmp
 *.bak

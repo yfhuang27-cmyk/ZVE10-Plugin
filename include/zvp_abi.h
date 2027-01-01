@@ -110,6 +110,7 @@ typedef struct zvp_infra_input_event {
 #define ZVP_KEY_FN                   0x15010100u /* KEY_TACT_FN    (0x7095) Fn 功能键 */
 #define ZVP_KEY_C1_DEFAULT           0x150102A0u /* 实机 C1 主事件码 */
 #define ZVP_KEY_C1_DEFOCUS_AUX       0x15010310u /* 实机 C1 伴生散焦功能码 */
+#define ZVP_KEY_MOVIE                0x150104C0u /* 机顶独立 MOVIE 录制键（仅作 Fn 联动组合键时由输入层拦截，绝不改写原厂槽位） */
 
 /* 实机日志 + viewUnified2.so (0xc2c850..0xc2d1bc) 确认的变焦拨杆及各自定义目标按键码 */
 #define ZVP_KEY_AF_MF                0x15010110u /* KEY_TACT_AF_MF (0x7091) */

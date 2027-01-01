@@ -48,10 +48,13 @@ option(ZVP_FEAT_ZOOM_LEVER "启用变焦拨杆 W/T 重映射与虚拟模式拨�
 option(ZVP_FEAT_WIFI5G "启用中国区 5GHz Wi-Fi 解锁模块" ON)
 option(ZVP_FEAT_FILE_SHARE "启用无线文件共享模块 (HTTP 扫码相册 / FTP 推图)" ON)
 option(ZVP_FEAT_VIDEO_META "启用录像元数据 Sidecar JSON 输出 (依赖 ZVP_FEAT_ZOOM_LEVER)" ON)
+option(ZVP_FEAT_LIVE_PHOTO "启用实况照片封装与静态封面预览" ON)
+option(ZVP_FEAT_RACK_FOCUS "启用 A-B 自动拉焦浮窗与工具页入口 (依赖 ZVP_FEAT_ZOOM_LEVER)" ON)
 option(ZVP_FEAT_FILTER_LOG "启用拍照滤镜记录模块 (记录 DSC 文件名与滤镜映射)" ON)
 option(ZVP_FEAT_REC_LOCK "启用录像自动锁定 AWB/AE 与手动 AWB 锁定模块" ON)
 option(ZVP_FEAT_CRAW "启用 2K/HD 30P 硬件 cRAW 与 USB 外录模块" OFF)
 option(ZVP_FEAT_WIFI_SHELL "启用 Wi-Fi Debug Shell 无线调试服务 (TCP 9023)" OFF)
+option(ZVP_FEAT_BEAUTY_PROBE "启用人像美颜/柔肤只读探针与实验覆盖" ON)
 
 set(ZVP_LANG_COUNT 0)
 foreach(_l IN ITEMS ZVP_LANG_EN ZVP_LANG_VI ZVP_LANG_JA ZVP_LANG_TH ZVP_LANG_ID ZVP_LANG_TW)
@@ -85,10 +88,13 @@ set(ZVP_ALL_FEATURES
     WIFI5G
     FILE_SHARE
     VIDEO_META
+    LIVE_PHOTO
+    RACK_FOCUS
     FILTER_LOG
     REC_LOCK
     CRAW
     WIFI_SHELL
+    BEAUTY_PROBE
 )
 
 if(ZVP_PROFILE_UPPER STREQUAL "LITE")
@@ -141,6 +147,17 @@ if(NOT ZVP_EFF_FEAT_ZOOM_LEVER AND ZVP_EFF_FEAT_VIDEO_META)
     message(STATUS "[ZVP] ZVP_FEAT_ZOOM_LEVER=OFF -> 自动关闭 ZVP_FEAT_VIDEO_META (依赖 PP/WB/拍摄状态读取)")
     set(ZVP_EFF_FEAT_VIDEO_META OFF)
 endif()
+if(NOT ZVP_EFF_FEAT_ZOOM_LEVER AND ZVP_EFF_FEAT_RACK_FOCUS)
+    message(STATUS "[ZVP] ZVP_FEAT_ZOOM_LEVER=OFF -> 自动关闭 ZVP_FEAT_RACK_FOCUS (依赖变焦拨杆 MF 调焦驱动)")
+    set(ZVP_EFF_FEAT_RACK_FOCUS OFF)
+endif()
+
+# 公共图像编解码层（JPEG 元数据/EXIF/tjpgd 软解/软编/RGB565 抖动渲染/目录列图）：
+# 只要启用双重曝光、人像美颜或实况照片之一即自动引入，三者彼此完全独立。
+set(ZVP_NEED_IMG_CODEC OFF)
+if(ZVP_EFF_FEAT_DOUBLE_EXP OR ZVP_EFF_FEAT_BEAUTY_PROBE OR ZVP_EFF_FEAT_LIVE_PHOTO)
+    set(ZVP_NEED_IMG_CODEC ON)
+endif()
 
 set(ZVP_FEAT_DEFS "")
 set(ZVP_ENABLED_FEAT_LIST "")
@@ -154,6 +171,11 @@ foreach(_f IN LISTS ZVP_ALL_FEATURES)
         list(APPEND ZVP_DISABLED_FEAT_LIST "${_f}")
     endif()
 endforeach()
+if(ZVP_NEED_IMG_CODEC)
+    list(APPEND ZVP_FEAT_DEFS "ZVP_NEED_IMG_CODEC=1")
+else()
+    list(APPEND ZVP_FEAT_DEFS "ZVP_NEED_IMG_CODEC=0")
+endif()
 message(STATUS "[ZVP] Profile=${ZVP_PROFILE_UPPER} Enabled=[${ZVP_ENABLED_FEAT_LIST}] Disabled=[${ZVP_DISABLED_FEAT_LIST}]")
 
 # 复用 third_party/lvgl/src/libs/tjpgd（ChaN TJpgDec）：
@@ -161,7 +183,7 @@ message(STATUS "[ZVP] Profile=${ZVP_PROFILE_UPPER} Enabled=[${ZVP_ENABLED_FEAT_L
 set(ZVP_TJPGD_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/lvgl/src/libs/tjpgd")
 set(ZVP_TJPGD_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/zvp_tjpgd")
 set(ZVP_TJPGD_SOURCES "")
-if(ZVP_EFF_FEAT_DOUBLE_EXP OR ZVP_EFF_FEAT_POSE_GUIDE)
+if(ZVP_NEED_IMG_CODEC OR ZVP_EFF_FEAT_POSE_GUIDE)
     file(MAKE_DIRECTORY "${ZVP_TJPGD_GEN_DIR}")
     configure_file("${ZVP_TJPGD_SRC_DIR}/tjpgd.c" "${ZVP_TJPGD_GEN_DIR}/tjpgd.c" COPYONLY)
     file(READ "${ZVP_TJPGD_SRC_DIR}/tjpgd.h" ZVP_TJPGD_H_RAW)
@@ -169,6 +191,8 @@ if(ZVP_EFF_FEAT_DOUBLE_EXP OR ZVP_EFF_FEAT_POSE_GUIDE)
     file(WRITE "${ZVP_TJPGD_GEN_DIR}/tjpgd.h" "${ZVP_TJPGD_H_OUT}")
     file(READ "${ZVP_TJPGD_SRC_DIR}/tjpgdcnf.h" ZVP_TJPGD_CNF_RAW)
     string(REPLACE "#define JD_USE_SCALE    0" "#define JD_USE_SCALE    1" ZVP_TJPGD_CNF_OUT "${ZVP_TJPGD_CNF_RAW}")
+    string(REPLACE "#define JD_SZBUF        512" "#define JD_SZBUF        4096" ZVP_TJPGD_CNF_OUT "${ZVP_TJPGD_CNF_OUT}")
+    string(REPLACE "#define JD_FASTDECODE   1" "#define JD_FASTDECODE   2" ZVP_TJPGD_CNF_OUT "${ZVP_TJPGD_CNF_OUT}")
     file(WRITE "${ZVP_TJPGD_GEN_DIR}/tjpgdcnf.h" "${ZVP_TJPGD_CNF_OUT}")
     set(ZVP_TJPGD_SOURCES "${ZVP_TJPGD_GEN_DIR}/tjpgd.c")
 endif()
@@ -251,6 +275,7 @@ set(ZVP_LOGIC_SOURCES
     src/zvp_gate.c
     src/zvp_recovery.c
     src/zvp_input_hook.c
+    src/zvp_key_remap.c
 )
 if(ZVP_EFF_FEAT_WIFI5G)
     list(APPEND ZVP_LOGIC_SOURCES src/zvp_wifi5g.c)
@@ -291,7 +316,7 @@ endif()
 if(ZVP_EFF_FEAT_FILM_BRACKET)
     list(APPEND ZVP_LOGIC_SOURCES src/zvp_film_bracket.c)
 endif()
-if(ZVP_EFF_FEAT_DOUBLE_EXP)
+if(ZVP_NEED_IMG_CODEC)
     list(APPEND ZVP_LOGIC_SOURCES src/zvp_double_exp.c)
 endif()
 if(ZVP_EFF_FEAT_POSE_GUIDE)
@@ -312,6 +337,12 @@ if(ZVP_EFF_FEAT_CRAW)
 endif()
 if(ZVP_EFF_FEAT_WIFI_SHELL)
     list(APPEND ZVP_LOGIC_SOURCES src/zvp_wifi_shell.c)
+endif()
+if(ZVP_EFF_FEAT_BEAUTY_PROBE)
+    list(APPEND ZVP_LOGIC_SOURCES
+        src/zvp_beauty_probe.c
+        src/zvp_portrait_beauty.c
+    )
 endif()
 if(ZVP_TJPGD_SOURCES)
     list(APPEND ZVP_LOGIC_SOURCES ${ZVP_TJPGD_SOURCES})
@@ -427,6 +458,9 @@ if(NOT ZVP_BUILD_HOST_TESTS)
     if(ZVP_EFF_FEAT_PB_FOCUS)
         list(APPEND ZVP_ASM_FEATURE_SOURCES src/zvp_e49750_trampoline.S)
     endif()
+    if(ZVP_EFF_FEAT_BEAUTY_PROBE)
+        list(APPEND ZVP_ASM_FEATURE_SOURCES src/zvp_beauty_trampoline.S)
+    endif()
 
     set(ZVP_DIAL_FEATURE_SOURCES "")
     if(ZVP_EFF_FEAT_ZOOM_LEVER)
@@ -440,10 +474,13 @@ if(NOT ZVP_BUILD_HOST_TESTS)
     if(ZVP_EFF_FEAT_COLOR_CAL OR ZVP_EFF_FEAT_ASPECT OR ZVP_EFF_FEAT_POSE_GUIDE OR ZVP_EFF_FEAT_PALETTE OR ZVP_EFF_FEAT_PB_FOCUS)
         list(APPEND ZVP_UI_FEATURE_SOURCES src/ui/page_color_cal.c)
     endif()
-    if(ZVP_EFF_FEAT_HIRES OR ZVP_EFF_FEAT_SAFETY_SHUTTER OR ZVP_EFF_FEAT_VIDEO_META OR ZVP_EFF_FEAT_FILTER_LOG OR ZVP_EFF_FEAT_REC_LOCK OR ZVP_EFF_RAW14_PATCH OR ZVP_EFF_AWB_PATCH)
+    if(ZVP_EFF_FEAT_HIRES OR ZVP_EFF_FEAT_SAFETY_SHUTTER OR ZVP_EFF_FEAT_VIDEO_META OR ZVP_EFF_FEAT_FILTER_LOG OR ZVP_EFF_FEAT_REC_LOCK OR ZVP_EFF_RAW14_PATCH OR ZVP_EFF_AWB_PATCH OR ZVP_EFF_FEAT_BEAUTY_PROBE)
         list(APPEND ZVP_UI_FEATURE_SOURCES src/ui/page_hires.c)
     endif()
-    if(ZVP_EFF_FEAT_FOCUS_BRACKET OR ZVP_EFF_FEAT_FILM_BRACKET OR ZVP_EFF_FEAT_DOUBLE_EXP OR ZVP_EFF_FEAT_SOUND OR ZVP_EFF_FEAT_FILE_SHARE)
+    if(ZVP_EFF_FEAT_BEAUTY_PROBE)
+        list(APPEND ZVP_UI_FEATURE_SOURCES src/ui/page_beauty.c)
+    endif()
+    if(ZVP_EFF_FEAT_FOCUS_BRACKET OR ZVP_EFF_FEAT_FILM_BRACKET OR ZVP_EFF_FEAT_DOUBLE_EXP OR ZVP_EFF_FEAT_SOUND OR ZVP_EFF_FEAT_FILE_SHARE OR ZVP_EFF_FEAT_LIVE_PHOTO OR ZVP_EFF_FEAT_RACK_FOCUS)
         list(APPEND ZVP_UI_FEATURE_SOURCES src/ui/page_sound.c)
     endif()
     if(ZVP_EFF_FEAT_ASPECT)
@@ -457,6 +494,9 @@ if(NOT ZVP_BUILD_HOST_TESTS)
     endif()
     if(ZVP_EFF_FEAT_PB_FOCUS)
         list(APPEND ZVP_UI_FEATURE_SOURCES src/ui/overlay_pb_focus.c)
+    endif()
+    if(ZVP_EFF_FEAT_ZOOM_LEVER)
+        list(APPEND ZVP_UI_FEATURE_SOURCES src/ui/overlay_rack_focus.c)
     endif()
     if(ZVP_EFF_FEAT_SAFETY_SHUTTER)
         list(APPEND ZVP_UI_FEATURE_SOURCES src/ui/page_safety.c)
@@ -483,6 +523,14 @@ if(NOT ZVP_BUILD_HOST_TESTS)
         )
     endif()
 
+    set(ZVP_OPTIONAL_CORE_SOURCES "")
+    if(ZVP_EFF_FEAT_VIDEO_META)
+        list(APPEND ZVP_OPTIONAL_CORE_SOURCES src/zvp_video_meta.c)
+    endif()
+    if(ZVP_EFF_FEAT_LIVE_PHOTO)
+        list(APPEND ZVP_OPTIONAL_CORE_SOURCES src/zvp_live_photo.c)
+    endif()
+
     add_library(zve10plugin SHARED
         ${ZVP_LOGIC_SOURCES}
         ${ZVP_DIAL_FEATURE_SOURCES}
@@ -498,6 +546,7 @@ if(NOT ZVP_BUILD_HOST_TESTS)
         src/ui/zvp_ui_widgets.c
         src/ui/zvp_ui_shell.c
         src/ui/page_zoom_lever.c
+        src/ui/page_keymap.c
         src/ui/overlay_status.c
         ${ZVP_UI_FEATURE_SOURCES}
         src/ui/page_settings.c
@@ -506,7 +555,7 @@ if(NOT ZVP_BUILD_HOST_TESTS)
         ${ZVP_RAW14_PATCH_SOURCES}
         ${ZVP_AWB_PATCH_SOURCES}
         src/zvp_modules.c
-        src/zvp_video_meta.c
+        ${ZVP_OPTIONAL_CORE_SOURCES}
         src/zvp_temp.c
         src/zvp_entry.c
     )
@@ -567,6 +616,16 @@ if(NOT ZVP_BUILD_HOST_TESTS)
         -ffunction-sections
         -fdata-sections
     )
+    # 图像编解码与人像美颜热路径单独使用 -O3（显著提速软解/磨皮/软编，不改变画质）
+    if(ZVP_EFF_FEAT_BEAUTY_PROBE)
+        set_source_files_properties(src/zvp_portrait_beauty.c PROPERTIES COMPILE_OPTIONS "-O3")
+    endif()
+    if(ZVP_NEED_IMG_CODEC)
+        set_source_files_properties(src/zvp_double_exp.c PROPERTIES COMPILE_OPTIONS "-O3")
+    endif()
+    if(ZVP_TJPGD_SOURCES)
+        set_source_files_properties(${ZVP_TJPGD_SOURCES} PROPERTIES COMPILE_OPTIONS "-O3")
+    endif()
 
     target_link_options(zve10plugin PRIVATE
         -Wl,--no-as-needed
@@ -586,11 +645,21 @@ endif()
 if(ZVP_BUILD_HOST_TESTS)
     enable_testing()
 
+    add_executable(test_zvp_key_remap
+        tests/test_zvp_key_remap.c
+        src/zvp_key_remap.c
+    )
+    target_include_directories(test_zvp_key_remap PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_definitions(test_zvp_key_remap PRIVATE ZVP_HOST_TEST=1 ${ZVP_FEAT_DEFS})
+    target_compile_options(test_zvp_key_remap PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME zvp_key_remap_tests COMMAND test_zvp_key_remap)
+
     if(ZVP_EFF_FEAT_ZOOM_LEVER)
         add_executable(test_zvp_mode_dial_driver
             tests/test_zvp_mode_dial_driver.c
             ${ZVP_MODE_DIAL_SOURCES}
             src/zvp_input_hook.c
+            src/zvp_key_remap.c
         )
         target_include_directories(test_zvp_mode_dial_driver PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
         target_compile_definitions(test_zvp_mode_dial_driver PRIVATE ZVP_HOST_TEST=1 ${ZVP_FEAT_DEFS})
@@ -602,6 +671,7 @@ if(ZVP_BUILD_HOST_TESTS)
             tests/test_zvp_mode_dial.c
             ${ZVP_MODE_DIAL_SOURCES}
             src/zvp_input_hook.c
+            src/zvp_key_remap.c
         )
         target_include_directories(test_zvp_mode_dial PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
         target_compile_definitions(test_zvp_mode_dial PRIVATE ZVP_HOST_TEST=1 ${ZVP_FEAT_DEFS})
@@ -616,6 +686,7 @@ if(ZVP_BUILD_HOST_TESTS)
             ${ZVP_MODE_DIAL_SOURCES}
             ${ZVP_MODE_DIAL_VIEW_SOURCES}
             src/zvp_input_hook.c
+            src/zvp_key_remap.c
         )
         target_include_directories(zvp_mode_dial_demo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
         target_compile_definitions(zvp_mode_dial_demo PRIVATE ZVP_HOST_TEST=1)
@@ -659,6 +730,52 @@ if(ZVP_BUILD_HOST_TESTS)
     target_compile_options(test_zvp_logic PRIVATE -Wall -Wextra -Werror)
     target_link_libraries(test_zvp_logic PRIVATE m pthread)
     add_test(NAME zvp_logic_tests COMMAND test_zvp_logic)
+
+    if(ZVP_EFF_FEAT_LIVE_PHOTO)
+        add_executable(test_zvp_live_photo
+            tests/test_zvp_live_photo.c
+            src/zvp_live_photo.c
+        )
+        target_include_directories(test_zvp_live_photo PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+        )
+        target_compile_definitions(test_zvp_live_photo PRIVATE
+            ZVP_HOST_TEST=1 ZVP_FEAT_LIVE_PHOTO=1
+        )
+        target_compile_options(test_zvp_live_photo PRIVATE -Wall -Wextra -Werror)
+        target_link_libraries(test_zvp_live_photo PRIVATE pthread)
+        add_test(NAME zvp_live_photo_tests COMMAND test_zvp_live_photo)
+    endif()
+
+    if(ZVP_EFF_FEAT_BEAUTY_PROBE)
+        add_executable(test_zvp_beauty_probe
+            tests/test_zvp_beauty_probe.c
+            src/zvp_beauty_probe.c
+        )
+        target_include_directories(test_zvp_beauty_probe PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+        )
+        target_compile_definitions(test_zvp_beauty_probe PRIVATE ZVP_HOST_TEST=1)
+        target_compile_options(test_zvp_beauty_probe PRIVATE -Wall -Wextra -Werror)
+        add_test(NAME zvp_beauty_probe_tests COMMAND test_zvp_beauty_probe)
+        add_executable(test_zvp_portrait_beauty
+            tests/test_zvp_portrait_beauty.c
+            src/zvp_portrait_beauty.c
+            src/zvp_double_exp.c
+            ${ZVP_TJPGD_SOURCES}
+        )
+        target_include_directories(test_zvp_portrait_beauty PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${ZVP_TJPGD_GEN_DIR}
+        )
+        target_compile_definitions(test_zvp_portrait_beauty PRIVATE
+            ZVP_HOST_TEST=1 ZVP_NEED_IMG_CODEC=1
+        )
+        target_compile_options(test_zvp_portrait_beauty PRIVATE -Wall -Wextra -Werror)
+        target_link_libraries(test_zvp_portrait_beauty PRIVATE m pthread)
+        add_test(NAME zvp_portrait_beauty_tests COMMAND test_zvp_portrait_beauty)
+    endif()
     # The WAV round-trip part of this test opens assets/sounds relative to the cwd.
     set_tests_properties(zvp_logic_tests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 

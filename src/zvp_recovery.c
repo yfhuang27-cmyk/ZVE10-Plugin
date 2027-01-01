@@ -271,13 +271,14 @@ void zvp_zoom_load_bk_from_prefs_fields(uint32_t prefs_version,
     }
 }
 
-int zvp_zoom_sync_slots(const zvp_wifi5g_platform_ops_t *ops,
-                        zvp_zoom_func_t w_func,
-                        zvp_zoom_func_t t_func,
-                        zvp_zoom_bk_state_t *bk_state,
-                        zvp_zoom_before_write_fn before_write_cb,
-                        void *cb_user,
-                        bool *out_prefs_dirty)
+static int zoom_sync_slots_impl(const zvp_wifi5g_platform_ops_t *ops,
+                                zvp_zoom_func_t w_func,
+                                zvp_zoom_func_t t_func,
+                                const zvp_key_remap_cfg_t *keymap,
+                                zvp_zoom_bk_state_t *bk_state,
+                                zvp_zoom_before_write_fn before_write_cb,
+                                void *cb_user,
+                                bool *out_prefs_dirty)
 {
     if (out_prefs_dirty) {
         *out_prefs_dirty = false;
@@ -287,7 +288,7 @@ int zvp_zoom_sync_slots(const zvp_wifi5g_platform_ops_t *ops,
     }
 
     zvp_zoom_slot_plan_t plan;
-    zvp_zoom_build_slot_plan(w_func, t_func, &plan);
+    zvp_zoom_build_slot_plan_keymap(w_func, t_func, keymap, &plan);
 
     uint8_t valid_mask = zoom_valid_slot_mask();
     bk_state->written_mask &= valid_mask;
@@ -367,6 +368,31 @@ int zvp_zoom_sync_slots(const zvp_wifi5g_platform_ops_t *ops,
         *out_prefs_dirty = (captured_new || released_old);
     }
     return err;
+}
+
+int zvp_zoom_sync_slots(const zvp_wifi5g_platform_ops_t *ops,
+                        zvp_zoom_func_t w_func,
+                        zvp_zoom_func_t t_func,
+                        zvp_zoom_bk_state_t *bk_state,
+                        zvp_zoom_before_write_fn before_write_cb,
+                        void *cb_user,
+                        bool *out_prefs_dirty)
+{
+    return zoom_sync_slots_impl(ops, w_func, t_func, NULL, bk_state,
+                                before_write_cb, cb_user, out_prefs_dirty);
+}
+
+int zvp_zoom_sync_slots_keymap(const zvp_wifi5g_platform_ops_t *ops,
+                               zvp_zoom_func_t w_func,
+                               zvp_zoom_func_t t_func,
+                               const zvp_key_remap_cfg_t *keymap,
+                               zvp_zoom_bk_state_t *bk_state,
+                               zvp_zoom_before_write_fn before_write_cb,
+                               void *cb_user,
+                               bool *out_prefs_dirty)
+{
+    return zoom_sync_slots_impl(ops, w_func, t_func, keymap, bk_state,
+                                before_write_cb, cb_user, out_prefs_dirty);
 }
 
 #define ZVP_BOOT_GUARD_MAGIC   0x5A564247u

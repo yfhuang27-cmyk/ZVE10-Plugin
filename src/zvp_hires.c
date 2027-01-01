@@ -234,7 +234,8 @@ static bool hires_describe_mode(zvp_hires_mode_t mode, hires_mode_desc_t *out)
         /* HD_10B_422_50 */ { true,  false, true,  true,  0u },
         /* HD_10B_422_100 */{ true,  false, true,  true,  1u },
         /* HD_10B_422_150 */{ true,  false, true,  true,  2u },
-        /* HD_10B_422_200 */{ true,  false, true,  true,  3u }
+        /* HD_10B_422_200 */{ true,  false, true,  true,  3u },
+        /* 49K_4K_200M */   { false, true,  false, false, 3u }
     };
     if ((uint32_t)mode >= ZVP_HIRES_MODE_COUNT) {
         return false;
@@ -478,10 +479,10 @@ static const uint8_t *hires_want_bytes(const zvp_hires_site_t *s,
         return s->stock;
     }
 
-    /* 4.9K -> 4K 150M: 改写 4K rows 0/1/4 (29.97p/25p/23.98p) 码率位点 7/8/9/27/30，其余保留原厂 */
+    /* 4.9K -> 4K 150M / 200M: 改写 4K rows 0/1/4 (29.97p/25p/23.98p) 码率位点 7/8/9/27/30，其余保留原厂 */
     if (!d.is_hd && d.is_4k_out) {
         if (idx == 7u || idx == 8u || idx == 9u) {
-            return s->patched;
+            return hires_row0_rate_want(idx, d.tier, s);
         }
         if (hires_site_is_4k_extra_rate20(idx)) {
             return k_rate20_tiers[d.tier];
@@ -559,7 +560,8 @@ static void hires_format_status(zvp_hires_ctx_t *ctx, zvp_hires_mode_t mode)
     static const char *const k_rate_s[4] = { "50M", "100M", "150M", "200M" };
     if (!d.is_hd && d.is_4k_out) {
         snprintf(ctx->status_msg, sizeof(ctx->status_msg),
-                 ZVP_TR("已开启 4K 8bit 420 150M (5/%u)", "Active 4K 8bit 420 150M (5/%u)", "Bật 4K 8b 420 150M (5/%u)", "有効 4K 8bit 420 150M (5/%u)", "เปิด 4K 8bit 420 150M (5/%u)", "Aktif 4K 8bit 420 150M (5/%u)", "已開啟 4K 8bit 420 150M (5/%u)"),
+                 ZVP_TR("已开启 4K 8bit 420 %uM (5/%u)", "Active 4K 8bit 420 %uM (5/%u)", "Bật 4K 8b 420 %uM (5/%u)", "有効 4K 8bit 420 %uM (5/%u)", "เปิด 4K 8bit 420 %uM (5/%u)", "Aktif 4K 8bit 420 %uM (5/%u)", "已開啟 4K 8bit 420 %uM (5/%u)"),
+                 (d.tier == 3u) ? 200u : 150u,
                  (unsigned)ZVP_HIRES_SITE_COUNT);
         return;
     }

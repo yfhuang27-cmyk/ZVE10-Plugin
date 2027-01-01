@@ -581,13 +581,14 @@ int zvp_hal_model_exec_ints(bool use_view_mgr,
     if (out_native_rc) *out_native_rc = 0;
     return -ENOSYS;
 #else
-    if (!zvp_hal_sony_ensure_syms() || n_pairs > 4u ||
+    if (!zvp_hal_sony_ensure_syms() || n_pairs > 16u ||
         (use_view_mgr ? (s_sony_syms.viewmgr_req_exec == NULL)
                       : (s_sony_syms.req_model_exec == NULL))) {
         return -ENOSYS;
     }
 
-    void *params[4] = { NULL, NULL, NULL, NULL };
+    void *params[16];
+    memset(params, 0, sizeof(params));
     for (size_t i = 0u; i < n_pairs; ++i) {
         params[i] = zvp_bridge_clone_param_int(vals[i]);
         if (!params[i]) {

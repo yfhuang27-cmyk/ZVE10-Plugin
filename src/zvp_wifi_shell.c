@@ -943,16 +943,8 @@ static void ws_wifi_power_down(zvp_wifi_shell_ctx_t *ctx)
 static void ws_load_conf_sources(zvp_wifi_shell_ctx_t *ctx)
 {
     static const char *const k_sd_paths[] = {
-        "B:/zvp_wifi.conf",
-        "B:/ZVP_WIFI.CONF",
-        "B:/zvp_wifi.conf.txt",
-        "B:/zvp_wifi.txt",
-        "B:/ZVP/zvp_wifi.conf",
-        "A:/zvp_wifi.conf",
-        "A:/ZVP_WIFI.CONF",
-        "A:/zvp_wifi.conf.txt",
-        "A:/zvp_wifi.txt",
-        "A:/ZVP/zvp_wifi.conf",
+        "B:/ZVP/CONFIG/WIFI.CNF",
+        "A:/ZVP/CONFIG/WIFI.CNF",
     };
 
     char text[1024];

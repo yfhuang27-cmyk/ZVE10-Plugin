@@ -10,6 +10,9 @@
   "stat.media": "{n} files ({j} JPG / {a} ARW / {v} MP4)",
 
   "filter.all": "All",
+  "filter.double": "Double",
+  "filter.live": "Live",
+  "filter.beauty": "Beauty",
   "filter.sd": "SD card",
   "bar.refresh": "Refresh",
   "bar.selectAll": "Select all",
@@ -49,6 +52,7 @@
   "fs.download": "Download",
 
   "cfg.wifi.title": "Wi-Fi mode, hotspot and router",
+  "cfg.autoStart": "Auto-start wireless share on boot",
   "cfg.wifi.mode": "Mode",
   "cfg.wifi.ap": "5G AP \u2014 camera creates the hotspot",
   "cfg.wifi.sta": "STA \u2014 join an existing router (DHCP)",

@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define ZVP_ASPECT_PRESET_COUNT 12u
+#define ZVP_ASPECT_PRESET_COUNT 18u
 
 /* 实机 VdfCh(41) 验证：ZV-E10 拍照实时取景有效画面为顶部 640x428（底部 52px 为快门/光圈/ISO 参数栏） */
 #define ZVP_LIVEVIEW_DEFAULT_X 0
@@ -31,6 +31,9 @@ typedef enum {
     ZVP_ASPECT_GUIDE_NONE        = 0, /* 无内框线（纯遮幅时常用） */
     ZVP_ASPECT_GUIDE_BORDER      = 1, /* 高对比白底细边框 */
     ZVP_ASPECT_GUIDE_THIRDS      = 2, /* 边框 + 三分九宫格细线 */
+    ZVP_ASPECT_GUIDE_CROSSHAIR   = 3, /* 边框 + 中心十字准星 (+) */
+    ZVP_ASPECT_GUIDE_SAFE_90     = 4, /* 边框 + 90% 安全区 + 中心十字 */
+    ZVP_ASPECT_GUIDE_DUAL_9_16   = 5, /* 边框 + 居中 9:16 竖屏双构图线 */
     ZVP_ASPECT_GUIDE_COUNT
 } zvp_aspect_guide_t;
 

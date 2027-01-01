@@ -22,8 +22,10 @@ Tanpa merusak sistem bawaan · Menu transparan minimalis · Bisa kembali ke bawa
 | **Foto** | **4.9K Oversampling & OpenGate 3:2** | ✅ | 4.9K oversampling (1080p `8/10-bit 4:2:2`, 4K 150M) & **3:2 OpenGate** (desqueeze LCD, rasio dua lapis, sekering `10s`), RAM saja (`10-bit` berisi 8-bit) |
 | **Foto** | **Rekam RAW Eksternal (HD / 3:2 · USB)** | ✅ | HD & 3:2 `cRAW` / `RAW` 12-bit tanpa kompresi (`30fps` tanpa drop), khusus USB PC Remote (tanpa SD); `ZVP-Tool.exe` sinkron dua arah & ekspor CinemaDNG + `.WAV` (`SSD`/`4.9K 30` WIP) |
 | **Foto** | **Rana Aman (Safety Shutter)** | ✅ | Batas bawah kecepatan rana foto otomatis berdasarkan panjang fokal ekuivalen (terisolasi dari mode video) |
+| **Foto** | **Percantik Potret (Beauty)** | ✅ | Sakelar terpisah untuk preset kulit halus FC pra-jepret & retouch otomatis pasca-jepret; slider & workbench dengan output JPEG perangkat keras ke `ZVP/BEAUTY/` (tanpa menimpa file asli) |
 | **Foto** | **Kunci Rekam (AWB/AE)** | ✅ | 4 mode (`Mati / AWB / AE / AWB+AE`), otomatis mengunci saat rekam & melepas saat berhenti, indikator `AWB-L` kanan atas & kunci manual lewat tuas zoom |
-| **Alat** | **Bracket Fokus / Film & Eksposur Ganda** | ✅ | Bracket fokus otomatis, bracket simulasi film 2/3 foto, dan eksposur ganda di kamera dengan pratinjau bayangan |
+| **Alat** | **Bracket Fokus / Film & Eksposur Ganda** | ✅ | Bracket fokus otomatis, bracket simulasi film 2/3 foto, dan eksposur ganda di kamera dengan pratinjau bayangan & galeri hasil |
+| **Alat** | **Foto Live (Motion Photo)** | ✅ | Berhenti otomatis di `1.5s / 2.0s / 3.0s / 5.0s` dan beralih ke HD bawaan untuk mengemas Motion Photo ke `ZVP/LIVE/`; video asli tetap disimpan agar bisa ditonton, lengkap dengan pratinjau sampul statis |
 | **Alat** | **Suara Rana & Berbagi File Nirkabel** | ✅ | Kiri: suara bawaan + impor `.WAV`; Kanan: berbagi nirkabel (album HTTP `Semua/JPG/ARW/MP4`, thumbnail MP4 dari `THMBNL` asli, browser akar SD, **read-ahead asinkron buffer ganda** HTTP/FTP, FTP & 5GHz AP/STA) |
 | **Kontrol** | **Dial Mode Virtual / Tuas / Lewati S&Q / Sentuh** | ✅ | 25 aksi tuas zoom (termasuk Kunci AWB), Dial Mode Virtual (P/A/S/M & PP), lewati mode S&Q, toggle geser tepi, dan sentuh penuh menu MENU/Fn/Playback asli |
 | **Sistem** | **Putar 180° / 5GHz Wi-Fi / Suhu / Reset Aman** | ✅ | Rotasi layar selfie otomatis 180°, Wi-Fi 5GHz (CN) aktif saat dibutuhkan, info suhu penuh, dan Reset Aman 2x ketuk |
@@ -85,5 +87,19 @@ Unduh biner resmi **`full`** atau **`lite`** bahasa Indonesia (`libzve10plugin-f
 ## 🤝 Komunitas
 
 Gabung ke komunitas Discord untuk diskusi, masukan, atau laporan kendala: [Discord](https://discord.gg/wdF3y3xCYR)
+
+---
+
+## Sponsor
+
+Jika proyek ini membantu riset reverse engineering firmware kamera Sony atau pengembangan plugin Anda, dukungan melalui WeChat Pay, Alipay, atau AI Token sangat kami harapkan:
+
+| WeChat Pay | Alipay |
+| :---: | :---: |
+| <img src="docs/assets/sponsor-wechat.jpg" width="220" alt="WeChat Sponsor"> | <img src="docs/assets/sponsor-alipay.jpg" width="220" alt="Alipay Sponsor"> |
+
+Anda juga dapat langsung mensponsori **kode penukaran (redemption code) atau kartu hadiah (gift card) AI Subscription (ChatGPT / Gemini)** (kirim kode, tautan aktivasi, atau kartu hadiah ke email di bawah ini):
+
+- **Email Penerima**: 📮 [nolan262825@gmail.com](mailto:nolan262825@gmail.com)
 
 Kode asli & dokumentasi berlisensi [GNU GPLv3](LICENSE) · Komponen pihak ketiga mengikuti [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

@@ -15,7 +15,7 @@ int       zvp_hal_read_mem(uintptr_t addr, void *out_buf, size_t len);
 int       zvp_hal_write_mem(uintptr_t addr, const void *buf, size_t len);
 int       zvp_hal_phys_read(uint32_t pa, void *out_buf, size_t len);
 int       zvp_hal_phys_write(uint32_t pa, const void *buf, size_t len);
-#if ZVP_FEAT_CRAW
+#if ZVP_FEAT_CRAW || ZVP_NEED_IMG_CODEC
 int       zvp_hal_dmm_alloc(uint32_t unit_type, uint16_t *out_uhdl, uint32_t *out_pa, uint32_t *out_sz);
 int       zvp_hal_dmm_free(uint16_t uhdl);
 #endif
@@ -57,7 +57,7 @@ int      zvp_hal_append_sd_file_hdr(const char *dir, const char *path,
                                     const void *hdr, size_t hdr_len,
                                     const void *data, size_t data_len);
 int      zvp_hal_read_sd_range(const char *path, size_t offset, void *buf, size_t len, size_t *out_len);
-#if ZVP_FEAT_DOUBLE_EXP
+#if ZVP_NEED_IMG_CODEC
 int      zvp_hal_scan_sd_jpeg_offsets(const char *path, size_t start_off,
                                       uint64_t *out_offsets, int max_offsets, int *out_count);
 #endif
@@ -69,12 +69,21 @@ int      zvp_hal_scan_sd_bundles(zvp_lut_sd_item_t *out_items, uint32_t max_item
 #if ZVP_FEAT_POSE_GUIDE
 int      zvp_hal_scan_sd_poses(zvp_pose_sd_item_t *out_items, uint32_t max_items, uint32_t *out_count);
 #endif
-#if ZVP_FEAT_VIDEO_META
+#if ZVP_FEAT_VIDEO_META || ZVP_FEAT_LIVE_PHOTO
 int      zvp_hal_scan_m4root_clips(zvp_clip_baseline_t *io_base,
                                    char *out_new_stem, size_t stem_cap,
                                    char *out_dir, size_t dir_cap,
                                    uint32_t *out_total_clips);
 void     zvp_hal_m4root_baseline_mark(zvp_clip_baseline_t *base, const char *stem);
+#endif
+#if ZVP_FEAT_LIVE_PHOTO
+int      zvp_hal_get_sd_file_size(const char *path, uint64_t *out_size);
+int      zvp_hal_remove_sd_file(const char *path);
+int      zvp_hal_write_motion_photo_sd(const char *parent_dir, const char *dir,
+                                       const char *out_path,
+                                       const void *hdr_buf, size_t hdr_len,
+                                       const char *src_mp4, uint64_t expected_mp4_size,
+                                       uint64_t *out_total_size);
 #endif
 
 /* Sony Model / Backup / CacheMgr / ViewStatus 统一抽象 (hal_sony_model.c) */

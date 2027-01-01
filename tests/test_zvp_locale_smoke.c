@@ -71,6 +71,9 @@ int main(void)
     /* 1. Aspect */
     assert_locale_text(zvp_aspect_style_name(ZVP_ASPECT_STYLE_DIM_45));
     assert_locale_text(zvp_aspect_guide_name(ZVP_ASPECT_GUIDE_THIRDS));
+    assert_locale_text(zvp_aspect_guide_name(ZVP_ASPECT_GUIDE_CROSSHAIR));
+    assert_locale_text(zvp_aspect_guide_name(ZVP_ASPECT_GUIDE_SAFE_90));
+    assert_locale_text(zvp_aspect_guide_name(ZVP_ASPECT_GUIDE_DUAL_9_16));
     assert_locale_text(zvp_aspect_par_mode_name(ZVP_ASPECT_PAR_AUTO));
     size_t acnt = 0u;
     const zvp_aspect_preset_t *ap = zvp_aspect_get_presets(&acnt);
@@ -187,6 +190,24 @@ int main(void)
     assert(strcmp(zvp_zoom_func_label(ZVP_ZOOM_FUNC_LUT_DRAWER, ZVP_LABEL_ID), "Laci Filter") == 0);
     assert(strcmp(zvp_zoom_func_label(ZVP_ZOOM_FUNC_WB, ZVP_LABEL_TW), "白平衡") == 0);
     assert(strcmp(zvp_zoom_func_label(ZVP_ZOOM_FUNC_LUT_DRAWER, ZVP_LABEL_TW), "濾鏡抽屜") == 0);
+    assert(strcmp(zvp_zoom_func_label(ZVP_ZOOM_FUNC_FOCUS_FAR, ZVP_LABEL_EN), "MF Focus Far") == 0);
+    assert(strcmp(zvp_zoom_func_label(ZVP_ZOOM_FUNC_FOCUS_NEAR, ZVP_LABEL_EN), "MF Focus Near") == 0);
+    assert(strcmp(zvp_zoom_func_label(ZVP_ZOOM_FUNC_RACK_AB, ZVP_LABEL_EN), "Rack Focus A<->B") == 0);
+    assert_locale_text(ZVP_TR("A-B 自动拉焦", "A-B Rack Focus", "Chuyển nét A-B",
+                              "A-B ラックフォーカス", "โฟกัส A-B", "Rack Fokus A-B", "A-B 自動拉焦"));
+    assert_locale_text(ZVP_TR("保存 A 点", "Save Point A", "Lưu Điểm A",
+                              "A を保存", "บันทึกจุด A", "Simpan A", "儲存 A 點"));
+    assert_locale_text(ZVP_TR("拉向 B", "Pull to B", "Kéo về B",
+                              "B へ移動", "ดึงไป B", "Tarik ke B", "拉向 B"));
+    assert_locale_text(ZVP_TR("手动对焦·远", "MF Focus Far", "Lấy nét xa",
+                              "MF 遠距離", "ปรับโฟกัสไกล", "MF Fokus Jauh", "手動對焦·遠"));
+    assert_locale_text(ZVP_TR("手动对焦·近", "MF Focus Near", "Lấy nét gần",
+                              "MF 近距離", "ปรับโฟกัสใกล้", "MF Fokus Dekat", "手動對焦·近"));
+    assert_locale_text(ZVP_TR("最慢", "Slowest", "Chậm nhất", "最低速", "ช้าที่สุด", "Paling Lambat", "最慢"));
+    assert_locale_text(ZVP_TR("较慢", "Slower", "Chậm hơn", "より遅く", "ช้าลง", "Lebih Lambat", "較慢"));
+    assert_locale_text(ZVP_TR("标准", "Normal", "Thường", "標準", "ปกติ", "Normal", "標準"));
+    assert_locale_text(ZVP_TR("更快", "Faster", "Nhanh hơn", "より速く", "เร็วขึ้น", "Lebih Cepat", "更快"));
+    assert_locale_text(ZVP_TR("极速", "Fastest", "Nhanh nhất", "最高速", "เร็วที่สุด", "Tercepat", "極速"));
 
 #if ZVP_FEAT_PALETTE
     /* 7. Palette & UI i18n check */

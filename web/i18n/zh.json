@@ -10,6 +10,9 @@
   "stat.media": "{n} 个文件（{j} JPG / {a} ARW / {v} MP4）",
 
   "filter.all": "全部",
+  "filter.double": "双重曝光",
+  "filter.live": "Live",
+  "filter.beauty": "美颜",
   "filter.sd": "SD 卡",
   "bar.refresh": "刷新",
   "bar.selectAll": "全选",
@@ -49,6 +52,7 @@
   "fs.download": "下载",
 
   "cfg.wifi.title": "Wi-Fi 模式与热点 / 路由器设置",
+  "cfg.autoStart": "开机自动开启文件共享",
   "cfg.wifi.mode": "工作模式",
   "cfg.wifi.ap": "5G AP 相机自建热点",
   "cfg.wifi.sta": "STA 接入外部路由器（DHCP）",

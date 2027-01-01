@@ -13,7 +13,7 @@
  * 无底色时用 4 向 1px 黑色文字副本描边保证在画面上的可读性。
  * 仅文本/颜色/位置/显隐变化时置 redraw_pending，由主循环按需渲染。
  * ========================================================================== */
-#define ZVP_OV_WIN_W      264
+#define ZVP_OV_WIN_W      360
 #define ZVP_OV_WIN_H      30
 #define ZVP_OV_WIN_Y      42
 #define ZVP_OV_WIN_RIGHT  628   /* 原厂右上角电池图标右缘（458 + 170） */
@@ -34,7 +34,8 @@
 #endif
 
 enum {
-    OV_AWBL = 0,
+    OV_ZFOCUS = 0,
+    OV_AWBL,
     OV_BOX,
     OV_BATT,
     OV_ITEM_CNT
@@ -125,6 +126,7 @@ void zvp_ui_overlay_status_build(zvp_ui_t *ui, lv_obj_t *scr)
     lv_obj_clear_flag(s_ov.win, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(s_ov.win, LV_OBJ_FLAG_HIDDEN);
 
+    ov_item_build(&s_ov.it[OV_ZFOCUS], s_ov.win, ZVP_COLOR_FOCUS_AMBER);
     ov_item_build(&s_ov.it[OV_AWBL], s_ov.win, ZVP_COLOR_FOCUS_AMBER);
     ov_item_build(&s_ov.it[OV_BOX], s_ov.win, ZVP_COLOR_WHITE);
     ov_item_build(&s_ov.it[OV_BATT], s_ov.win, ZVP_COLOR_EDIT_GREEN);
@@ -213,7 +215,7 @@ static void ov_set_vis(ov_item_t *it, bool vis)
 
 static int32_t ov_gap(int left, int right)
 {
-    if (left == OV_AWBL) {
+    if (left == OV_ZFOCUS || left == OV_AWBL) {
         return 8;
     }
     if (left == OV_BOX && right == OV_BATT) {
@@ -225,7 +227,7 @@ static int32_t ov_gap(int left, int right)
 /* 从右向左对齐到原厂电池图标正下方右缘；只做增量摆放，位置不变不触碰对象 */
 static void ov_relayout(void)
 {
-    static const int k_order[OV_ITEM_CNT] = { OV_AWBL, OV_BOX, OV_BATT };
+    static const int k_order[OV_ITEM_CNT] = { OV_ZFOCUS, OV_AWBL, OV_BOX, OV_BATT };
     int seq[OV_ITEM_CNT];
     int n = 0;
     int32_t total = 0;
@@ -290,6 +292,81 @@ void zvp_ui_overlay_status_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     if (!s_ov.win || !rt) {
         return;
     }
+
+    /* 变焦拨杆手动对焦 / A-B 自动拉焦顶部轻量提示 */
+#if ZVP_FEAT_ZOOM_LEVER
+    bool zf_act = (rt->zoom_focus_hud_until_ms != 0u && rt->zoom_focus_hud_state != 0u);
+    bool rack_act = (!zf_act && !rt->rack_hud_visible &&
+                     (rt->rack_running || rt->rack_msg_until_ms != 0u) &&
+                     rt->rack_state != 0u);
+    bool zf_vis = !rt->input.playback_active && (zf_act || rack_act);
+#else
+    bool zf_act = false;
+    bool rack_act = false;
+    bool zf_vis = false;
+    (void)zf_act;
+    (void)rack_act;
+#endif
+    ov_set_vis(&s_ov.it[OV_ZFOCUS], zf_vis);
+#if ZVP_FEAT_ZOOM_LEVER
+    if (zf_vis) {
+        char zf_buf[28];
+        lv_color_t zf_col = ZVP_COLOR_FOCUS_AMBER;
+        if (zf_act) {
+            if (rt->zoom_focus_hud_state == 3u) {
+                snprintf(zf_buf, sizeof(zf_buf), "Set MF");
+                zf_col = ZVP_COLOR_DANGER_RED;
+            } else if (rt->zoom_focus_hud_state == 4u) {
+                snprintf(zf_buf, sizeof(zf_buf), "No AF Lens");
+                zf_col = ZVP_COLOR_DANGER_RED;
+            } else if (rt->zoom_focus_hud_state == 5u) {
+                snprintf(zf_buf, sizeof(zf_buf), "MF Err %d", rt->zoom_focus_hud_err);
+                zf_col = ZVP_COLOR_DANGER_RED;
+            } else {
+                const char *arrow = (rt->zoom_focus_hud_state == 1u) ? "MF>" : "MF<";
+                if (!rt->zoom_focus_hud_dist_valid || rt->zoom_focus_hud_dist <= 0) {
+                    snprintf(zf_buf, sizeof(zf_buf), "%s",
+                             (rt->zoom_focus_hud_state == 1u) ? "MF FAR" : "MF NEAR");
+                } else if (rt->zoom_focus_hud_dist >= 100000) {
+                    snprintf(zf_buf, sizeof(zf_buf), "%s INF", arrow);
+                } else {
+                    uint32_t cm = (uint32_t)((rt->zoom_focus_hud_dist + 5) / 10);
+                    snprintf(zf_buf, sizeof(zf_buf), "%s %u.%02um",
+                             arrow, (unsigned)(cm / 100u), (unsigned)(cm % 100u));
+                }
+            }
+        } else {
+            char dbuf[16];
+            zvp_ui_rack_fmt_dist(rt->rack_live_fd, rt->rack_live_fd_valid, dbuf, sizeof(dbuf));
+            if (rt->rack_state == 3u) {
+                snprintf(zf_buf, sizeof(zf_buf), "Set MF");
+                zf_col = ZVP_COLOR_DANGER_RED;
+            } else if (rt->rack_state == 4u) {
+                snprintf(zf_buf, sizeof(zf_buf), "No AF Lens");
+                zf_col = ZVP_COLOR_DANGER_RED;
+            } else if (rt->rack_state == 5u) {
+                snprintf(zf_buf, sizeof(zf_buf), "Rack End");
+                zf_col = ZVP_COLOR_DANGER_RED;
+            } else if (rt->rack_state == 6u) {
+                snprintf(zf_buf, sizeof(zf_buf), "Rack Err");
+                zf_col = ZVP_COLOR_DANGER_RED;
+            } else if (rt->rack_state == 7u) {
+                snprintf(zf_buf, sizeof(zf_buf), "Set A & B");
+                zf_col = ZVP_COLOR_FOCUS_AMBER;
+            } else if (rt->rack_state == 2u) {
+                snprintf(zf_buf, sizeof(zf_buf), "%s %s",
+                         (rt->rack_target == 1u) ? "At A" : "At B", dbuf);
+                zf_col = ZVP_COLOR_EDIT_GREEN;
+            } else {
+                snprintf(zf_buf, sizeof(zf_buf), "%s %s",
+                         (rt->rack_target == 1u) ? "->A" : "->B", dbuf);
+                zf_col = ZVP_COLOR_EDIT_GREEN;
+            }
+        }
+        ov_set_text(&s_ov.it[OV_ZFOCUS], zf_buf);
+        ov_set_color(&s_ov.it[OV_ZFOCUS], zf_col);
+    }
+#endif
 
     /* AWB 锁定指示（琥珀色 "AWB-L"）与机身/电池温度数值 */
 #if ZVP_FEAT_REC_LOCK

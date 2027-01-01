@@ -249,6 +249,12 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
+      - name: Checkout repository for changelog
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: false
+
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
         with:
@@ -257,11 +263,66 @@ jobs:
           path: all-assets
 
       - name: Generate unified SHA256SUMS & release notes
+        env:
+          TAG_NAME: ${{ github.ref_name }}
         run: |
           cd all-assets
           sha256sum *.so *.zip *.exe | sort > SHA256SUMS.txt
 
-          cat > ../release-notes.md <<'EOF'
+          python3 - "$TAG_NAME" <<'PYEOF' > ../release-notes.md
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          tag = sys.argv[1].strip()
+          changelog = Path("../CHANGELOG.md")
+          section = ""
+          if changelog.is_file():
+              text = changelog.read_text(encoding="utf-8")
+              pat = re.compile(rf"(?m)^##\s+{re.escape(tag)}\b.*$")
+              m = pat.search(text)
+              if m:
+                  rest = text[m.end():]
+                  nxt = re.search(r"(?m)^##\s+", rest)
+                  body = (rest[:nxt.start()] if nxt else rest).strip()
+                  if body:
+                      section = f"## {tag} 更新说明\n\n{body}\n\n---\n\n"
+
+          if not section:
+              prev = subprocess.run(
+                  ["git", "describe", "--tags", "--abbrev=0", f"{tag}^"],
+                  cwd="..", capture_output=True, text=True
+              )
+              rng = f"{prev.stdout.strip()}..HEAD" if prev.returncode == 0 and prev.stdout.strip() else "HEAD~20..HEAD"
+              log_out = subprocess.run(
+                  ["git", "log", rng, "--no-merges", "--pretty=format:%s"],
+                  cwd="..", capture_output=True, text=True
+              ).stdout.splitlines()
+              feats, fixes, others = [], [], []
+              for line in log_out:
+                  s = line.strip()
+                  if not s:
+                      continue
+                  if re.match(r"^feat(\(.+?\))?!?:", s):
+                      feats.append(f"- {s}")
+                  elif re.match(r"^fix(\(.+?\))?!?:", s):
+                      fixes.append(f"- {s}")
+                  else:
+                      others.append(f"- {s}")
+              parts = [f"## {tag} 更新说明\n"]
+              if feats:
+                  parts.append("### 新增功能\n" + "\n".join(feats))
+              if fixes:
+                  parts.append("### 修复内容\n" + "\n".join(fixes))
+              if others:
+                  parts.append("### 其他优化\n" + "\n".join(others))
+              section = "\n\n".join(parts) + "\n\n---\n\n"
+
+          sys.stdout.write(section)
+          PYEOF
+
+          cat >> ../release-notes.md <<'EOF'
           ## ZVE10-Plugin Prebuilt Binaries (Full & Lite) + ZVP-Tool
 
           - **Full (`full`)**: All feature modules enabled (LUT V3/V1Fuji, Color Pad + Fn long-press, Color Cal, Aspect Mask, Pose Guide, Playback Focus Box, HiRes/OpenGate 3:2, Safety Shutter, Focus/Film Bracketing, Double Exposure, Video Metadata Sidecar, Filter Record, Rec AWB/AE Lock, Custom Shutter Sound, Zoom Lever / Virtual Mode Dial, CN 5GHz Wi-Fi, Wireless File Share, Native Menu/Fn Touch, and **HD / 3:2 OpenGate `cRAW` & uncompressed 12-bit `RAW` USB External Rec**).

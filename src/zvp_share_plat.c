@@ -1476,12 +1476,8 @@ static bool detect_existing_ipv4(char *out_ip, size_t ip_cap, char *out_if, size
 static int share_plat_import_sd_wifi_conf(char *buf, size_t cap, size_t *out_len)
 {
     static const char *const k_paths[] = {
-        "B:/zvp_wifi.conf",
-        "B:/ZVP_WIFI.CONF",
-        "B:/ZVP/zvp_wifi.conf",
-        "A:/zvp_wifi.conf",
-        "A:/ZVP_WIFI.CONF",
-        "A:/ZVP/zvp_wifi.conf",
+        "B:/ZVP/CONFIG/WIFI.CNF",
+        "A:/ZVP/CONFIG/WIFI.CNF",
     };
     if (!buf || cap == 0u || !out_len) return -EINVAL;
     for (size_t i = 0u; i < sizeof(k_paths) / sizeof(k_paths[0]); ++i) {
@@ -1985,6 +1981,7 @@ static void decode_fsys_time_fields(const uint8_t *base_4u16, zvp_share_media_it
 
 static void scan_media_folder(const char *dir_path, const char *folder_label,
                               zvp_share_media_vec_t *io_vec, uint32_t max_items,
+                              uint8_t force_kind,
                               uint8_t *fi_file,
                               int *io_debug_logged, uint32_t *io_skip_empty, bool verbose_log)
 {
@@ -2008,7 +2005,12 @@ static void scan_media_folder(const char *dir_path, const char *folder_label,
             continue;
         }
         zvp_share_media_kind_t kind = zvp_share_classify_media(fname);
-        if (kind == ZVP_MEDIA_OTHER) {
+        if (force_kind != 0u) {
+            if (kind != ZVP_MEDIA_JPG) {
+                continue;
+            }
+            kind = (zvp_share_media_kind_t)force_kind;
+        } else if (kind == ZVP_MEDIA_OTHER) {
             continue;
         }
 
@@ -2091,10 +2093,27 @@ static int share_plat_scan_dcim(zvp_share_media_vec_t *io_vec, uint32_t max_item
             /* 1) 先扫描 XAVC S 视频目录 PRIVATE/M4ROOT/CLIP (*.MP4)，确保大卡海量照片永不挤占视频名额 */
             char clip_root[40];
             snprintf(clip_root, sizeof(clip_root), "%c:/PRIVATE/M4ROOT/CLIP", (char)('A' + d));
-            scan_media_folder(clip_root, "CLIP", io_vec, max_items,
+            scan_media_folder(clip_root, "CLIP", io_vec, max_items, 0u,
                               fi_file, &debug_logged, &skipped_empty, verbose_log);
 
-            /* 2) 再收集 DCIM 下全部子目录名，避免嵌套调用 Fsys_FindFirst 覆盖游标 */
+            /* 2) 扫描插件扩展成片目录：双重曝光 / Live 实况 / 人像美颜（确保不被海量 DCIM 挤占） */
+            static const struct {
+                const char *rel;
+                const char *label;
+                uint8_t     kind;
+            } k_zvp_dirs[] = {
+                { "ZVP/DOUBLE", "DOUBLE", (uint8_t)ZVP_MEDIA_DOUBLE },
+                { "ZVP/LIVE",   "LIVE",   (uint8_t)ZVP_MEDIA_LIVE },
+                { "ZVP/BEAUTY", "BEAUTY", (uint8_t)ZVP_MEDIA_BEAUTY },
+            };
+            for (size_t z = 0u; z < (sizeof(k_zvp_dirs) / sizeof(k_zvp_dirs[0])) && io_vec->count < max_items; ++z) {
+                char zvp_dir[40];
+                snprintf(zvp_dir, sizeof(zvp_dir), "%c:/%s", (char)('A' + d), k_zvp_dirs[z].rel);
+                scan_media_folder(zvp_dir, k_zvp_dirs[z].label, io_vec, max_items, k_zvp_dirs[z].kind,
+                                  fi_file, &debug_logged, &skipped_empty, verbose_log);
+            }
+
+            /* 3) 再收集 DCIM 下全部子目录名，避免嵌套调用 Fsys_FindFirst 覆盖游标 */
             if (io_vec->count >= max_items) continue;
             char dcim_root[24];
             snprintf(dcim_root, sizeof(dcim_root), "%c:/DCIM", (char)('A' + d));
@@ -2126,7 +2145,7 @@ static int share_plat_scan_dcim(zvp_share_media_vec_t *io_vec, uint32_t max_item
             for (uint32_t s = 0u; s < sub_cnt && io_vec->count < max_items; ++s) {
                 char folder_path[64];
                 snprintf(folder_path, sizeof(folder_path), "%s/%s", dcim_root, sub_dirs[s]);
-                scan_media_folder(folder_path, sub_dirs[s], io_vec, max_items,
+                scan_media_folder(folder_path, sub_dirs[s], io_vec, max_items, 0u,
                                   fi_file, &debug_logged, &skipped_empty, verbose_log);
             }
         }
@@ -2316,7 +2335,7 @@ static int share_plat_list_dir(const char *dir_path,
             snprintf(it->name, sizeof(it->name), "%s", fname);
             snprintf(it->path, sizeof(it->path), "%s/%s", clean_dir, fname);
             it->is_dir = is_dir ? 1u : 0u;
-            it->kind = is_dir ? (uint8_t)ZVP_MEDIA_OTHER : (uint8_t)zvp_share_classify_media(fname);
+            it->kind = is_dir ? (uint8_t)ZVP_MEDIA_OTHER : (uint8_t)zvp_share_classify_media_path(it->path);
             if (!is_dir) {
                 memcpy(&it->size_bytes, fi + 8u, 8u);
             }

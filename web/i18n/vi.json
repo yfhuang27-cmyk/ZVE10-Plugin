@@ -10,6 +10,9 @@
   "stat.media": "{n} tệp ({j} JPG / {a} ARW / {v} MP4)",
 
   "filter.all": "Tất cả",
+  "filter.double": "Phơi kép",
+  "filter.live": "Live",
+  "filter.beauty": "Làm đẹp",
   "filter.sd": "Thẻ SD",
   "bar.refresh": "Làm mới",
   "bar.selectAll": "Chọn tất cả",
@@ -49,6 +52,7 @@
   "fs.download": "Tải",
 
   "cfg.wifi.title": "Chế độ Wi-Fi, điểm phát và router",
+  "cfg.autoStart": "Tự bật chia sẻ khi khởi động",
   "cfg.wifi.mode": "Chế độ",
   "cfg.wifi.ap": "5G AP — máy ảnh tự phát sóng",
   "cfg.wifi.sta": "STA — vào router có sẵn (DHCP)",

@@ -1853,6 +1853,15 @@ void zvp_capture_probe_drain_logs(void)
     }
 }
 
+/* 真实录像进行中跟踪：录制生命周期钩子始终生效（不依赖已停用的 PREREC_PROBE 观察块），
+ * 供模式拨盘/变焦在录制中回退原厂行为；状态仅由进入录像与退出/取消录像路径更新。 */
+static volatile int s_movie_recording;
+
+bool zvp_capture_probe_movie_recording(void)
+{
+    return __atomic_load_n(&s_movie_recording, __ATOMIC_ACQUIRE) != 0;
+}
+
 #if defined(ZVP_ENABLE_PREREC_PROBE) && ZVP_ENABLE_PREREC_PROBE
 /* ============================================================================
  * P2 (v48): CacheRec / PreRec 只读观察钩子
@@ -2503,6 +2512,9 @@ unsigned long _ZN5MprIf8EnterRecEPNS_13EnterRecParamEmm(void *self, const uint32
         }
     }
     unsigned long rc = fn ? fn(self, param, a2, a3) : 1ul;
+    if (rc == 0ul) {
+        __atomic_store_n(&s_movie_recording, 1, __ATOMIC_RELEASE);
+    }
     if (bcr_patch) {
         for (uint32_t i = 0u; i < bcr_entries; ++i) {
             uint32_t off = i * ZVP_ENTER_PARAM_ENTRY_SZ + ZVP_ENTER_PARAM_OFF_CACHEREC;
@@ -2616,6 +2628,10 @@ static volatile uint32_t g_p6_other_calls;
 static void p6_log_call(const char *name, void *self, const void *param,
                         unsigned long a2, unsigned long a3, unsigned long rc)
 {
+    if (name && (strcmp(name, "ExitRec()") == 0 || strcmp(name, "ExitRec(p)") == 0 ||
+                 strcmp(name, "CancelRecStart") == 0)) {
+        __atomic_store_n(&s_movie_recording, 0, __ATOMIC_RELEASE);
+    }
     uint32_t n = __atomic_add_fetch(&g_p6_other_calls, 1u, __ATOMIC_RELAXED);
     if (n <= 24u || (n & 31u) == 0u) {
         zvp_logf("prerec P6 %s #%u self=%p param=%p a2=%u a3=%u rc=%u",
@@ -2725,3 +2741,66 @@ unsigned long _ZN5MprIf17ClearMovieRecModeEm(void *self, unsigned long a2)
     return rc;
 }
 #endif /* ZVP_ENABLE_PREREC_PROBE */
+
+#if !(defined(ZVP_ENABLE_PREREC_PROBE) && ZVP_ENABLE_PREREC_PROBE)
+/* PREREC_PROBE 关闭时的最小录像生命周期钩子：仅记录进入/退出录像状态并原样转发，
+ * 不做任何参数改写或日志输出（EnterRec 成功返回 0 才算真正开始录制）。 */
+typedef unsigned long (*zvp_rec_enter_fn)(void *self, const void *param, unsigned long a2, unsigned long a3);
+typedef unsigned long (*zvp_rec_exitp_fn)(void *self, const void *param, unsigned long a2);
+typedef unsigned long (*zvp_rec_simple_fn)(void *self);
+
+unsigned long _ZN5MprIf8EnterRecEPNS_13EnterRecParamEmm(void *self, const uint32_t *param,
+                                                        unsigned long a2, unsigned long a3)
+{
+    static zvp_rec_enter_fn real_fn = NULL;
+    zvp_rec_enter_fn fn = __atomic_load_n(&real_fn, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (zvp_rec_enter_fn)dlsym(RTLD_NEXT, "_ZN5MprIf8EnterRecEPNS_13EnterRecParamEmm");
+        if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
+    }
+    unsigned long rc = fn ? fn(self, param, a2, a3) : 1ul;
+    if (rc == 0ul) {
+        __atomic_store_n(&s_movie_recording, 1, __ATOMIC_RELEASE);
+    }
+    return rc;
+}
+
+unsigned long _ZN5MprIf7ExitRecEv(void *self)
+{
+    static zvp_rec_simple_fn real_fn = NULL;
+    zvp_rec_simple_fn fn = __atomic_load_n(&real_fn, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (zvp_rec_simple_fn)dlsym(RTLD_NEXT, "_ZN5MprIf7ExitRecEv");
+        if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
+    }
+    unsigned long rc = fn ? fn(self) : 1ul;
+    __atomic_store_n(&s_movie_recording, 0, __ATOMIC_RELEASE);
+    return rc;
+}
+
+unsigned long _ZN5MprIf7ExitRecEPNS_12ExitRecParamEm(void *self, const void *param, unsigned long a2)
+{
+    static zvp_rec_exitp_fn real_fn = NULL;
+    zvp_rec_exitp_fn fn = __atomic_load_n(&real_fn, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (zvp_rec_exitp_fn)dlsym(RTLD_NEXT, "_ZN5MprIf7ExitRecEPNS_12ExitRecParamEm");
+        if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
+    }
+    unsigned long rc = fn ? fn(self, param, a2) : 1ul;
+    __atomic_store_n(&s_movie_recording, 0, __ATOMIC_RELEASE);
+    return rc;
+}
+
+unsigned long _ZN5MprIf14CancelRecStartEv(void *self)
+{
+    static zvp_rec_simple_fn real_fn = NULL;
+    zvp_rec_simple_fn fn = __atomic_load_n(&real_fn, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (zvp_rec_simple_fn)dlsym(RTLD_NEXT, "_ZN5MprIf14CancelRecStartEv");
+        if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
+    }
+    unsigned long rc = fn ? fn(self) : 1ul;
+    __atomic_store_n(&s_movie_recording, 0, __ATOMIC_RELEASE);
+    return rc;
+}
+#endif /* !ZVP_ENABLE_PREREC_PROBE */

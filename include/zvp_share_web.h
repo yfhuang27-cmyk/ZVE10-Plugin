@@ -12,184 +12,191 @@
 #define ZVP_WEB_DICT_ZH \
     "{\"app.title\":\"Sony ZV-E10 无线快传\",\"auth.doctitle\":\"ZV-E10 无线快传 · 访问验证\",\"auth.hint\":\"请扫描相机上的二维码自动登录，或输入相机屏幕显示的 6 位数字 PIN 码。\",\"auth.placehold" \
     "er\":\"输入 6 位数字 PIN 码\",\"auth.submit\":\"解锁访问\",\"auth.title\":\"无线快传验证\",\"bar.deselectAll\":\"取消全选\",\"bar.refresh\":\"刷新\",\"bar.selectAll\":\"全选\"" \
-    ",\"cfg.ap.channel\":\"AP 信道（推荐 149 / 36 / 6）\",\"cfg.ap.pass\":\"AP 热点密码（至少 8 位）\",\"cfg.ap.ssid\":\"AP 热点名称（SSID）\",\"cfg.ftp.auto\":\"边拍边推（新拍自动入队）\"" \
-    ",\"cfg.ftp.dir\":\"远端存储目录\",\"cfg.ftp.enable\":\"启用 FTP/HTTP 推图\",\"cfg.ftp.fillIp\":\"填入本机 IP\",\"cfg.ftp.pass\":\"密码\",\"cfg.ftp.pushNow\":\"立即推送未传照" \
-    "片\",\"cfg.ftp.raw\":\"同时推送 ARW 原片\",\"cfg.ftp.stat\":\"FTP：{s} · 成功 {ok} · 队列 {q}{p}{k}\",\"cfg.ftp.title\":\"FTP 后台自动推图\",\"cfg.ftp.url\":\"FTP / HTT" \
-    "P 服务器地址\",\"cfg.ftp.user\":\"账号\",\"cfg.pass.keep\":\"已设置，留空则保持不变\",\"cfg.pass.none\":\"未设置\",\"cfg.pin.hint\":\"设置后固定保存到相机；留空则每次开启无线共享时随机生成，并显示在相机「网页" \
-    "快传码」弹窗中。\",\"cfg.pin.label\":\"访问 PIN（6 位数字）\",\"cfg.pin.ph\":\"6 位数字，留空则每次随机\",\"cfg.save\":\"仅保存至相机\",\"cfg.saveApply\":\"保存并重启 Wi-Fi\",\"cfg.sta.pa" \
-    "ss\":\"外部路由器密码\",\"cfg.sta.pass.ph\":\"无密码请留空\",\"cfg.sta.ssid\":\"外部路由器名称（STA SSID）\",\"cfg.sta.ssid.ph\":\"输入家中 / 影棚 Wi-Fi 名称\",\"cfg.wifi.ap\":\"5G" \
-    " AP 相机自建热点\",\"cfg.wifi.mode\":\"工作模式\",\"cfg.wifi.sta\":\"STA 接入外部路由器（DHCP）\",\"cfg.wifi.title\":\"Wi-Fi 模式与热点 / 路由器设置\",\"date.all\":\"全部日期\",\"date" \
-    ".unknown\":\"未知日期\",\"dl.cancel\":\"取消\",\"dl.each\":\"逐张下载\",\"dl.sub\":\"已选 {n} 项，请选择下载方式\",\"dl.title\":\"下载方式\",\"dl.zip\":\"打包下载 (ZIP)\",\"dock.s" \
-    "elected\":\"已选 {n} 项\",\"filter.all\":\"全部\",\"filter.sd\":\"SD 卡\",\"fs.download\":\"下载\",\"fs.empty\":\"此目录为空。\",\"fs.folder\":\"文件夹\",\"fs.up\":\"上" \
-    "一级\",\"grid.empty\":\"当前分类暂无文件。\",\"grid.end\":\"已到底部\",\"grid.loadMore\":\"加载更多\",\"group.byDate\":\"按日期分组\",\"group.dayCount\":\"{n} 个文件\",\"group.f" \
-    "lat\":\"平铺列表\",\"group.selectDay\":\"选当天\",\"lb.close\":\"关闭\",\"lb.download\":\"下载原图\",\"lb.downloadVideo\":\"下载视频\",\"sel.cancel\":\"取消\",\"sel.down" \
-    "load\":\"下载\",\"sel.push\":\"推到 FTP\",\"stat.media\":\"{n} 个文件（{j} JPG / {a} ARW / {v} MP4）\",\"stat.offline\":\"服务未启动\",\"stat.online\":\"服务已启动\",\"t" \
-    "ab.gallery\":\"相册\",\"tab.settings\":\"配网 / FTP\",\"theme.toggle\":\"主题\",\"toast.apPassShort\":\"AP 热点密码至少需要 8 位。\",\"toast.cfgApply\":\"配置已保存，正在重启相机" \
-    " Wi-Fi…\",\"toast.cfgFail\":\"保存失败。\",\"toast.cfgSaved\":\"已保存到相机 /setting/zvc/share.ini。\",\"toast.dirFail\":\"读取目录失败。\",\"toast.dirRefreshed\":\"目录已" \
-    "刷新。\",\"toast.ftpNeedUrl\":\"请先填写 FTP 地址。\",\"toast.ftpQueued\":\"已加入 FTP 队列（{n} 项）。\",\"toast.galRefreshed\":\"相册已刷新。\",\"toast.ipFail\":\"无法识别当前设备 I" \
-    "P。\",\"toast.ipFilled\":\"已填入 {ip}。\",\"toast.loadFail\":\"加载失败，请检查 Wi-Fi 连接。\",\"toast.netErr\":\"网络异常。\",\"toast.pinInvalid\":\"PIN 必须是 6 位数字\",\"to" \
-    "ast.scanning\":\"正在扫描 SD 卡…\",\"toast.theme.auto\":\"主题：跟随系统\",\"toast.theme.dark\":\"主题：深色\",\"toast.theme.light\":\"主题：浅色\",\"toast.zipFail\":\"打包 Z" \
-    "IP 失败，请重试。\",\"zip.progress\":\"正在打包 ZIP {i}/{n}…\"}"
+    ",\"cfg.ap.channel\":\"AP 信道（推荐 149 / 36 / 6）\",\"cfg.ap.pass\":\"AP 热点密码（至少 8 位）\",\"cfg.ap.ssid\":\"AP 热点名称（SSID）\",\"cfg.autoStart\":\"开机自动开启文件共享\"," \
+    "\"cfg.ftp.auto\":\"边拍边推（新拍自动入队）\",\"cfg.ftp.dir\":\"远端存储目录\",\"cfg.ftp.enable\":\"启用 FTP/HTTP 推图\",\"cfg.ftp.fillIp\":\"填入本机 IP\",\"cfg.ftp.pass\":\"密" \
+    "码\",\"cfg.ftp.pushNow\":\"立即推送未传照片\",\"cfg.ftp.raw\":\"同时推送 ARW 原片\",\"cfg.ftp.stat\":\"FTP：{s} · 成功 {ok} · 队列 {q}{p}{k}\",\"cfg.ftp.title\":\"FTP 后台自" \
+    "动推图\",\"cfg.ftp.url\":\"FTP / HTTP 服务器地址\",\"cfg.ftp.user\":\"账号\",\"cfg.pass.keep\":\"已设置，留空则保持不变\",\"cfg.pass.none\":\"未设置\",\"cfg.pin.hint\":\"设置后固" \
+    "定保存到相机；留空则每次开启无线共享时随机生成，并显示在相机「网页快传码」弹窗中。\",\"cfg.pin.label\":\"访问 PIN（6 位数字）\",\"cfg.pin.ph\":\"6 位数字，留空则每次随机\",\"cfg.save\":\"仅保存至相机\",\"cfg.saveApp" \
+    "ly\":\"保存并重启 Wi-Fi\",\"cfg.sta.pass\":\"外部路由器密码\",\"cfg.sta.pass.ph\":\"无密码请留空\",\"cfg.sta.ssid\":\"外部路由器名称（STA SSID）\",\"cfg.sta.ssid.ph\":\"输入家中 / 影" \
+    "棚 Wi-Fi 名称\",\"cfg.wifi.ap\":\"5G AP 相机自建热点\",\"cfg.wifi.mode\":\"工作模式\",\"cfg.wifi.sta\":\"STA 接入外部路由器（DHCP）\",\"cfg.wifi.title\":\"Wi-Fi 模式与热点 / 路由器" \
+    "设置\",\"date.all\":\"全部日期\",\"date.unknown\":\"未知日期\",\"dl.cancel\":\"取消\",\"dl.each\":\"逐张下载\",\"dl.sub\":\"已选 {n} 项，请选择下载方式\",\"dl.title\":\"下载方式\",\"" \
+    "dl.zip\":\"打包下载 (ZIP)\",\"dock.selected\":\"已选 {n} 项\",\"filter.all\":\"全部\",\"filter.beauty\":\"美颜\",\"filter.double\":\"双重曝光\",\"filter.live\":\"Liv" \
+    "e\",\"filter.sd\":\"SD 卡\",\"fs.download\":\"下载\",\"fs.empty\":\"此目录为空。\",\"fs.folder\":\"文件夹\",\"fs.up\":\"上一级\",\"grid.empty\":\"当前分类暂无文件。\",\"grid." \
+    "end\":\"已到底部\",\"grid.loadMore\":\"加载更多\",\"group.byDate\":\"按日期分组\",\"group.dayCount\":\"{n} 个文件\",\"group.flat\":\"平铺列表\",\"group.selectDay\":\"选当天\"" \
+    ",\"lb.close\":\"关闭\",\"lb.download\":\"下载原图\",\"lb.downloadVideo\":\"下载视频\",\"sel.cancel\":\"取消\",\"sel.download\":\"下载\",\"sel.push\":\"推到 FTP\",\"st" \
+    "at.media\":\"{n} 个文件（{j} JPG / {a} ARW / {v} MP4）\",\"stat.offline\":\"服务未启动\",\"stat.online\":\"服务已启动\",\"tab.gallery\":\"相册\",\"tab.settings\":\"配网 " \
+    "/ FTP\",\"theme.toggle\":\"主题\",\"toast.apPassShort\":\"AP 热点密码至少需要 8 位。\",\"toast.cfgApply\":\"配置已保存，正在重启相机 Wi-Fi…\",\"toast.cfgFail\":\"保存失败。\",\"to" \
+    "ast.cfgSaved\":\"已保存到相机 /setting/zvc/share.ini。\",\"toast.dirFail\":\"读取目录失败。\",\"toast.dirRefreshed\":\"目录已刷新。\",\"toast.ftpNeedUrl\":\"请先填写 FTP 地址。\"" \
+    ",\"toast.ftpQueued\":\"已加入 FTP 队列（{n} 项）。\",\"toast.galRefreshed\":\"相册已刷新。\",\"toast.ipFail\":\"无法识别当前设备 IP。\",\"toast.ipFilled\":\"已填入 {ip}。\",\"toa" \
+    "st.loadFail\":\"加载失败，请检查 Wi-Fi 连接。\",\"toast.netErr\":\"网络异常。\",\"toast.pinInvalid\":\"PIN 必须是 6 位数字\",\"toast.scanning\":\"正在扫描 SD 卡…\",\"toast.theme" \
+    ".auto\":\"主题：跟随系统\",\"toast.theme.dark\":\"主题：深色\",\"toast.theme.light\":\"主题：浅色\",\"toast.zipFail\":\"打包 ZIP 失败，请重试。\",\"zip.progress\":\"正在打包 ZIP {i" \
+    "}/{n}…\"}"
 
 #define ZVP_WEB_DICT_TW \
     "{\"app.title\":\"Sony ZV-E10 無線快傳\",\"auth.doctitle\":\"ZV-E10 無線快傳 · 存取驗證\",\"auth.hint\":\"請掃描相機上的 QR 碼自動登入，或輸入相機螢幕顯示的 6 位數字 PIN 碼。\",\"auth.placeho" \
     "lder\":\"輸入 6 位數字 PIN 碼\",\"auth.submit\":\"解鎖存取\",\"auth.title\":\"無線快傳驗證\",\"bar.deselectAll\":\"取消全選\",\"bar.refresh\":\"重新整理\",\"bar.selectAll\":\"" \
-    "全選\",\"cfg.ap.channel\":\"AP 頻道（建議 149 / 36 / 6）\",\"cfg.ap.pass\":\"AP 熱點密碼（至少 8 位）\",\"cfg.ap.ssid\":\"AP 熱點名稱（SSID）\",\"cfg.ftp.auto\":\"邊拍邊推（新拍自動排" \
-    "隊）\",\"cfg.ftp.dir\":\"遠端儲存目錄\",\"cfg.ftp.enable\":\"啟用 FTP/HTTP 推圖\",\"cfg.ftp.fillIp\":\"填入本機 IP\",\"cfg.ftp.pass\":\"密碼\",\"cfg.ftp.pushNow\":\"立即推" \
-    "送未傳照片\",\"cfg.ftp.raw\":\"同時推送 ARW 原始檔\",\"cfg.ftp.stat\":\"FTP：{s} · 成功 {ok} · 佇列 {q}{p}{k}\",\"cfg.ftp.title\":\"FTP 背景自動推圖\",\"cfg.ftp.url\":\"FTP " \
-    "/ HTTP 伺服器位址\",\"cfg.ftp.user\":\"帳號\",\"cfg.pass.keep\":\"已設定，留空則保持不變\",\"cfg.pass.none\":\"未設定\",\"cfg.pin.hint\":\"設定後固定儲存到相機；留空則每次開啟無線共享時隨機產生，並顯示在" \
-    "相機「網頁快傳碼」彈窗中。\",\"cfg.pin.label\":\"存取 PIN（6 位數字）\",\"cfg.pin.ph\":\"6 位數字，留空則每次隨機\",\"cfg.save\":\"僅儲存至相機\",\"cfg.saveApply\":\"儲存並重啟 Wi-Fi\",\"cfg.s" \
-    "ta.pass\":\"外部路由器密碼\",\"cfg.sta.pass.ph\":\"無密碼請留空\",\"cfg.sta.ssid\":\"外部路由器名稱（STA SSID）\",\"cfg.sta.ssid.ph\":\"輸入家中 / 攝影棚 Wi-Fi 名稱\",\"cfg.wifi.ap\"" \
-    ":\"5G AP 相機自建熱點\",\"cfg.wifi.mode\":\"運作模式\",\"cfg.wifi.sta\":\"STA 連線外部路由器（DHCP）\",\"cfg.wifi.title\":\"Wi-Fi 模式與熱點 / 路由器設定\",\"date.all\":\"全部日期\",\"" \
-    "date.unknown\":\"未知日期\",\"dl.cancel\":\"取消\",\"dl.each\":\"逐張下載\",\"dl.sub\":\"已選 {n} 項，請選擇下載方式\",\"dl.title\":\"下載方式\",\"dl.zip\":\"打包下載 (ZIP)\",\"do" \
-    "ck.selected\":\"已選 {n} 項\",\"filter.all\":\"全部\",\"filter.sd\":\"SD 卡\",\"fs.download\":\"下載\",\"fs.empty\":\"此資料夾是空的。\",\"fs.folder\":\"資料夾\",\"fs.up" \
-    "\":\"上一層\",\"grid.empty\":\"目前分類沒有檔案。\",\"grid.end\":\"已到底部\",\"grid.loadMore\":\"載入更多\",\"group.byDate\":\"依日期分組\",\"group.dayCount\":\"{n} 個檔案\",\"g" \
-    "roup.flat\":\"平鋪清單\",\"group.selectDay\":\"選當天\",\"lb.close\":\"關閉\",\"lb.download\":\"下載原圖\",\"lb.downloadVideo\":\"下載影片\",\"sel.cancel\":\"取消\",\"se" \
-    "l.download\":\"下載\",\"sel.push\":\"推到 FTP\",\"stat.media\":\"{n} 個檔案（{j} JPG / {a} ARW / {v} MP4）\",\"stat.offline\":\"服務未啟動\",\"stat.online\":\"服務已啟動" \
-    "\",\"tab.gallery\":\"相簿\",\"tab.settings\":\"配網 / FTP\",\"theme.toggle\":\"主題\",\"toast.apPassShort\":\"AP 熱點密碼至少需要 8 位。\",\"toast.cfgApply\":\"設定已儲存，" \
-    "正在重啟相機 Wi-Fi…\",\"toast.cfgFail\":\"儲存失敗。\",\"toast.cfgSaved\":\"已儲存到相機 /setting/zvc/share.ini。\",\"toast.dirFail\":\"讀取目錄失敗。\",\"toast.dirRefreshed\"" \
-    ":\"目錄已重新整理。\",\"toast.ftpNeedUrl\":\"請先填寫 FTP 位址。\",\"toast.ftpQueued\":\"已加入 FTP 佇列（{n} 項）。\",\"toast.galRefreshed\":\"相簿已重新整理。\",\"toast.ipFail\":\"" \
-    "無法辨識目前裝置 IP。\",\"toast.ipFilled\":\"已填入 {ip}。\",\"toast.loadFail\":\"載入失敗，請檢查 Wi-Fi 連線。\",\"toast.netErr\":\"網路異常。\",\"toast.pinInvalid\":\"PIN 必須是 6 " \
-    "位數字\",\"toast.scanning\":\"正在掃描 SD 卡…\",\"toast.theme.auto\":\"主題：跟隨系統\",\"toast.theme.dark\":\"主題：深色\",\"toast.theme.light\":\"主題：淺色\",\"toast.zipFai" \
-    "l\":\"打包 ZIP 失敗，請重試。\",\"zip.progress\":\"正在打包 ZIP {i}/{n}…\"}"
+    "全選\",\"cfg.ap.channel\":\"AP 頻道（建議 149 / 36 / 6）\",\"cfg.ap.pass\":\"AP 熱點密碼（至少 8 位）\",\"cfg.ap.ssid\":\"AP 熱點名稱（SSID）\",\"cfg.autoStart\":\"開機自動開啟檔案共" \
+    "享\",\"cfg.ftp.auto\":\"邊拍邊推（新拍自動排隊）\",\"cfg.ftp.dir\":\"遠端儲存目錄\",\"cfg.ftp.enable\":\"啟用 FTP/HTTP 推圖\",\"cfg.ftp.fillIp\":\"填入本機 IP\",\"cfg.ftp.pass\"" \
+    ":\"密碼\",\"cfg.ftp.pushNow\":\"立即推送未傳照片\",\"cfg.ftp.raw\":\"同時推送 ARW 原始檔\",\"cfg.ftp.stat\":\"FTP：{s} · 成功 {ok} · 佇列 {q}{p}{k}\",\"cfg.ftp.title\":\"FT" \
+    "P 背景自動推圖\",\"cfg.ftp.url\":\"FTP / HTTP 伺服器位址\",\"cfg.ftp.user\":\"帳號\",\"cfg.pass.keep\":\"已設定，留空則保持不變\",\"cfg.pass.none\":\"未設定\",\"cfg.pin.hint\":\"" \
+    "設定後固定儲存到相機；留空則每次開啟無線共享時隨機產生，並顯示在相機「網頁快傳碼」彈窗中。\",\"cfg.pin.label\":\"存取 PIN（6 位數字）\",\"cfg.pin.ph\":\"6 位數字，留空則每次隨機\",\"cfg.save\":\"僅儲存至相機\",\"cfg.sav" \
+    "eApply\":\"儲存並重啟 Wi-Fi\",\"cfg.sta.pass\":\"外部路由器密碼\",\"cfg.sta.pass.ph\":\"無密碼請留空\",\"cfg.sta.ssid\":\"外部路由器名稱（STA SSID）\",\"cfg.sta.ssid.ph\":\"輸入家中" \
+    " / 攝影棚 Wi-Fi 名稱\",\"cfg.wifi.ap\":\"5G AP 相機自建熱點\",\"cfg.wifi.mode\":\"運作模式\",\"cfg.wifi.sta\":\"STA 連線外部路由器（DHCP）\",\"cfg.wifi.title\":\"Wi-Fi 模式與熱點 " \
+    "/ 路由器設定\",\"date.all\":\"全部日期\",\"date.unknown\":\"未知日期\",\"dl.cancel\":\"取消\",\"dl.each\":\"逐張下載\",\"dl.sub\":\"已選 {n} 項，請選擇下載方式\",\"dl.title\":\"下載方" \
+    "式\",\"dl.zip\":\"打包下載 (ZIP)\",\"dock.selected\":\"已選 {n} 項\",\"filter.all\":\"全部\",\"filter.beauty\":\"美顏\",\"filter.double\":\"雙重曝光\",\"filter.live\"" \
+    ":\"Live\",\"filter.sd\":\"SD 卡\",\"fs.download\":\"下載\",\"fs.empty\":\"此資料夾是空的。\",\"fs.folder\":\"資料夾\",\"fs.up\":\"上一層\",\"grid.empty\":\"目前分類沒有檔案。\"" \
+    ",\"grid.end\":\"已到底部\",\"grid.loadMore\":\"載入更多\",\"group.byDate\":\"依日期分組\",\"group.dayCount\":\"{n} 個檔案\",\"group.flat\":\"平鋪清單\",\"group.selectDay\"" \
+    ":\"選當天\",\"lb.close\":\"關閉\",\"lb.download\":\"下載原圖\",\"lb.downloadVideo\":\"下載影片\",\"sel.cancel\":\"取消\",\"sel.download\":\"下載\",\"sel.push\":\"推到 FT" \
+    "P\",\"stat.media\":\"{n} 個檔案（{j} JPG / {a} ARW / {v} MP4）\",\"stat.offline\":\"服務未啟動\",\"stat.online\":\"服務已啟動\",\"tab.gallery\":\"相簿\",\"tab.settings" \
+    "\":\"配網 / FTP\",\"theme.toggle\":\"主題\",\"toast.apPassShort\":\"AP 熱點密碼至少需要 8 位。\",\"toast.cfgApply\":\"設定已儲存，正在重啟相機 Wi-Fi…\",\"toast.cfgFail\":\"儲存失敗" \
+    "。\",\"toast.cfgSaved\":\"已儲存到相機 /setting/zvc/share.ini。\",\"toast.dirFail\":\"讀取目錄失敗。\",\"toast.dirRefreshed\":\"目錄已重新整理。\",\"toast.ftpNeedUrl\":\"請先填" \
+    "寫 FTP 位址。\",\"toast.ftpQueued\":\"已加入 FTP 佇列（{n} 項）。\",\"toast.galRefreshed\":\"相簿已重新整理。\",\"toast.ipFail\":\"無法辨識目前裝置 IP。\",\"toast.ipFilled\":\"已填入 " \
+    "{ip}。\",\"toast.loadFail\":\"載入失敗，請檢查 Wi-Fi 連線。\",\"toast.netErr\":\"網路異常。\",\"toast.pinInvalid\":\"PIN 必須是 6 位數字\",\"toast.scanning\":\"正在掃描 SD 卡…\"," \
+    "\"toast.theme.auto\":\"主題：跟隨系統\",\"toast.theme.dark\":\"主題：深色\",\"toast.theme.light\":\"主題：淺色\",\"toast.zipFail\":\"打包 ZIP 失敗，請重試。\",\"zip.progress\":" \
+    "\"正在打包 ZIP {i}/{n}…\"}"
 
 #define ZVP_WEB_DICT_EN \
     "{\"app.title\":\"ZV-E10 Wireless Share\",\"auth.doctitle\":\"ZV-E10 Wireless Share · Verification\",\"auth.hint\":\"Scan the QR code on the camera to " \
     "sign in automatically, or type the 6-digit PIN shown on the camera screen.\",\"auth.placeholder\":\"Enter the 6-digit PIN\",\"auth.submit\":\"Unlock\"" \
     ",\"auth.title\":\"Wireless share verification\",\"bar.deselectAll\":\"Clear all\",\"bar.refresh\":\"Refresh\",\"bar.selectAll\":\"Select all\",\"cfg.a" \
     "p.channel\":\"Hotspot channel (149 / 36 / 6 recommended)\",\"cfg.ap.pass\":\"Hotspot password (8 characters or more)\",\"cfg.ap.ssid\":\"Hotspot name " \
-    "(SSID)\",\"cfg.ftp.auto\":\"Upload while shooting\",\"cfg.ftp.dir\":\"Remote folder\",\"cfg.ftp.enable\":\"Enable FTP/HTTP upload\",\"cfg.ftp.fillIp\"" \
-    ":\"Use my IP\",\"cfg.ftp.pass\":\"Password\",\"cfg.ftp.pushNow\":\"Upload everything pending now\",\"cfg.ftp.raw\":\"Also upload ARW originals\",\"cfg" \
-    ".ftp.stat\":\"FTP: {s} · sent {ok} · queued {q}{p}{k}\",\"cfg.ftp.title\":\"Background FTP upload\",\"cfg.ftp.url\":\"FTP / HTTP server\",\"cfg.ftp.us" \
-    "er\":\"User\",\"cfg.pass.keep\":\"Set — leave blank to keep it\",\"cfg.pass.none\":\"Not set\",\"cfg.pin.hint\":\"Saved to the camera and kept fixed. " \
-    "Leave blank to generate a random PIN each time sharing starts (shown in the camera's QR Connect popup).\",\"cfg.pin.label\":\"Access PIN (6 digits)\"," \
-    "\"cfg.pin.ph\":\"6 digits; leave blank to randomize each time\",\"cfg.save\":\"Save to camera\",\"cfg.saveApply\":\"Save and restart Wi-Fi\",\"cfg.sta" \
-    ".pass\":\"Router password\",\"cfg.sta.pass.ph\":\"Leave empty for an open network\",\"cfg.sta.ssid\":\"Router name (STA SSID)\",\"cfg.sta.ssid.ph\":\"" \
-    "Your home or studio Wi-Fi\",\"cfg.wifi.ap\":\"5G AP — camera creates the hotspot\",\"cfg.wifi.mode\":\"Mode\",\"cfg.wifi.sta\":\"STA — join an existin" \
-    "g router (DHCP)\",\"cfg.wifi.title\":\"Wi-Fi mode, hotspot and router\",\"date.all\":\"All dates\",\"date.unknown\":\"No date\",\"dl.cancel\":\"Cancel" \
-    "\",\"dl.each\":\"Download one by one\",\"dl.sub\":\"{n} items selected — choose how to download.\",\"dl.title\":\"Download method\",\"dl.zip\":\"Downl" \
-    "oad as ZIP\",\"dock.selected\":\"{n} selected\",\"filter.all\":\"All\",\"filter.sd\":\"SD card\",\"fs.download\":\"Download\",\"fs.empty\":\"This fold" \
-    "er is empty.\",\"fs.folder\":\"Folder\",\"fs.up\":\"Up\",\"grid.empty\":\"No files in this category.\",\"grid.end\":\"End of list\",\"grid.loadMore\":" \
-    "\"Load more\",\"group.byDate\":\"Grouped by date\",\"group.dayCount\":\"{n} files\",\"group.flat\":\"Flat list\",\"group.selectDay\":\"Select day\",\"" \
-    "lb.close\":\"Close\",\"lb.download\":\"Download original\",\"lb.downloadVideo\":\"Download video\",\"sel.cancel\":\"Cancel\",\"sel.download\":\"Downlo" \
-    "ad\",\"sel.push\":\"To FTP\",\"stat.media\":\"{n} files ({j} JPG / {a} ARW / {v} MP4)\",\"stat.offline\":\"Offline\",\"stat.online\":\"Online\",\"tab." \
-    "gallery\":\"Gallery\",\"tab.settings\":\"Wi-Fi / FTP\",\"theme.toggle\":\"Theme\",\"toast.apPassShort\":\"The hotspot password needs 8 characters or m" \
-    "ore.\",\"toast.cfgApply\":\"Saved. Restarting the camera Wi-Fi…\",\"toast.cfgFail\":\"Could not save.\",\"toast.cfgSaved\":\"Saved to /setting/zvc/sha" \
-    "re.ini on the camera.\",\"toast.dirFail\":\"Could not read the folder.\",\"toast.dirRefreshed\":\"Folder refreshed.\",\"toast.ftpNeedUrl\":\"Set the F" \
-    "TP address first.\",\"toast.ftpQueued\":\"Queued {n} file(s) for FTP.\",\"toast.galRefreshed\":\"Gallery refreshed.\",\"toast.ipFail\":\"Could not det" \
-    "ect this device's IP.\",\"toast.ipFilled\":\"Filled in {ip}.\",\"toast.loadFail\":\"Could not load. Check the Wi-Fi connection.\",\"toast.netErr\":\"N" \
-    "etwork error.\",\"toast.pinInvalid\":\"PIN must be exactly 6 digits.\",\"toast.scanning\":\"Scanning the SD card…\",\"toast.theme.auto\":\"Theme: foll" \
-    "ow the system\",\"toast.theme.dark\":\"Theme: dark\",\"toast.theme.light\":\"Theme: light\",\"toast.zipFail\":\"Could not create the ZIP file.\",\"zip" \
-    ".progress\":\"Packing ZIP {i}/{n}…\"}"
+    "(SSID)\",\"cfg.autoStart\":\"Auto-start wireless share on boot\",\"cfg.ftp.auto\":\"Upload while shooting\",\"cfg.ftp.dir\":\"Remote folder\",\"cfg.ft" \
+    "p.enable\":\"Enable FTP/HTTP upload\",\"cfg.ftp.fillIp\":\"Use my IP\",\"cfg.ftp.pass\":\"Password\",\"cfg.ftp.pushNow\":\"Upload everything pending n" \
+    "ow\",\"cfg.ftp.raw\":\"Also upload ARW originals\",\"cfg.ftp.stat\":\"FTP: {s} · sent {ok} · queued {q}{p}{k}\",\"cfg.ftp.title\":\"Background FTP upl" \
+    "oad\",\"cfg.ftp.url\":\"FTP / HTTP server\",\"cfg.ftp.user\":\"User\",\"cfg.pass.keep\":\"Set — leave blank to keep it\",\"cfg.pass.none\":\"Not set\"" \
+    ",\"cfg.pin.hint\":\"Saved to the camera and kept fixed. Leave blank to generate a random PIN each time sharing starts (shown in the camera's QR Connec" \
+    "t popup).\",\"cfg.pin.label\":\"Access PIN (6 digits)\",\"cfg.pin.ph\":\"6 digits; leave blank to randomize each time\",\"cfg.save\":\"Save to camera\"" \
+    ",\"cfg.saveApply\":\"Save and restart Wi-Fi\",\"cfg.sta.pass\":\"Router password\",\"cfg.sta.pass.ph\":\"Leave empty for an open network\",\"cfg.sta.s" \
+    "sid\":\"Router name (STA SSID)\",\"cfg.sta.ssid.ph\":\"Your home or studio Wi-Fi\",\"cfg.wifi.ap\":\"5G AP — camera creates the hotspot\",\"cfg.wifi.m" \
+    "ode\":\"Mode\",\"cfg.wifi.sta\":\"STA — join an existing router (DHCP)\",\"cfg.wifi.title\":\"Wi-Fi mode, hotspot and router\",\"date.all\":\"All date" \
+    "s\",\"date.unknown\":\"No date\",\"dl.cancel\":\"Cancel\",\"dl.each\":\"Download one by one\",\"dl.sub\":\"{n} items selected — choose how to download" \
+    ".\",\"dl.title\":\"Download method\",\"dl.zip\":\"Download as ZIP\",\"dock.selected\":\"{n} selected\",\"filter.all\":\"All\",\"filter.beauty\":\"Beau" \
+    "ty\",\"filter.double\":\"Double\",\"filter.live\":\"Live\",\"filter.sd\":\"SD card\",\"fs.download\":\"Download\",\"fs.empty\":\"This folder is empty." \
+    "\",\"fs.folder\":\"Folder\",\"fs.up\":\"Up\",\"grid.empty\":\"No files in this category.\",\"grid.end\":\"End of list\",\"grid.loadMore\":\"Load more\"" \
+    ",\"group.byDate\":\"Grouped by date\",\"group.dayCount\":\"{n} files\",\"group.flat\":\"Flat list\",\"group.selectDay\":\"Select day\",\"lb.close\":\"" \
+    "Close\",\"lb.download\":\"Download original\",\"lb.downloadVideo\":\"Download video\",\"sel.cancel\":\"Cancel\",\"sel.download\":\"Download\",\"sel.pu" \
+    "sh\":\"To FTP\",\"stat.media\":\"{n} files ({j} JPG / {a} ARW / {v} MP4)\",\"stat.offline\":\"Offline\",\"stat.online\":\"Online\",\"tab.gallery\":\"G" \
+    "allery\",\"tab.settings\":\"Wi-Fi / FTP\",\"theme.toggle\":\"Theme\",\"toast.apPassShort\":\"The hotspot password needs 8 characters or more.\",\"toas" \
+    "t.cfgApply\":\"Saved. Restarting the camera Wi-Fi…\",\"toast.cfgFail\":\"Could not save.\",\"toast.cfgSaved\":\"Saved to /setting/zvc/share.ini on the" \
+    " camera.\",\"toast.dirFail\":\"Could not read the folder.\",\"toast.dirRefreshed\":\"Folder refreshed.\",\"toast.ftpNeedUrl\":\"Set the FTP address fi" \
+    "rst.\",\"toast.ftpQueued\":\"Queued {n} file(s) for FTP.\",\"toast.galRefreshed\":\"Gallery refreshed.\",\"toast.ipFail\":\"Could not detect this devi" \
+    "ce's IP.\",\"toast.ipFilled\":\"Filled in {ip}.\",\"toast.loadFail\":\"Could not load. Check the Wi-Fi connection.\",\"toast.netErr\":\"Network error." \
+    "\",\"toast.pinInvalid\":\"PIN must be exactly 6 digits.\",\"toast.scanning\":\"Scanning the SD card…\",\"toast.theme.auto\":\"Theme: follow the system" \
+    "\",\"toast.theme.dark\":\"Theme: dark\",\"toast.theme.light\":\"Theme: light\",\"toast.zipFail\":\"Could not create the ZIP file.\",\"zip.progress\":\"" \
+    "Packing ZIP {i}/{n}…\"}"
 
 #define ZVP_WEB_DICT_VI \
     "{\"app.title\":\"ZV-E10 Chia sẻ không dây\",\"auth.doctitle\":\"ZV-E10 Chia sẻ không dây · Xác thực\",\"auth.hint\":\"Quét mã QR trên máy ảnh để vào t" \
     "hẳng, hoặc nhập mã PIN 6 chữ số hiện trên màn hình máy ảnh.\",\"auth.placeholder\":\"Nhập mã PIN 6 chữ số\",\"auth.submit\":\"Mở khoá\",\"auth.title\"" \
     ":\"Xác thực chia sẻ không dây\",\"bar.deselectAll\":\"Bỏ chọn hết\",\"bar.refresh\":\"Làm mới\",\"bar.selectAll\":\"Chọn tất cả\",\"cfg.ap.channel\":\"" \
-    "Kênh phát (nên dùng 149 / 36 / 6)\",\"cfg.ap.pass\":\"Mật khẩu điểm phát (từ 8 ký tự)\",\"cfg.ap.ssid\":\"Tên điểm phát (SSID)\",\"cfg.ftp.auto\":\"Vừ" \
-    "a chụp vừa đẩy\",\"cfg.ftp.dir\":\"Thư mục đích\",\"cfg.ftp.enable\":\"Bật đẩy FTP/HTTP\",\"cfg.ftp.fillIp\":\"Điền IP máy tôi\",\"cfg.ftp.pass\":\"Mậ" \
-    "t khẩu\",\"cfg.ftp.pushNow\":\"Đẩy ngay những ảnh còn tồn\",\"cfg.ftp.raw\":\"Đẩy kèm file ARW gốc\",\"cfg.ftp.stat\":\"FTP: {s} · đã gửi {ok} · hàng " \
-    "đợi {q}{p}{k}\",\"cfg.ftp.title\":\"Tự động đẩy ảnh lên FTP\",\"cfg.ftp.url\":\"Địa chỉ máy chủ FTP / HTTP\",\"cfg.ftp.user\":\"Tài khoản\",\"cfg.pass" \
-    ".keep\":\"Đã đặt — để trống nếu giữ nguyên\",\"cfg.pass.none\":\"Chưa đặt\",\"cfg.pin.hint\":\"Lưu cố định vào máy ảnh; để trống để tạo PIN ngẫu nhiên" \
-    " mỗi lần bật chia sẻ (hiện trong hộp QR trên máy ảnh).\",\"cfg.pin.label\":\"Mã PIN truy cập (6 chữ số)\",\"cfg.pin.ph\":\"6 chữ số; để trống để ngẫu " \
-    "nhiên mỗi lần\",\"cfg.save\":\"Chỉ lưu vào máy ảnh\",\"cfg.saveApply\":\"Lưu và khởi động lại Wi-Fi\",\"cfg.sta.pass\":\"Mật khẩu router\",\"cfg.sta.p" \
-    "ass.ph\":\"Để trống nếu mạng không mật khẩu\",\"cfg.sta.ssid\":\"Tên router (STA SSID)\",\"cfg.sta.ssid.ph\":\"Wi-Fi nhà hoặc studio của bạn\",\"cfg.w" \
-    "ifi.ap\":\"5G AP — máy ảnh tự phát sóng\",\"cfg.wifi.mode\":\"Chế độ\",\"cfg.wifi.sta\":\"STA — vào router có sẵn (DHCP)\",\"cfg.wifi.title\":\"Chế độ" \
-    " Wi-Fi, điểm phát và router\",\"date.all\":\"Mọi ngày\",\"date.unknown\":\"Không rõ ngày\",\"dl.cancel\":\"Hủy\",\"dl.each\":\"Tải từng tệp\",\"dl.sub" \
-    "\":\"Đã chọn {n} mục — chọn cách tải xuống.\",\"dl.title\":\"Cách tải xuống\",\"dl.zip\":\"Tải dạng ZIP\",\"dock.selected\":\"Đã chọn {n}\",\"filter.a" \
-    "ll\":\"Tất cả\",\"filter.sd\":\"Thẻ SD\",\"fs.download\":\"Tải\",\"fs.empty\":\"Thư mục này trống.\",\"fs.folder\":\"Thư mục\",\"fs.up\":\"Lên một cấp" \
-    "\",\"grid.empty\":\"Chưa có tệp nào trong mục này.\",\"grid.end\":\"Đã hết danh sách\",\"grid.loadMore\":\"Tải thêm\",\"group.byDate\":\"Nhóm theo ngà" \
-    "y\",\"group.dayCount\":\"{n} tệp\",\"group.flat\":\"Danh sách phẳng\",\"group.selectDay\":\"Chọn cả ngày\",\"lb.close\":\"Đóng\",\"lb.download\":\"Tải" \
-    " ảnh gốc\",\"lb.downloadVideo\":\"Tải video\",\"sel.cancel\":\"Bỏ chọn\",\"sel.download\":\"Tải về\",\"sel.push\":\"Đẩy FTP\",\"stat.media\":\"{n} tệp" \
-    " ({j} JPG / {a} ARW / {v} MP4)\",\"stat.offline\":\"Đã tắt\",\"stat.online\":\"Đang chạy\",\"tab.gallery\":\"Thư viện\",\"tab.settings\":\"Wi-Fi / FTP" \
-    "\",\"theme.toggle\":\"Giao diện\",\"toast.apPassShort\":\"Mật khẩu điểm phát phải từ 8 ký tự.\",\"toast.cfgApply\":\"Đã lưu. Đang khởi động lại Wi-Fi " \
-    "máy ảnh…\",\"toast.cfgFail\":\"Lưu không thành công.\",\"toast.cfgSaved\":\"Đã lưu vào /setting/zvc/share.ini trên máy ảnh.\",\"toast.dirFail\":\"Khôn" \
-    "g đọc được thư mục.\",\"toast.dirRefreshed\":\"Đã làm mới thư mục.\",\"toast.ftpNeedUrl\":\"Hãy điền địa chỉ FTP trước.\",\"toast.ftpQueued\":\"Đã xếp" \
-    " {n} tệp vào hàng đợi FTP.\",\"toast.galRefreshed\":\"Đã làm mới thư viện.\",\"toast.ipFail\":\"Không nhận ra IP của thiết bị này.\",\"toast.ipFilled\"" \
-    ":\"Đã điền {ip}.\",\"toast.loadFail\":\"Không tải được. Kiểm tra lại kết nối Wi-Fi.\",\"toast.netErr\":\"Lỗi mạng.\",\"toast.pinInvalid\":\"PIN phải g" \
-    "ồm đúng 6 chữ số.\",\"toast.scanning\":\"Đang quét thẻ SD…\",\"toast.theme.auto\":\"Giao diện: theo hệ thống\",\"toast.theme.dark\":\"Giao diện: tối\"" \
-    ",\"toast.theme.light\":\"Giao diện: sáng\",\"toast.zipFail\":\"Không thể tạo tệp ZIP.\",\"zip.progress\":\"Đang đóng gói ZIP {i}/{n}…\"}"
+    "Kênh phát (nên dùng 149 / 36 / 6)\",\"cfg.ap.pass\":\"Mật khẩu điểm phát (từ 8 ký tự)\",\"cfg.ap.ssid\":\"Tên điểm phát (SSID)\",\"cfg.autoStart\":\"T" \
+    "ự bật chia sẻ khi khởi động\",\"cfg.ftp.auto\":\"Vừa chụp vừa đẩy\",\"cfg.ftp.dir\":\"Thư mục đích\",\"cfg.ftp.enable\":\"Bật đẩy FTP/HTTP\",\"cfg.ftp" \
+    ".fillIp\":\"Điền IP máy tôi\",\"cfg.ftp.pass\":\"Mật khẩu\",\"cfg.ftp.pushNow\":\"Đẩy ngay những ảnh còn tồn\",\"cfg.ftp.raw\":\"Đẩy kèm file ARW gốc\"" \
+    ",\"cfg.ftp.stat\":\"FTP: {s} · đã gửi {ok} · hàng đợi {q}{p}{k}\",\"cfg.ftp.title\":\"Tự động đẩy ảnh lên FTP\",\"cfg.ftp.url\":\"Địa chỉ máy chủ FTP " \
+    "/ HTTP\",\"cfg.ftp.user\":\"Tài khoản\",\"cfg.pass.keep\":\"Đã đặt — để trống nếu giữ nguyên\",\"cfg.pass.none\":\"Chưa đặt\",\"cfg.pin.hint\":\"Lưu c" \
+    "ố định vào máy ảnh; để trống để tạo PIN ngẫu nhiên mỗi lần bật chia sẻ (hiện trong hộp QR trên máy ảnh).\",\"cfg.pin.label\":\"Mã PIN truy cập (6 chữ " \
+    "số)\",\"cfg.pin.ph\":\"6 chữ số; để trống để ngẫu nhiên mỗi lần\",\"cfg.save\":\"Chỉ lưu vào máy ảnh\",\"cfg.saveApply\":\"Lưu và khởi động lại Wi-Fi\"" \
+    ",\"cfg.sta.pass\":\"Mật khẩu router\",\"cfg.sta.pass.ph\":\"Để trống nếu mạng không mật khẩu\",\"cfg.sta.ssid\":\"Tên router (STA SSID)\",\"cfg.sta.ss" \
+    "id.ph\":\"Wi-Fi nhà hoặc studio của bạn\",\"cfg.wifi.ap\":\"5G AP — máy ảnh tự phát sóng\",\"cfg.wifi.mode\":\"Chế độ\",\"cfg.wifi.sta\":\"STA — vào r" \
+    "outer có sẵn (DHCP)\",\"cfg.wifi.title\":\"Chế độ Wi-Fi, điểm phát và router\",\"date.all\":\"Mọi ngày\",\"date.unknown\":\"Không rõ ngày\",\"dl.cance" \
+    "l\":\"Hủy\",\"dl.each\":\"Tải từng tệp\",\"dl.sub\":\"Đã chọn {n} mục — chọn cách tải xuống.\",\"dl.title\":\"Cách tải xuống\",\"dl.zip\":\"Tải dạng Z" \
+    "IP\",\"dock.selected\":\"Đã chọn {n}\",\"filter.all\":\"Tất cả\",\"filter.beauty\":\"Làm đẹp\",\"filter.double\":\"Phơi kép\",\"filter.live\":\"Live\"" \
+    ",\"filter.sd\":\"Thẻ SD\",\"fs.download\":\"Tải\",\"fs.empty\":\"Thư mục này trống.\",\"fs.folder\":\"Thư mục\",\"fs.up\":\"Lên một cấp\",\"grid.empty" \
+    "\":\"Chưa có tệp nào trong mục này.\",\"grid.end\":\"Đã hết danh sách\",\"grid.loadMore\":\"Tải thêm\",\"group.byDate\":\"Nhóm theo ngày\",\"group.day" \
+    "Count\":\"{n} tệp\",\"group.flat\":\"Danh sách phẳng\",\"group.selectDay\":\"Chọn cả ngày\",\"lb.close\":\"Đóng\",\"lb.download\":\"Tải ảnh gốc\",\"lb" \
+    ".downloadVideo\":\"Tải video\",\"sel.cancel\":\"Bỏ chọn\",\"sel.download\":\"Tải về\",\"sel.push\":\"Đẩy FTP\",\"stat.media\":\"{n} tệp ({j} JPG / {a}" \
+    " ARW / {v} MP4)\",\"stat.offline\":\"Đã tắt\",\"stat.online\":\"Đang chạy\",\"tab.gallery\":\"Thư viện\",\"tab.settings\":\"Wi-Fi / FTP\",\"theme.togg" \
+    "le\":\"Giao diện\",\"toast.apPassShort\":\"Mật khẩu điểm phát phải từ 8 ký tự.\",\"toast.cfgApply\":\"Đã lưu. Đang khởi động lại Wi-Fi máy ảnh…\",\"to" \
+    "ast.cfgFail\":\"Lưu không thành công.\",\"toast.cfgSaved\":\"Đã lưu vào /setting/zvc/share.ini trên máy ảnh.\",\"toast.dirFail\":\"Không đọc được thư " \
+    "mục.\",\"toast.dirRefreshed\":\"Đã làm mới thư mục.\",\"toast.ftpNeedUrl\":\"Hãy điền địa chỉ FTP trước.\",\"toast.ftpQueued\":\"Đã xếp {n} tệp vào hà" \
+    "ng đợi FTP.\",\"toast.galRefreshed\":\"Đã làm mới thư viện.\",\"toast.ipFail\":\"Không nhận ra IP của thiết bị này.\",\"toast.ipFilled\":\"Đã điền {ip" \
+    "}.\",\"toast.loadFail\":\"Không tải được. Kiểm tra lại kết nối Wi-Fi.\",\"toast.netErr\":\"Lỗi mạng.\",\"toast.pinInvalid\":\"PIN phải gồm đúng 6 chữ " \
+    "số.\",\"toast.scanning\":\"Đang quét thẻ SD…\",\"toast.theme.auto\":\"Giao diện: theo hệ thống\",\"toast.theme.dark\":\"Giao diện: tối\",\"toast.theme" \
+    ".light\":\"Giao diện: sáng\",\"toast.zipFail\":\"Không thể tạo tệp ZIP.\",\"zip.progress\":\"Đang đóng gói ZIP {i}/{n}…\"}"
 
 #define ZVP_WEB_DICT_JA \
     "{\"app.title\":\"ZV-E10 ワイヤレス転送\",\"auth.doctitle\":\"ZV-E10 ワイヤレス転送 · 認証\",\"auth.hint\":\"カメラの QR コードを読み取ると自動でログインします。またはカメラ画面に表示された 6 桁の PIN を入力してく" \
     "ださい。\",\"auth.placeholder\":\"6 桁の PIN を入力\",\"auth.submit\":\"ロック解除\",\"auth.title\":\"ワイヤレス転送の認証\",\"bar.deselectAll\":\"選択解除\",\"bar.refresh\":\"更新" \
     "\",\"bar.selectAll\":\"全選択\",\"cfg.ap.channel\":\"チャンネル（149 / 36 / 6 推奨）\",\"cfg.ap.pass\":\"アクセスポイントのパスワード（8 文字以上）\",\"cfg.ap.ssid\":\"アクセスポイント名（SSID" \
-    "）\",\"cfg.ftp.auto\":\"撮影しながら転送\",\"cfg.ftp.dir\":\"保存先フォルダー\",\"cfg.ftp.enable\":\"FTP/HTTP 転送を有効にする\",\"cfg.ftp.fillIp\":\"この端末の IP\",\"cfg.ftp.pass" \
-    "\":\"パスワード\",\"cfg.ftp.pushNow\":\"未転送の写真をいま送る\",\"cfg.ftp.raw\":\"ARW の元ファイルも転送\",\"cfg.ftp.stat\":\"FTP: {s} · 成功 {ok} · 待機 {q}{p}{k}\",\"cfg.ftp.ti" \
-    "tle\":\"FTP バックグラウンド転送\",\"cfg.ftp.url\":\"FTP / HTTP サーバーアドレス\",\"cfg.ftp.user\":\"ユーザー名\",\"cfg.pass.keep\":\"設定済み — 空欄のままで変更しません\",\"cfg.pass.none\"" \
-    ":\"未設定\",\"cfg.pin.hint\":\"保存すると固定されます。空欄の場合は共有を開始するたびにランダム生成され、カメラの「QR接続」画面に表示されます。\",\"cfg.pin.label\":\"アクセス PIN（6桁の数字）\",\"cfg.pin.ph\":\"6桁の数字（空" \
-    "欄なら毎回ランダム）\",\"cfg.save\":\"カメラに保存のみ\",\"cfg.saveApply\":\"保存して Wi-Fi を再起動\",\"cfg.sta.pass\":\"ルーターのパスワード\",\"cfg.sta.pass.ph\":\"パスワードなしの場合は空欄\",\"c" \
-    "fg.sta.ssid\":\"ルーター名（STA SSID）\",\"cfg.sta.ssid.ph\":\"自宅やスタジオの Wi-Fi 名\",\"cfg.wifi.ap\":\"5G AP — カメラがアクセスポイントになる\",\"cfg.wifi.mode\":\"動作モード\",\"c" \
-    "fg.wifi.sta\":\"STA — 既存のルーターに接続（DHCP）\",\"cfg.wifi.title\":\"Wi-Fi モードとアクセスポイント / ルーター\",\"date.all\":\"すべての日付\",\"date.unknown\":\"日付不明\",\"dl.cance" \
-    "l\":\"キャンセル\",\"dl.each\":\"1 枚ずつダウンロード\",\"dl.sub\":\"{n} 件選択中 — ダウンロード方法を選択してください。\",\"dl.title\":\"ダウンロード方法\",\"dl.zip\":\"ZIP でまとめてダウンロード\",\"dock" \
-    ".selected\":\"{n} 件を選択\",\"filter.all\":\"すべて\",\"filter.sd\":\"SD カード\",\"fs.download\":\"保存\",\"fs.empty\":\"このフォルダーは空です。\",\"fs.folder\":\"フォルダー\"," \
-    "\"fs.up\":\"上の階層へ\",\"grid.empty\":\"このカテゴリにファイルはありません。\",\"grid.end\":\"最後まで表示しました\",\"grid.loadMore\":\"さらに読み込む\",\"group.byDate\":\"日付ごと\",\"group." \
-    "dayCount\":\"{n} 件\",\"group.flat\":\"一覧表示\",\"group.selectDay\":\"この日を選択\",\"lb.close\":\"閉じる\",\"lb.download\":\"元画像をダウンロード\",\"lb.downloadVideo\":\"" \
-    "動画をダウンロード\",\"sel.cancel\":\"キャンセル\",\"sel.download\":\"ダウンロード\",\"sel.push\":\"FTP へ送信\",\"stat.media\":\"{n} 件（JPG {j} / ARW {a} / MP4 {v}）\",\"stat" \
-    ".offline\":\"停止中\",\"stat.online\":\"稼働中\",\"tab.gallery\":\"アルバム\",\"tab.settings\":\"Wi-Fi / FTP\",\"theme.toggle\":\"テーマ\",\"toast.apPassShort\":\"" \
-    "アクセスポイントのパスワードは 8 文字以上にしてください。\",\"toast.cfgApply\":\"保存しました。カメラの Wi-Fi を再起動しています…\",\"toast.cfgFail\":\"保存できませんでした。\",\"toast.cfgSaved\":\"カメラの /sett" \
-    "ing/zvc/share.ini に保存しました。\",\"toast.dirFail\":\"フォルダーを読み込めませんでした。\",\"toast.dirRefreshed\":\"フォルダーを更新しました。\",\"toast.ftpNeedUrl\":\"先に FTP アドレスを入力してく" \
-    "ださい。\",\"toast.ftpQueued\":\"{n} 件を FTP キューに追加しました。\",\"toast.galRefreshed\":\"アルバムを更新しました。\",\"toast.ipFail\":\"この端末の IP を取得できませんでした。\",\"toast.ipFil" \
-    "led\":\"{ip} を入力しました。\",\"toast.loadFail\":\"読み込めませんでした。Wi-Fi 接続を確認してください。\",\"toast.netErr\":\"通信エラーです。\",\"toast.pinInvalid\":\"PIN は 6 桁の数字で入力してくださ" \
-    "い。\",\"toast.scanning\":\"SD カードをスキャン中…\",\"toast.theme.auto\":\"テーマ：システムに合わせる\",\"toast.theme.dark\":\"テーマ：ダーク\",\"toast.theme.light\":\"テーマ：ライト\",\"" \
-    "toast.zipFail\":\"ZIP ファイルを作成できませんでした。\",\"zip.progress\":\"ZIP をまとめています {i}/{n}…\"}"
+    "）\",\"cfg.autoStart\":\"起動時に自動でファイル共有を開始\",\"cfg.ftp.auto\":\"撮影しながら転送\",\"cfg.ftp.dir\":\"保存先フォルダー\",\"cfg.ftp.enable\":\"FTP/HTTP 転送を有効にする\",\"cfg.f" \
+    "tp.fillIp\":\"この端末の IP\",\"cfg.ftp.pass\":\"パスワード\",\"cfg.ftp.pushNow\":\"未転送の写真をいま送る\",\"cfg.ftp.raw\":\"ARW の元ファイルも転送\",\"cfg.ftp.stat\":\"FTP: {s} " \
+    "· 成功 {ok} · 待機 {q}{p}{k}\",\"cfg.ftp.title\":\"FTP バックグラウンド転送\",\"cfg.ftp.url\":\"FTP / HTTP サーバーアドレス\",\"cfg.ftp.user\":\"ユーザー名\",\"cfg.pass.keep\":\"" \
+    "設定済み — 空欄のままで変更しません\",\"cfg.pass.none\":\"未設定\",\"cfg.pin.hint\":\"保存すると固定されます。空欄の場合は共有を開始するたびにランダム生成され、カメラの「QR接続」画面に表示されます。\",\"cfg.pin.label\":\"アクセ" \
+    "ス PIN（6桁の数字）\",\"cfg.pin.ph\":\"6桁の数字（空欄なら毎回ランダム）\",\"cfg.save\":\"カメラに保存のみ\",\"cfg.saveApply\":\"保存して Wi-Fi を再起動\",\"cfg.sta.pass\":\"ルーターのパスワード\",\"" \
+    "cfg.sta.pass.ph\":\"パスワードなしの場合は空欄\",\"cfg.sta.ssid\":\"ルーター名（STA SSID）\",\"cfg.sta.ssid.ph\":\"自宅やスタジオの Wi-Fi 名\",\"cfg.wifi.ap\":\"5G AP — カメラがアクセスポイ" \
+    "ントになる\",\"cfg.wifi.mode\":\"動作モード\",\"cfg.wifi.sta\":\"STA — 既存のルーターに接続（DHCP）\",\"cfg.wifi.title\":\"Wi-Fi モードとアクセスポイント / ルーター\",\"date.all\":\"すべての日付" \
+    "\",\"date.unknown\":\"日付不明\",\"dl.cancel\":\"キャンセル\",\"dl.each\":\"1 枚ずつダウンロード\",\"dl.sub\":\"{n} 件選択中 — ダウンロード方法を選択してください。\",\"dl.title\":\"ダウンロード方法\"" \
+    ",\"dl.zip\":\"ZIP でまとめてダウンロード\",\"dock.selected\":\"{n} 件を選択\",\"filter.all\":\"すべて\",\"filter.beauty\":\"美顔\",\"filter.double\":\"多重露光\",\"filter.liv" \
+    "e\":\"Live\",\"filter.sd\":\"SD カード\",\"fs.download\":\"保存\",\"fs.empty\":\"このフォルダーは空です。\",\"fs.folder\":\"フォルダー\",\"fs.up\":\"上の階層へ\",\"grid.empty\":" \
+    "\"このカテゴリにファイルはありません。\",\"grid.end\":\"最後まで表示しました\",\"grid.loadMore\":\"さらに読み込む\",\"group.byDate\":\"日付ごと\",\"group.dayCount\":\"{n} 件\",\"group.flat\"" \
+    ":\"一覧表示\",\"group.selectDay\":\"この日を選択\",\"lb.close\":\"閉じる\",\"lb.download\":\"元画像をダウンロード\",\"lb.downloadVideo\":\"動画をダウンロード\",\"sel.cancel\":\"キャンセル" \
+    "\",\"sel.download\":\"ダウンロード\",\"sel.push\":\"FTP へ送信\",\"stat.media\":\"{n} 件（JPG {j} / ARW {a} / MP4 {v}）\",\"stat.offline\":\"停止中\",\"stat.online\"" \
+    ":\"稼働中\",\"tab.gallery\":\"アルバム\",\"tab.settings\":\"Wi-Fi / FTP\",\"theme.toggle\":\"テーマ\",\"toast.apPassShort\":\"アクセスポイントのパスワードは 8 文字以上にしてください。\",\"" \
+    "toast.cfgApply\":\"保存しました。カメラの Wi-Fi を再起動しています…\",\"toast.cfgFail\":\"保存できませんでした。\",\"toast.cfgSaved\":\"カメラの /setting/zvc/share.ini に保存しました。\",\"toas" \
+    "t.dirFail\":\"フォルダーを読み込めませんでした。\",\"toast.dirRefreshed\":\"フォルダーを更新しました。\",\"toast.ftpNeedUrl\":\"先に FTP アドレスを入力してください。\",\"toast.ftpQueued\":\"{n} 件を" \
+    " FTP キューに追加しました。\",\"toast.galRefreshed\":\"アルバムを更新しました。\",\"toast.ipFail\":\"この端末の IP を取得できませんでした。\",\"toast.ipFilled\":\"{ip} を入力しました。\",\"toast.loa" \
+    "dFail\":\"読み込めませんでした。Wi-Fi 接続を確認してください。\",\"toast.netErr\":\"通信エラーです。\",\"toast.pinInvalid\":\"PIN は 6 桁の数字で入力してください。\",\"toast.scanning\":\"SD カードをスキ" \
+    "ャン中…\",\"toast.theme.auto\":\"テーマ：システムに合わせる\",\"toast.theme.dark\":\"テーマ：ダーク\",\"toast.theme.light\":\"テーマ：ライト\",\"toast.zipFail\":\"ZIP ファイルを作成できませんで" \
+    "した。\",\"zip.progress\":\"ZIP をまとめています {i}/{n}…\"}"
 
 #define ZVP_WEB_DICT_TH \
     "{\"app.title\":\"ZV-E10 แชร์ไฟล์ไร้สาย\",\"auth.doctitle\":\"ZV-E10 แชร์ไร้สาย · ยืนยันตัวตน\",\"auth.hint\":\"สแกนคิวอาร์โค้ดบนกล้องเพื่อเข้าสู่ระบบอ" \
     "ัตโนมัติ หรือกรอกรหัส PIN 6 หลักที่แสดงบนหน้าจอกล้อง\",\"auth.placeholder\":\"กรอกรหัส PIN 6 หลัก\",\"auth.submit\":\"ปลดล็อก\",\"auth.title\":\"ยืนยั" \
     "นการแชร์ไร้สาย\",\"bar.deselectAll\":\"ยกเลิกการเลือก\",\"bar.refresh\":\"รีเฟรช\",\"bar.selectAll\":\"เลือกทั้งหมด\",\"cfg.ap.channel\":\"ช่องสัญญาณ " \
-    "(แนะนำ 149 / 36 / 6)\",\"cfg.ap.pass\":\"รหัสผ่านฮอตสปอต (อย่างน้อย 8 ตัว)\",\"cfg.ap.ssid\":\"ชื่อฮอตสปอต (SSID)\",\"cfg.ftp.auto\":\"ถ่ายไปส่งไป\",\"" \
-    "cfg.ftp.dir\":\"โฟลเดอร์ปลายทาง\",\"cfg.ftp.enable\":\"เปิดการส่ง FTP/HTTP\",\"cfg.ftp.fillIp\":\"ใส่ IP เครื่องนี้\",\"cfg.ftp.pass\":\"รหัสผ่าน\",\"" \
-    "cfg.ftp.pushNow\":\"ส่งรูปที่ค้างอยู่ทันที\",\"cfg.ftp.raw\":\"ส่งไฟล์ ARW ต้นฉบับด้วย\",\"cfg.ftp.stat\":\"FTP: {s} · สำเร็จ {ok} · คิว {q}{p}{k}\",\"" \
-    "cfg.ftp.title\":\"ส่งไฟล์ขึ้น FTP เบื้องหลัง\",\"cfg.ftp.url\":\"ที่อยู่เซิร์ฟเวอร์ FTP / HTTP\",\"cfg.ftp.user\":\"ชื่อผู้ใช้\",\"cfg.pass.keep\":\"ต" \
-    "ั้งไว้แล้ว — เว้นว่างเพื่อคงเดิม\",\"cfg.pass.none\":\"ยังไม่ได้ตั้ง\",\"cfg.pin.hint\":\"บันทึกถาวรไว้ในกล้อง; เว้นว่างเพื่อสุ่มรหัสทุกครั้งที่เปิดกา" \
-    "รแชร์ (แสดงในหน้าต่าง QR บนกล้อง)\",\"cfg.pin.label\":\"PIN สำหรับเข้าถึง (6 หลัก)\",\"cfg.pin.ph\":\"6 หลัก เว้นว่างเพื่อสุ่มทุกครั้ง\",\"cfg.save\":" \
-    "\"บันทึกไว้ในกล้องเท่านั้น\",\"cfg.saveApply\":\"บันทึกแล้วรีสตาร์ท Wi-Fi\",\"cfg.sta.pass\":\"รหัสผ่านเราเตอร์\",\"cfg.sta.pass.ph\":\"เว้นว่างถ้าไม่" \
-    "มีรหัสผ่าน\",\"cfg.sta.ssid\":\"ชื่อเราเตอร์ (STA SSID)\",\"cfg.sta.ssid.ph\":\"Wi-Fi ที่บ้านหรือสตูดิโอ\",\"cfg.wifi.ap\":\"5G AP — กล้องปล่อยฮอตสปอต" \
-    "เอง\",\"cfg.wifi.mode\":\"โหมดทำงาน\",\"cfg.wifi.sta\":\"STA — เข้าเราเตอร์ที่มีอยู่ (DHCP)\",\"cfg.wifi.title\":\"โหมด Wi-Fi ฮอตสปอตและเราเตอร์\",\"d" \
-    "ate.all\":\"ทุกวันที่\",\"date.unknown\":\"ไม่ทราบวันที่\",\"dl.cancel\":\"ยกเลิก\",\"dl.each\":\"ดาวน์โหลดทีละไฟล์\",\"dl.sub\":\"เลือก {n} รายการ — " \
-    "เลือกวิธีดาวน์โหลด\",\"dl.title\":\"วิธีดาวน์โหลด\",\"dl.zip\":\"ดาวน์โหลดเป็น ZIP\",\"dock.selected\":\"เลือกไว้ {n} รายการ\",\"filter.all\":\"ทั้งหม" \
-    "ด\",\"filter.sd\":\"การ์ด SD\",\"fs.download\":\"ดาวน์โหลด\",\"fs.empty\":\"โฟลเดอร์นี้ว่างเปล่า\",\"fs.folder\":\"โฟลเดอร์\",\"fs.up\":\"ขึ้นหนึ่งระด" \
-    "ับ\",\"grid.empty\":\"ยังไม่มีไฟล์ในหมวดนี้\",\"grid.end\":\"สิ้นสุดรายการ\",\"grid.loadMore\":\"โหลดเพิ่ม\",\"group.byDate\":\"จัดกลุ่มตามวันที่\",\"" \
-    "group.dayCount\":\"{n} ไฟล์\",\"group.flat\":\"แสดงเรียงต่อกัน\",\"group.selectDay\":\"เลือกทั้งวัน\",\"lb.close\":\"ปิด\",\"lb.download\":\"ดาวน์โหลด" \
-    "ไฟล์ต้นฉบับ\",\"lb.downloadVideo\":\"ดาวน์โหลดวิดีโอ\",\"sel.cancel\":\"ยกเลิก\",\"sel.download\":\"ดาวน์โหลด\",\"sel.push\":\"ส่งขึ้น FTP\",\"stat.me" \
-    "dia\":\"{n} ไฟล์ ({j} JPG / {a} ARW / {v} MP4)\",\"stat.offline\":\"หยุดทำงาน\",\"stat.online\":\"กำลังทำงาน\",\"tab.gallery\":\"อัลบั้ม\",\"tab.setti" \
-    "ngs\":\"Wi-Fi / FTP\",\"theme.toggle\":\"ธีม\",\"toast.apPassShort\":\"รหัสผ่านฮอตสปอตต้องยาวอย่างน้อย 8 ตัว\",\"toast.cfgApply\":\"บันทึกแล้ว กำลังรี" \
-    "สตาร์ท Wi-Fi ของกล้อง…\",\"toast.cfgFail\":\"บันทึกไม่สำเร็จ\",\"toast.cfgSaved\":\"บันทึกลง /setting/zvc/share.ini ในกล้องแล้ว\",\"toast.dirFail\":\"" \
-    "อ่านโฟลเดอร์ไม่สำเร็จ\",\"toast.dirRefreshed\":\"รีเฟรชโฟลเดอร์แล้ว\",\"toast.ftpNeedUrl\":\"กรุณากรอกที่อยู่ FTP ก่อน\",\"toast.ftpQueued\":\"เพิ่ม {" \
-    "n} ไฟล์เข้าคิว FTP แล้ว\",\"toast.galRefreshed\":\"รีเฟรชอัลบั้มแล้ว\",\"toast.ipFail\":\"ไม่พบ IP ของอุปกรณ์นี้\",\"toast.ipFilled\":\"ใส่ {ip} แล้ว\"" \
-    ",\"toast.loadFail\":\"โหลดไม่สำเร็จ ตรวจสอบการเชื่อมต่อ Wi-Fi\",\"toast.netErr\":\"เครือข่ายมีปัญหา\",\"toast.pinInvalid\":\"PIN ต้องเป็นตัวเลข 6 หลัก" \
-    "\",\"toast.scanning\":\"กำลังสแกนการ์ด SD…\",\"toast.theme.auto\":\"ธีม: ตามระบบ\",\"toast.theme.dark\":\"ธีม: มืด\",\"toast.theme.light\":\"ธีม: สว่า" \
-    "ง\",\"toast.zipFail\":\"สร้างไฟล์ ZIP ไม่สำเร็จ\",\"zip.progress\":\"กำลังรวมไฟล์ ZIP {i}/{n}…\"}"
+    "(แนะนำ 149 / 36 / 6)\",\"cfg.ap.pass\":\"รหัสผ่านฮอตสปอต (อย่างน้อย 8 ตัว)\",\"cfg.ap.ssid\":\"ชื่อฮอตสปอต (SSID)\",\"cfg.autoStart\":\"เปิดแชร์ไฟล์อั" \
+    "ตโนมัติเมื่อเปิดกล้อง\",\"cfg.ftp.auto\":\"ถ่ายไปส่งไป\",\"cfg.ftp.dir\":\"โฟลเดอร์ปลายทาง\",\"cfg.ftp.enable\":\"เปิดการส่ง FTP/HTTP\",\"cfg.ftp.fill" \
+    "Ip\":\"ใส่ IP เครื่องนี้\",\"cfg.ftp.pass\":\"รหัสผ่าน\",\"cfg.ftp.pushNow\":\"ส่งรูปที่ค้างอยู่ทันที\",\"cfg.ftp.raw\":\"ส่งไฟล์ ARW ต้นฉบับด้วย\",\"" \
+    "cfg.ftp.stat\":\"FTP: {s} · สำเร็จ {ok} · คิว {q}{p}{k}\",\"cfg.ftp.title\":\"ส่งไฟล์ขึ้น FTP เบื้องหลัง\",\"cfg.ftp.url\":\"ที่อยู่เซิร์ฟเวอร์ FTP / " \
+    "HTTP\",\"cfg.ftp.user\":\"ชื่อผู้ใช้\",\"cfg.pass.keep\":\"ตั้งไว้แล้ว — เว้นว่างเพื่อคงเดิม\",\"cfg.pass.none\":\"ยังไม่ได้ตั้ง\",\"cfg.pin.hint\":\"" \
+    "บันทึกถาวรไว้ในกล้อง; เว้นว่างเพื่อสุ่มรหัสทุกครั้งที่เปิดการแชร์ (แสดงในหน้าต่าง QR บนกล้อง)\",\"cfg.pin.label\":\"PIN สำหรับเข้าถึง (6 หลัก)\",\"cfg" \
+    ".pin.ph\":\"6 หลัก เว้นว่างเพื่อสุ่มทุกครั้ง\",\"cfg.save\":\"บันทึกไว้ในกล้องเท่านั้น\",\"cfg.saveApply\":\"บันทึกแล้วรีสตาร์ท Wi-Fi\",\"cfg.sta.pass" \
+    "\":\"รหัสผ่านเราเตอร์\",\"cfg.sta.pass.ph\":\"เว้นว่างถ้าไม่มีรหัสผ่าน\",\"cfg.sta.ssid\":\"ชื่อเราเตอร์ (STA SSID)\",\"cfg.sta.ssid.ph\":\"Wi-Fi ที่บ" \
+    "้านหรือสตูดิโอ\",\"cfg.wifi.ap\":\"5G AP — กล้องปล่อยฮอตสปอตเอง\",\"cfg.wifi.mode\":\"โหมดทำงาน\",\"cfg.wifi.sta\":\"STA — เข้าเราเตอร์ที่มีอยู่ (DHCP" \
+    ")\",\"cfg.wifi.title\":\"โหมด Wi-Fi ฮอตสปอตและเราเตอร์\",\"date.all\":\"ทุกวันที่\",\"date.unknown\":\"ไม่ทราบวันที่\",\"dl.cancel\":\"ยกเลิก\",\"dl.e" \
+    "ach\":\"ดาวน์โหลดทีละไฟล์\",\"dl.sub\":\"เลือก {n} รายการ — เลือกวิธีดาวน์โหลด\",\"dl.title\":\"วิธีดาวน์โหลด\",\"dl.zip\":\"ดาวน์โหลดเป็น ZIP\",\"doc" \
+    "k.selected\":\"เลือกไว้ {n} รายการ\",\"filter.all\":\"ทั้งหมด\",\"filter.beauty\":\"หน้าสวย\",\"filter.double\":\"ภาพซ้อน\",\"filter.live\":\"Live\",\"" \
+    "filter.sd\":\"การ์ด SD\",\"fs.download\":\"ดาวน์โหลด\",\"fs.empty\":\"โฟลเดอร์นี้ว่างเปล่า\",\"fs.folder\":\"โฟลเดอร์\",\"fs.up\":\"ขึ้นหนึ่งระดับ\",\"" \
+    "grid.empty\":\"ยังไม่มีไฟล์ในหมวดนี้\",\"grid.end\":\"สิ้นสุดรายการ\",\"grid.loadMore\":\"โหลดเพิ่ม\",\"group.byDate\":\"จัดกลุ่มตามวันที่\",\"group.d" \
+    "ayCount\":\"{n} ไฟล์\",\"group.flat\":\"แสดงเรียงต่อกัน\",\"group.selectDay\":\"เลือกทั้งวัน\",\"lb.close\":\"ปิด\",\"lb.download\":\"ดาวน์โหลดไฟล์ต้น" \
+    "ฉบับ\",\"lb.downloadVideo\":\"ดาวน์โหลดวิดีโอ\",\"sel.cancel\":\"ยกเลิก\",\"sel.download\":\"ดาวน์โหลด\",\"sel.push\":\"ส่งขึ้น FTP\",\"stat.media\":\"" \
+    "{n} ไฟล์ ({j} JPG / {a} ARW / {v} MP4)\",\"stat.offline\":\"หยุดทำงาน\",\"stat.online\":\"กำลังทำงาน\",\"tab.gallery\":\"อัลบั้ม\",\"tab.settings\":\"" \
+    "Wi-Fi / FTP\",\"theme.toggle\":\"ธีม\",\"toast.apPassShort\":\"รหัสผ่านฮอตสปอตต้องยาวอย่างน้อย 8 ตัว\",\"toast.cfgApply\":\"บันทึกแล้ว กำลังรีสตาร์ท W" \
+    "i-Fi ของกล้อง…\",\"toast.cfgFail\":\"บันทึกไม่สำเร็จ\",\"toast.cfgSaved\":\"บันทึกลง /setting/zvc/share.ini ในกล้องแล้ว\",\"toast.dirFail\":\"อ่านโฟลเ" \
+    "ดอร์ไม่สำเร็จ\",\"toast.dirRefreshed\":\"รีเฟรชโฟลเดอร์แล้ว\",\"toast.ftpNeedUrl\":\"กรุณากรอกที่อยู่ FTP ก่อน\",\"toast.ftpQueued\":\"เพิ่ม {n} ไฟล์เ" \
+    "ข้าคิว FTP แล้ว\",\"toast.galRefreshed\":\"รีเฟรชอัลบั้มแล้ว\",\"toast.ipFail\":\"ไม่พบ IP ของอุปกรณ์นี้\",\"toast.ipFilled\":\"ใส่ {ip} แล้ว\",\"toas" \
+    "t.loadFail\":\"โหลดไม่สำเร็จ ตรวจสอบการเชื่อมต่อ Wi-Fi\",\"toast.netErr\":\"เครือข่ายมีปัญหา\",\"toast.pinInvalid\":\"PIN ต้องเป็นตัวเลข 6 หลัก\",\"to" \
+    "ast.scanning\":\"กำลังสแกนการ์ด SD…\",\"toast.theme.auto\":\"ธีม: ตามระบบ\",\"toast.theme.dark\":\"ธีม: มืด\",\"toast.theme.light\":\"ธีม: สว่าง\",\"t" \
+    "oast.zipFail\":\"สร้างไฟล์ ZIP ไม่สำเร็จ\",\"zip.progress\":\"กำลังรวมไฟล์ ZIP {i}/{n}…\"}"
 
 #define ZVP_WEB_DICT_ID \
     "{\"app.title\":\"ZV-E10 Berbagi Nirkabel\",\"auth.doctitle\":\"ZV-E10 Berbagi Nirkabel · Verifikasi\",\"auth.hint\":\"Pindai kode QR pada kamera untuk" \
     " masuk otomatis, atau masukkan PIN 6 digit yang tampil di layar kamera.\",\"auth.placeholder\":\"Masukkan PIN 6 digit\",\"auth.submit\":\"Buka kunci\"" \
     ",\"auth.title\":\"Verifikasi berbagi nirkabel\",\"bar.deselectAll\":\"Batal pilih\",\"bar.refresh\":\"Segarkan\",\"bar.selectAll\":\"Pilih semua\",\"c" \
     "fg.ap.channel\":\"Kanal hotspot (disarankan 149 / 36 / 6)\",\"cfg.ap.pass\":\"Kata sandi hotspot (minimal 8 karakter)\",\"cfg.ap.ssid\":\"Nama hotspot" \
-    " (SSID)\",\"cfg.ftp.auto\":\"Unggah sambil memotret\",\"cfg.ftp.dir\":\"Folder tujuan\",\"cfg.ftp.enable\":\"Aktifkan unggah FTP/HTTP\",\"cfg.ftp.fill" \
-    "Ip\":\"Pakai IP saya\",\"cfg.ftp.pass\":\"Kata sandi\",\"cfg.ftp.pushNow\":\"Unggah sekarang yang masih tertunda\",\"cfg.ftp.raw\":\"Ikut unggah berka" \
-    "s ARW asli\",\"cfg.ftp.stat\":\"FTP: {s} · terkirim {ok} · antrean {q}{p}{k}\",\"cfg.ftp.title\":\"Unggah FTP di latar belakang\",\"cfg.ftp.url\":\"Al" \
-    "amat server FTP / HTTP\",\"cfg.ftp.user\":\"Pengguna\",\"cfg.pass.keep\":\"Sudah diatur — kosongkan untuk tetap\",\"cfg.pass.none\":\"Belum diatur\",\"" \
-    "cfg.pin.hint\":\"Disimpan permanen di kamera; kosongkan untuk membuat PIN acak setiap kali berbagi dimulai (ditampilkan di jendela QR kamera).\",\"cfg" \
-    ".pin.label\":\"PIN akses (6 digit)\",\"cfg.pin.ph\":\"6 digit; kosongkan untuk acak setiap kali\",\"cfg.save\":\"Simpan ke kamera saja\",\"cfg.saveApp" \
-    "ly\":\"Simpan dan mulai ulang Wi-Fi\",\"cfg.sta.pass\":\"Kata sandi router\",\"cfg.sta.pass.ph\":\"Kosongkan untuk jaringan terbuka\",\"cfg.sta.ssid\"" \
-    ":\"Nama router (STA SSID)\",\"cfg.sta.ssid.ph\":\"Wi-Fi rumah atau studio Anda\",\"cfg.wifi.ap\":\"5G AP — kamera membuat hotspot sendiri\",\"cfg.wifi" \
-    ".mode\":\"Mode kerja\",\"cfg.wifi.sta\":\"STA — bergabung ke router yang ada (DHCP)\",\"cfg.wifi.title\":\"Mode Wi-Fi, hotspot, dan router\",\"date.al" \
-    "l\":\"Semua tanggal\",\"date.unknown\":\"Tanpa tanggal\",\"dl.cancel\":\"Batal\",\"dl.each\":\"Unduh satu per satu\",\"dl.sub\":\"{n} item dipilih — p" \
-    "ilih cara mengunduh.\",\"dl.title\":\"Cara mengunduh\",\"dl.zip\":\"Unduh sebagai ZIP\",\"dock.selected\":\"{n} dipilih\",\"filter.all\":\"Semua\",\"f" \
-    "ilter.sd\":\"Kartu SD\",\"fs.download\":\"Unduh\",\"fs.empty\":\"Folder ini kosong.\",\"fs.folder\":\"Folder\",\"fs.up\":\"Naik satu tingkat\",\"grid." \
-    "empty\":\"Belum ada berkas di kategori ini.\",\"grid.end\":\"Akhir daftar\",\"grid.loadMore\":\"Muat lagi\",\"group.byDate\":\"Dikelompokkan per tangg" \
-    "al\",\"group.dayCount\":\"{n} berkas\",\"group.flat\":\"Daftar datar\",\"group.selectDay\":\"Pilih hari ini\",\"lb.close\":\"Tutup\",\"lb.download\":\"" \
-    "Unduh berkas asli\",\"lb.downloadVideo\":\"Unduh video\",\"sel.cancel\":\"Batal\",\"sel.download\":\"Unduh\",\"sel.push\":\"Kirim ke FTP\",\"stat.medi" \
-    "a\":\"{n} berkas ({j} JPG / {a} ARW / {v} MP4)\",\"stat.offline\":\"Nonaktif\",\"stat.online\":\"Aktif\",\"tab.gallery\":\"Galeri\",\"tab.settings\":\"" \
-    "Wi-Fi / FTP\",\"theme.toggle\":\"Tema\",\"toast.apPassShort\":\"Kata sandi hotspot minimal 8 karakter.\",\"toast.cfgApply\":\"Tersimpan. Memulai ulang" \
-    " Wi-Fi kamera…\",\"toast.cfgFail\":\"Gagal menyimpan.\",\"toast.cfgSaved\":\"Tersimpan ke /setting/zvc/share.ini di kamera.\",\"toast.dirFail\":\"Gaga" \
-    "l membaca folder.\",\"toast.dirRefreshed\":\"Folder disegarkan.\",\"toast.ftpNeedUrl\":\"Isi dulu alamat FTP-nya.\",\"toast.ftpQueued\":\"{n} berkas m" \
-    "asuk antrean FTP.\",\"toast.galRefreshed\":\"Galeri disegarkan.\",\"toast.ipFail\":\"IP perangkat ini tidak terdeteksi.\",\"toast.ipFilled\":\"{ip} su" \
-    "dah diisikan.\",\"toast.loadFail\":\"Gagal memuat. Periksa koneksi Wi-Fi.\",\"toast.netErr\":\"Gangguan jaringan.\",\"toast.pinInvalid\":\"PIN harus 6" \
-    " digit angka.\",\"toast.scanning\":\"Memindai kartu SD…\",\"toast.theme.auto\":\"Tema: mengikuti sistem\",\"toast.theme.dark\":\"Tema: gelap\",\"toast" \
-    ".theme.light\":\"Tema: terang\",\"toast.zipFail\":\"Gagal membuat file ZIP.\",\"zip.progress\":\"Mengemas ZIP {i}/{n}…\"}"
+    " (SSID)\",\"cfg.autoStart\":\"Otomatis aktifkan berbagi saat kamera menyala\",\"cfg.ftp.auto\":\"Unggah sambil memotret\",\"cfg.ftp.dir\":\"Folder tuj" \
+    "uan\",\"cfg.ftp.enable\":\"Aktifkan unggah FTP/HTTP\",\"cfg.ftp.fillIp\":\"Pakai IP saya\",\"cfg.ftp.pass\":\"Kata sandi\",\"cfg.ftp.pushNow\":\"Ungga" \
+    "h sekarang yang masih tertunda\",\"cfg.ftp.raw\":\"Ikut unggah berkas ARW asli\",\"cfg.ftp.stat\":\"FTP: {s} · terkirim {ok} · antrean {q}{p}{k}\",\"c" \
+    "fg.ftp.title\":\"Unggah FTP di latar belakang\",\"cfg.ftp.url\":\"Alamat server FTP / HTTP\",\"cfg.ftp.user\":\"Pengguna\",\"cfg.pass.keep\":\"Sudah d" \
+    "iatur — kosongkan untuk tetap\",\"cfg.pass.none\":\"Belum diatur\",\"cfg.pin.hint\":\"Disimpan permanen di kamera; kosongkan untuk membuat PIN acak se" \
+    "tiap kali berbagi dimulai (ditampilkan di jendela QR kamera).\",\"cfg.pin.label\":\"PIN akses (6 digit)\",\"cfg.pin.ph\":\"6 digit; kosongkan untuk ac" \
+    "ak setiap kali\",\"cfg.save\":\"Simpan ke kamera saja\",\"cfg.saveApply\":\"Simpan dan mulai ulang Wi-Fi\",\"cfg.sta.pass\":\"Kata sandi router\",\"cf" \
+    "g.sta.pass.ph\":\"Kosongkan untuk jaringan terbuka\",\"cfg.sta.ssid\":\"Nama router (STA SSID)\",\"cfg.sta.ssid.ph\":\"Wi-Fi rumah atau studio Anda\"," \
+    "\"cfg.wifi.ap\":\"5G AP — kamera membuat hotspot sendiri\",\"cfg.wifi.mode\":\"Mode kerja\",\"cfg.wifi.sta\":\"STA — bergabung ke router yang ada (DHC" \
+    "P)\",\"cfg.wifi.title\":\"Mode Wi-Fi, hotspot, dan router\",\"date.all\":\"Semua tanggal\",\"date.unknown\":\"Tanpa tanggal\",\"dl.cancel\":\"Batal\"," \
+    "\"dl.each\":\"Unduh satu per satu\",\"dl.sub\":\"{n} item dipilih — pilih cara mengunduh.\",\"dl.title\":\"Cara mengunduh\",\"dl.zip\":\"Unduh sebagai" \
+    " ZIP\",\"dock.selected\":\"{n} dipilih\",\"filter.all\":\"Semua\",\"filter.beauty\":\"Beauty\",\"filter.double\":\"Ganda\",\"filter.live\":\"Live\",\"" \
+    "filter.sd\":\"Kartu SD\",\"fs.download\":\"Unduh\",\"fs.empty\":\"Folder ini kosong.\",\"fs.folder\":\"Folder\",\"fs.up\":\"Naik satu tingkat\",\"grid" \
+    ".empty\":\"Belum ada berkas di kategori ini.\",\"grid.end\":\"Akhir daftar\",\"grid.loadMore\":\"Muat lagi\",\"group.byDate\":\"Dikelompokkan per tang" \
+    "gal\",\"group.dayCount\":\"{n} berkas\",\"group.flat\":\"Daftar datar\",\"group.selectDay\":\"Pilih hari ini\",\"lb.close\":\"Tutup\",\"lb.download\":" \
+    "\"Unduh berkas asli\",\"lb.downloadVideo\":\"Unduh video\",\"sel.cancel\":\"Batal\",\"sel.download\":\"Unduh\",\"sel.push\":\"Kirim ke FTP\",\"stat.me" \
+    "dia\":\"{n} berkas ({j} JPG / {a} ARW / {v} MP4)\",\"stat.offline\":\"Nonaktif\",\"stat.online\":\"Aktif\",\"tab.gallery\":\"Galeri\",\"tab.settings\"" \
+    ":\"Wi-Fi / FTP\",\"theme.toggle\":\"Tema\",\"toast.apPassShort\":\"Kata sandi hotspot minimal 8 karakter.\",\"toast.cfgApply\":\"Tersimpan. Memulai ul" \
+    "ang Wi-Fi kamera…\",\"toast.cfgFail\":\"Gagal menyimpan.\",\"toast.cfgSaved\":\"Tersimpan ke /setting/zvc/share.ini di kamera.\",\"toast.dirFail\":\"G" \
+    "agal membaca folder.\",\"toast.dirRefreshed\":\"Folder disegarkan.\",\"toast.ftpNeedUrl\":\"Isi dulu alamat FTP-nya.\",\"toast.ftpQueued\":\"{n} berka" \
+    "s masuk antrean FTP.\",\"toast.galRefreshed\":\"Galeri disegarkan.\",\"toast.ipFail\":\"IP perangkat ini tidak terdeteksi.\",\"toast.ipFilled\":\"{ip}" \
+    " sudah diisikan.\",\"toast.loadFail\":\"Gagal memuat. Periksa koneksi Wi-Fi.\",\"toast.netErr\":\"Gangguan jaringan.\",\"toast.pinInvalid\":\"PIN haru" \
+    "s 6 digit angka.\",\"toast.scanning\":\"Memindai kartu SD…\",\"toast.theme.auto\":\"Tema: mengikuti sistem\",\"toast.theme.dark\":\"Tema: gelap\",\"to" \
+    "ast.theme.light\":\"Tema: terang\",\"toast.zipFail\":\"Gagal membuat file ZIP.\",\"zip.progress\":\"Mengemas ZIP {i}/{n}…\"}"
 
 /* The PIN page, one copy per language. Only the copy the #if chain below
  * selects is referenced, so the other six cost nothing in the .so. */
@@ -431,72 +438,76 @@ static const char g_zvp_share_index_html[] =
     "ll',this)\"><b data-t=\"filter.all\"></b><i class=\"cnt\" id=\"n-all\"></i></button><button class=\"chip\" id=\"c-jpg\" onclick=\"Z.setF('jpg',this)\""
     "><b>JPG</b><i class=\"cnt\" id=\"n-jpg\"></i></button><button class=\"chip\" id=\"c-arw\" onclick=\"Z.setF('arw',this)\"><b>ARW</b><i class=\"cnt\" id"
     "=\"n-arw\"></i></button><button class=\"chip\" id=\"c-mp4\" onclick=\"Z.setF('mp4',this)\"><b>MP4</b><i class=\"cnt\" id=\"n-mp4\"></i></button><butto"
-    "n class=\"chip\" id=\"c-sd\" onclick=\"Z.openSdMode(this)\"><b data-t=\"filter.sd\"></b></button></div></div><div class=\"bar-fix\"><button class=\"bt"
-    "n sm ico\" id=\"btn-refresh\" data-tt=\"bar.refresh\" onclick=\"Z.refreshCur()\"><svg viewBox=\"0 0 24 24\" width=\"15\" height=\"15\" aria-hidden=\"t"
-    "rue\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M20 11a8 8 0 1 0-.7 4.2\"/><path d=\"M20 4.5V11h-6\""
-    "/></svg><span class=\"lbl\" data-t=\"bar.refresh\"></span></button><button class=\"btn sm ico\" id=\"btn-all\" data-tt=\"bar.selectAll\" onclick=\"Z.t"
-    "oggleAll()\"><svg viewBox=\"0 0 24 24\" width=\"15\" height=\"15\" aria-hidden=\"true\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" strok"
-    "e-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3.5\" y=\"3.5\" width=\"17\" height=\"17\" rx=\"4\"/><path d=\"M7.8 12.2l2.8 2.8 5.6-5.6\"/></"
-    "svg><span class=\"lbl\" data-t=\"bar.selectAll\"></span></button></div></div><div id=\"v-grid-wrap\"><div class=\"barwrap sub\"><div class=\"subbar\">"
-    "<select class=\"sel-in\" id=\"date-sel\" onchange=\"Z.setDate(this.value)\"></select><button class=\"chip on sm\" id=\"btn-grp\" data-t=\"group.byDate"
-    "\" onclick=\"Z.toggleGrp()\"></button></div><div class=\"bar-fix\"><div class=\"dens\" id=\"dens\"><button class=\"dn\" data-d=\"l\" onclick=\"Z.setDe"
-    "ns('l')\"><svg viewBox=\"0 0 24 24\" width=\"15\" height=\"15\" aria-hidden=\"true\"><rect x=\"3.0\" y=\"3.0\" width=\"18.0\" height=\"18.0\" rx=\"1.2"
-    "\" fill=\"currentColor\"/></svg></button><button class=\"dn on\" data-d=\"m\" onclick=\"Z.setDens('m')\"><svg viewBox=\"0 0 24 24\" width=\"15\" heigh"
-    "t=\"15\" aria-hidden=\"true\"><rect x=\"1.6\" y=\"1.6\" width=\"8.8\" height=\"8.8\" rx=\"1.2\" fill=\"currentColor\"/><rect x=\"13.6\" y=\"1.6\" widt"
-    "h=\"8.8\" height=\"8.8\" rx=\"1.2\" fill=\"currentColor\"/><rect x=\"1.6\" y=\"13.6\" width=\"8.8\" height=\"8.8\" rx=\"1.2\" fill=\"currentColor\"/><"
-    "rect x=\"13.6\" y=\"13.6\" width=\"8.8\" height=\"8.8\" rx=\"1.2\" fill=\"currentColor\"/></svg></button><button class=\"dn\" data-d=\"s\" onclick=\"Z"
-    ".setDens('s')\"><svg viewBox=\"0 0 24 24\" width=\"15\" height=\"15\" aria-hidden=\"true\"><rect x=\"1.0\" y=\"1.0\" width=\"6.0\" height=\"6.0\" rx=\""
-    "1.2\" fill=\"currentColor\"/><rect x=\"9.0\" y=\"1.0\" width=\"6.0\" height=\"6.0\" rx=\"1.2\" fill=\"currentColor\"/><rect x=\"17.0\" y=\"1.0\" width"
-    "=\"6.0\" height=\"6.0\" rx=\"1.2\" fill=\"currentColor\"/><rect x=\"1.0\" y=\"9.0\" width=\"6.0\" height=\"6.0\" rx=\"1.2\" fill=\"currentColor\"/><re"
-    "ct x=\"9.0\" y=\"9.0\" width=\"6.0\" height=\"6.0\" rx=\"1.2\" fill=\"currentColor\"/><rect x=\"17.0\" y=\"9.0\" width=\"6.0\" height=\"6.0\" rx=\"1.2"
-    "\" fill=\"currentColor\"/><rect x=\"1.0\" y=\"17.0\" width=\"6.0\" height=\"6.0\" rx=\"1.2\" fill=\"currentColor\"/><rect x=\"9.0\" y=\"17.0\" width=\""
-    "6.0\" height=\"6.0\" rx=\"1.2\" fill=\"currentColor\"/><rect x=\"17.0\" y=\"17.0\" width=\"6.0\" height=\"6.0\" rx=\"1.2\" fill=\"currentColor\"/></sv"
-    "g></button></div></div></div><div id=\"gal-body\"></div><div class=\"more-wrap\"><button class=\"btn\" id=\"btn-more\" onclick=\"Z.loadMore()\" style="
-    "\"display:none\"></button></div><div class=\"endline\" id=\"endline\" style=\"display:none\" data-t=\"grid.end\"></div></div><div id=\"v-fs\" style=\""
-    "display:none\"><div class=\"fsbar\"><button class=\"btn sm\" id=\"fs-up\" data-t=\"fs.up\" onclick=\"Z.fsUp()\"></button><div class=\"chips\" id=\"fs-"
-    "drives\"></div><div class=\"fspath\" id=\"fs-path\">A:/</div></div><div class=\"fslist\" id=\"fs-list\"></div></div></main><section id=\"v-cfg\" class"
-    "=\"panel\"><div class=\"card\"><h3 data-t=\"cfg.wifi.title\"></h3><div class=\"row\"><label data-t=\"cfg.wifi.mode\"></label><select id=\"wifi_mode\">"
-    "<option value=\"0\" data-t=\"cfg.wifi.ap\"></option><option value=\"1\" data-t=\"cfg.wifi.sta\"></option></select></div><div class=\"row\"><label data"
-    "-t=\"cfg.ap.ssid\"></label><input id=\"ap_ssid\" autocapitalize=\"off\" autocomplete=\"off\"></div><div class=\"row\"><label data-t=\"cfg.ap.pass\"></"
-    "label><div class=\"pw\"><input id=\"ap_pass\" type=\"password\" autocapitalize=\"off\" autocomplete=\"off\"><button class=\"eye\" onclick=\"Z.eye('ap_"
-    "pass',this)\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" aria-hidden=\"true\"><path d=\"M1.6 12S5.3 5.6 12 5.6 22.4 12 22.4 12 18.7 18.4 12"
-    " 18.4 1.6 12 1.6 12z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/><circle cx=\"12\" cy=\"12\" r=\"3.1\" fill=\"none\" stroke=\"curren"
-    "tColor\" stroke-width=\"1.8\"/></svg></button></div></div><div class=\"row\"><label data-t=\"cfg.ap.channel\"></label><select id=\"ap_channel\"><optio"
-    "n value=\"149\">Ch.149 &middot; 5GHz</option><option value=\"153\">Ch.153 &middot; 5GHz</option><option value=\"157\">Ch.157 &middot; 5GHz</option><op"
-    "tion value=\"161\">Ch.161 &middot; 5GHz</option><option value=\"165\">Ch.165 &middot; 5GHz</option><option value=\"36\">Ch.36 &middot; 5GHz</option><o"
-    "ption value=\"40\">Ch.40 &middot; 5GHz</option><option value=\"44\">Ch.44 &middot; 5GHz</option><option value=\"48\">Ch.48 &middot; 5GHz</option><opti"
-    "on value=\"6\">Ch.6 &middot; 2.4GHz</option><option value=\"1\">Ch.1 &middot; 2.4GHz</option><option value=\"11\">Ch.11 &middot; 2.4GHz</option></sele"
-    "ct></div><div class=\"row\"><label data-t=\"cfg.sta.ssid\"></label><input id=\"sta_ssid\" data-tp=\"cfg.sta.ssid.ph\" autocapitalize=\"off\" autocompl"
-    "ete=\"off\"></div><div class=\"row\"><label data-t=\"cfg.sta.pass\"></label><div class=\"pw\"><input id=\"sta_pass\" type=\"password\" data-tp=\"cfg.s"
-    "ta.pass.ph\" autocapitalize=\"off\" autocomplete=\"off\"><button class=\"eye\" onclick=\"Z.eye('sta_pass',this)\"><svg viewBox=\"0 0 24 24\" width=\"1"
+    "n class=\"chip\" id=\"c-double\" onclick=\"Z.setF('double',this)\"><b data-t=\"filter.double\"></b><i class=\"cnt\" id=\"n-double\"></i></button><butt"
+    "on class=\"chip\" id=\"c-live\" onclick=\"Z.setF('live',this)\"><b data-t=\"filter.live\"></b><i class=\"cnt\" id=\"n-live\"></i></button><button clas"
+    "s=\"chip\" id=\"c-beauty\" onclick=\"Z.setF('beauty',this)\"><b data-t=\"filter.beauty\"></b><i class=\"cnt\" id=\"n-beauty\"></i></button><button cla"
+    "ss=\"chip\" id=\"c-sd\" onclick=\"Z.openSdMode(this)\"><b data-t=\"filter.sd\"></b></button></div></div><div class=\"bar-fix\"><button class=\"btn sm "
+    "ico\" id=\"btn-refresh\" data-tt=\"bar.refresh\" onclick=\"Z.refreshCur()\"><svg viewBox=\"0 0 24 24\" width=\"15\" height=\"15\" aria-hidden=\"true\""
+    " fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M20 11a8 8 0 1 0-.7 4.2\"/><path d=\"M20 4.5V11h-6\"/></s"
+    "vg><span class=\"lbl\" data-t=\"bar.refresh\"></span></button><button class=\"btn sm ico\" id=\"btn-all\" data-tt=\"bar.selectAll\" onclick=\"Z.toggle"
+    "All()\"><svg viewBox=\"0 0 24 24\" width=\"15\" height=\"15\" aria-hidden=\"true\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-lin"
+    "ecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3.5\" y=\"3.5\" width=\"17\" height=\"17\" rx=\"4\"/><path d=\"M7.8 12.2l2.8 2.8 5.6-5.6\"/></svg><"
+    "span class=\"lbl\" data-t=\"bar.selectAll\"></span></button></div></div><div id=\"v-grid-wrap\"><div class=\"barwrap sub\"><div class=\"subbar\"><sele"
+    "ct class=\"sel-in\" id=\"date-sel\" onchange=\"Z.setDate(this.value)\"></select><button class=\"chip on sm\" id=\"btn-grp\" data-t=\"group.byDate\" on"
+    "click=\"Z.toggleGrp()\"></button></div><div class=\"bar-fix\"><div class=\"dens\" id=\"dens\"><button class=\"dn\" data-d=\"l\" onclick=\"Z.setDens('l"
+    "')\"><svg viewBox=\"0 0 24 24\" width=\"15\" height=\"15\" aria-hidden=\"true\"><rect x=\"3.0\" y=\"3.0\" width=\"18.0\" height=\"18.0\" rx=\"1.2\" fi"
+    "ll=\"currentColor\"/></svg></button><button class=\"dn on\" data-d=\"m\" onclick=\"Z.setDens('m')\"><svg viewBox=\"0 0 24 24\" width=\"15\" height=\"1"
+    "5\" aria-hidden=\"true\"><rect x=\"1.6\" y=\"1.6\" width=\"8.8\" height=\"8.8\" rx=\"1.2\" fill=\"currentColor\"/><rect x=\"13.6\" y=\"1.6\" width=\"8"
+    ".8\" height=\"8.8\" rx=\"1.2\" fill=\"currentColor\"/><rect x=\"1.6\" y=\"13.6\" width=\"8.8\" height=\"8.8\" rx=\"1.2\" fill=\"currentColor\"/><rect "
+    "x=\"13.6\" y=\"13.6\" width=\"8.8\" height=\"8.8\" rx=\"1.2\" fill=\"currentColor\"/></svg></button><button class=\"dn\" data-d=\"s\" onclick=\"Z.setD"
+    "ens('s')\"><svg viewBox=\"0 0 24 24\" width=\"15\" height=\"15\" aria-hidden=\"true\"><rect x=\"1.0\" y=\"1.0\" width=\"6.0\" height=\"6.0\" rx=\"1.2\""
+    " fill=\"currentColor\"/><rect x=\"9.0\" y=\"1.0\" width=\"6.0\" height=\"6.0\" rx=\"1.2\" fill=\"currentColor\"/><rect x=\"17.0\" y=\"1.0\" width=\"6."
+    "0\" height=\"6.0\" rx=\"1.2\" fill=\"currentColor\"/><rect x=\"1.0\" y=\"9.0\" width=\"6.0\" height=\"6.0\" rx=\"1.2\" fill=\"currentColor\"/><rect x="
+    "\"9.0\" y=\"9.0\" width=\"6.0\" height=\"6.0\" rx=\"1.2\" fill=\"currentColor\"/><rect x=\"17.0\" y=\"9.0\" width=\"6.0\" height=\"6.0\" rx=\"1.2\" fi"
+    "ll=\"currentColor\"/><rect x=\"1.0\" y=\"17.0\" width=\"6.0\" height=\"6.0\" rx=\"1.2\" fill=\"currentColor\"/><rect x=\"9.0\" y=\"17.0\" width=\"6.0\""
+    " height=\"6.0\" rx=\"1.2\" fill=\"currentColor\"/><rect x=\"17.0\" y=\"17.0\" width=\"6.0\" height=\"6.0\" rx=\"1.2\" fill=\"currentColor\"/></svg></b"
+    "utton></div></div></div><div id=\"gal-body\"></div><div class=\"more-wrap\"><button class=\"btn\" id=\"btn-more\" onclick=\"Z.loadMore()\" style=\"dis"
+    "play:none\"></button></div><div class=\"endline\" id=\"endline\" style=\"display:none\" data-t=\"grid.end\"></div></div><div id=\"v-fs\" style=\"displ"
+    "ay:none\"><div class=\"fsbar\"><button class=\"btn sm\" id=\"fs-up\" data-t=\"fs.up\" onclick=\"Z.fsUp()\"></button><div class=\"chips\" id=\"fs-drive"
+    "s\"></div><div class=\"fspath\" id=\"fs-path\">A:/</div></div><div class=\"fslist\" id=\"fs-list\"></div></div></main><section id=\"v-cfg\" class=\"pa"
+    "nel\"><div class=\"card\"><h3 data-t=\"cfg.wifi.title\"></h3><div class=\"sw\"><span data-t=\"cfg.autoStart\"></span><input type=\"checkbox\" id=\"aut"
+    "o_start\"></div><div class=\"row\"><label data-t=\"cfg.wifi.mode\"></label><select id=\"wifi_mode\"><option value=\"0\" data-t=\"cfg.wifi.ap\"></optio"
+    "n><option value=\"1\" data-t=\"cfg.wifi.sta\"></option></select></div><div class=\"row\"><label data-t=\"cfg.ap.ssid\"></label><input id=\"ap_ssid\" a"
+    "utocapitalize=\"off\" autocomplete=\"off\"></div><div class=\"row\"><label data-t=\"cfg.ap.pass\"></label><div class=\"pw\"><input id=\"ap_pass\" type"
+    "=\"password\" autocapitalize=\"off\" autocomplete=\"off\"><button class=\"eye\" onclick=\"Z.eye('ap_pass',this)\"><svg viewBox=\"0 0 24 24\" width=\"1"
     "6\" height=\"16\" aria-hidden=\"true\"><path d=\"M1.6 12S5.3 5.6 12 5.6 22.4 12 22.4 12 18.7 18.4 12 18.4 1.6 12 1.6 12z\" fill=\"none\" stroke=\"curr"
     "entColor\" stroke-width=\"1.8\"/><circle cx=\"12\" cy=\"12\" r=\"3.1\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/></svg></button></di"
-    "v></div><div class=\"row\"><label data-t=\"cfg.pin.label\"></label><input id=\"http_pin\" inputmode=\"numeric\" maxlength=\"6\" pattern=\"[0-9]*\" dat"
-    "a-tp=\"cfg.pin.ph\" autocapitalize=\"off\" autocomplete=\"off\"></div><div class=\"hint\" data-t=\"cfg.pin.hint\"></div></div><div class=\"card\"><h3 "
-    "data-t=\"cfg.ftp.title\"></h3><div class=\"sw\"><span data-t=\"cfg.ftp.enable\"></span><input type=\"checkbox\" id=\"ftp_enabled\"></div><div class=\""
-    "sw\"><span data-t=\"cfg.ftp.auto\"></span><input type=\"checkbox\" id=\"ftp_auto_push\"></div><div class=\"sw\"><span data-t=\"cfg.ftp.raw\"></span><i"
-    "nput type=\"checkbox\" id=\"ftp_include_raw\"></div><div class=\"row\"><label data-t=\"cfg.ftp.url\"></label><div class=\"inline\"><input id=\"ftp_url"
-    "\" placeholder=\"ftp://192.168.x.x:2121\" autocapitalize=\"off\" autocomplete=\"off\"><button class=\"btn sm\" type=\"button\" data-t=\"cfg.ftp.fillIp"
-    "\" onclick=\"Z.fillMyIp()\"></button></div></div><div class=\"row\"><label data-t=\"cfg.ftp.user\"></label><input id=\"ftp_user\" autocapitalize=\"off"
-    "\" autocomplete=\"off\"></div><div class=\"row\"><label data-t=\"cfg.ftp.pass\"></label><div class=\"pw\"><input id=\"ftp_pass\" type=\"password\" aut"
-    "ocapitalize=\"off\" autocomplete=\"off\"><button class=\"eye\" onclick=\"Z.eye('ftp_pass',this)\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\""
-    " aria-hidden=\"true\"><path d=\"M1.6 12S5.3 5.6 12 5.6 22.4 12 22.4 12 18.7 18.4 12 18.4 1.6 12 1.6 12z\" fill=\"none\" stroke=\"currentColor\" stroke"
-    "-width=\"1.8\"/><circle cx=\"12\" cy=\"12\" r=\"3.1\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/></svg></button></div></div><div clas"
-    "s=\"row\"><label data-t=\"cfg.ftp.dir\"></label><input id=\"ftp_remote_dir\" placeholder=\"/DCIM\" autocapitalize=\"off\" autocomplete=\"off\"></div><"
-    "div class=\"ftp-st\" id=\"ftp-st\"></div><button class=\"btn wide\" data-t=\"cfg.ftp.pushNow\" onclick=\"Z.pushPending()\"></button></div><div class=\""
-    "cfg-foot\"><button class=\"btn pri\" data-t=\"cfg.save\" onclick=\"Z.saveCfg(false)\"></button><button class=\"btn ok\" data-t=\"cfg.saveApply\" oncli"
-    "ck=\"Z.saveCfg(true)\"></button></div></section><div class=\"dock\" id=\"dock\"><span id=\"sel-cnt\"></span><div class=\"dock-act\"><button class=\"bt"
-    "n sm\" data-t=\"sel.cancel\" onclick=\"Z.clearSel()\"></button><button class=\"btn sm ok\" data-t=\"sel.push\" onclick=\"Z.pushSel()\"></button><butto"
-    "n class=\"btn sm pri\" data-t=\"sel.download\" onclick=\"Z.dlSel()\"></button></div></div><div class=\"modal\" id=\"mod\" onclick=\"if(event.target==="
-    "this)Z.closeMod()\"><button class=\"nav prev\" id=\"mod-prev\" onclick=\"Z.modStep(-1)\">&#10094;</button><button class=\"nav next\" id=\"mod-next\" o"
-    "nclick=\"Z.modStep(1)\">&#10095;</button><div class=\"mod-stage\" id=\"mod-stage\"><img id=\"mod-img\" alt=\"\"><video id=\"mod-vid\" controls playsin"
-    "line preload=\"metadata\" style=\"display:none\"></video></div><div class=\"mbar\"><div class=\"mod-name\" id=\"mod-name\"></div><div class=\"mod-act\""
-    "><a class=\"btn sm\" id=\"mod-dl\" download data-t=\"lb.download\"></a><button class=\"btn sm\" data-t=\"lb.close\" onclick=\"Z.closeMod()\"></button>"
-    "</div></div></div><div class=\"modal choice\" id=\"dl-choice\" onclick=\"if(event.target===this)Z.closeDlChoice()\"><div class=\"choice-box\"><div cla"
-    "ss=\"choice-ttl\" data-t=\"dl.title\"></div><div class=\"choice-sub\" id=\"dl-sub\"></div><button class=\"btn wide pri\" id=\"dl-zip\" data-t=\"dl.zip"
-    "\" onclick=\"Z.chooseDl('zip')\"></button><button class=\"btn wide\" id=\"dl-each\" data-t=\"dl.each\" onclick=\"Z.chooseDl('each')\"></button><button"
-    " class=\"btn wide\" id=\"dl-cancel\" data-t=\"dl.cancel\" onclick=\"Z.closeDlChoice()\"></button></div></div><div class=\"toast\" id=\"toast\"></div><"
-    "div class=\"busy\" id=\"busy\"><div class=\"spin\"></div><div id=\"busy-txt\"></div></div><script>"
+    "v></div><div class=\"row\"><label data-t=\"cfg.ap.channel\"></label><select id=\"ap_channel\"><option value=\"149\">Ch.149 &middot; 5GHz</option><opti"
+    "on value=\"153\">Ch.153 &middot; 5GHz</option><option value=\"157\">Ch.157 &middot; 5GHz</option><option value=\"161\">Ch.161 &middot; 5GHz</option><o"
+    "ption value=\"165\">Ch.165 &middot; 5GHz</option><option value=\"36\">Ch.36 &middot; 5GHz</option><option value=\"40\">Ch.40 &middot; 5GHz</option><op"
+    "tion value=\"44\">Ch.44 &middot; 5GHz</option><option value=\"48\">Ch.48 &middot; 5GHz</option><option value=\"6\">Ch.6 &middot; 2.4GHz</option><optio"
+    "n value=\"1\">Ch.1 &middot; 2.4GHz</option><option value=\"11\">Ch.11 &middot; 2.4GHz</option></select></div><div class=\"row\"><label data-t=\"cfg.st"
+    "a.ssid\"></label><input id=\"sta_ssid\" data-tp=\"cfg.sta.ssid.ph\" autocapitalize=\"off\" autocomplete=\"off\"></div><div class=\"row\"><label data-t"
+    "=\"cfg.sta.pass\"></label><div class=\"pw\"><input id=\"sta_pass\" type=\"password\" data-tp=\"cfg.sta.pass.ph\" autocapitalize=\"off\" autocomplete=\""
+    "off\"><button class=\"eye\" onclick=\"Z.eye('sta_pass',this)\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" aria-hidden=\"true\"><path d=\"M1"
+    ".6 12S5.3 5.6 12 5.6 22.4 12 22.4 12 18.7 18.4 12 18.4 1.6 12 1.6 12z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/><circle cx=\"12\" "
+    "cy=\"12\" r=\"3.1\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/></svg></button></div></div><div class=\"row\"><label data-t=\"cfg.pin."
+    "label\"></label><input id=\"http_pin\" inputmode=\"numeric\" maxlength=\"6\" pattern=\"[0-9]*\" data-tp=\"cfg.pin.ph\" autocapitalize=\"off\" autocomp"
+    "lete=\"off\"></div><div class=\"hint\" data-t=\"cfg.pin.hint\"></div></div><div class=\"card\"><h3 data-t=\"cfg.ftp.title\"></h3><div class=\"sw\"><sp"
+    "an data-t=\"cfg.ftp.enable\"></span><input type=\"checkbox\" id=\"ftp_enabled\"></div><div class=\"sw\"><span data-t=\"cfg.ftp.auto\"></span><input ty"
+    "pe=\"checkbox\" id=\"ftp_auto_push\"></div><div class=\"sw\"><span data-t=\"cfg.ftp.raw\"></span><input type=\"checkbox\" id=\"ftp_include_raw\"></div"
+    "><div class=\"row\"><label data-t=\"cfg.ftp.url\"></label><div class=\"inline\"><input id=\"ftp_url\" placeholder=\"ftp://192.168.x.x:2121\" autocapit"
+    "alize=\"off\" autocomplete=\"off\"><button class=\"btn sm\" type=\"button\" data-t=\"cfg.ftp.fillIp\" onclick=\"Z.fillMyIp()\"></button></div></div><d"
+    "iv class=\"row\"><label data-t=\"cfg.ftp.user\"></label><input id=\"ftp_user\" autocapitalize=\"off\" autocomplete=\"off\"></div><div class=\"row\"><l"
+    "abel data-t=\"cfg.ftp.pass\"></label><div class=\"pw\"><input id=\"ftp_pass\" type=\"password\" autocapitalize=\"off\" autocomplete=\"off\"><button cl"
+    "ass=\"eye\" onclick=\"Z.eye('ftp_pass',this)\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" aria-hidden=\"true\"><path d=\"M1.6 12S5.3 5.6 12"
+    " 5.6 22.4 12 22.4 12 18.7 18.4 12 18.4 1.6 12 1.6 12z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/><circle cx=\"12\" cy=\"12\" r=\"3."
+    "1\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/></svg></button></div></div><div class=\"row\"><label data-t=\"cfg.ftp.dir\"></label><i"
+    "nput id=\"ftp_remote_dir\" placeholder=\"/DCIM\" autocapitalize=\"off\" autocomplete=\"off\"></div><div class=\"ftp-st\" id=\"ftp-st\"></div><button c"
+    "lass=\"btn wide\" data-t=\"cfg.ftp.pushNow\" onclick=\"Z.pushPending()\"></button></div><div class=\"cfg-foot\"><button class=\"btn pri\" data-t=\"cfg"
+    ".save\" onclick=\"Z.saveCfg(false)\"></button><button class=\"btn ok\" data-t=\"cfg.saveApply\" onclick=\"Z.saveCfg(true)\"></button></div></section><"
+    "div class=\"dock\" id=\"dock\"><span id=\"sel-cnt\"></span><div class=\"dock-act\"><button class=\"btn sm\" data-t=\"sel.cancel\" onclick=\"Z.clearSel"
+    "()\"></button><button class=\"btn sm ok\" data-t=\"sel.push\" onclick=\"Z.pushSel()\"></button><button class=\"btn sm pri\" data-t=\"sel.download\" on"
+    "click=\"Z.dlSel()\"></button></div></div><div class=\"modal\" id=\"mod\" onclick=\"if(event.target===this)Z.closeMod()\"><button class=\"nav prev\" id"
+    "=\"mod-prev\" onclick=\"Z.modStep(-1)\">&#10094;</button><button class=\"nav next\" id=\"mod-next\" onclick=\"Z.modStep(1)\">&#10095;</button><div cla"
+    "ss=\"mod-stage\" id=\"mod-stage\"><img id=\"mod-img\" alt=\"\"><video id=\"mod-vid\" controls playsinline preload=\"metadata\" style=\"display:none\">"
+    "</video></div><div class=\"mbar\"><div class=\"mod-name\" id=\"mod-name\"></div><div class=\"mod-act\"><a class=\"btn sm\" id=\"mod-dl\" download data"
+    "-t=\"lb.download\"></a><button class=\"btn sm\" data-t=\"lb.close\" onclick=\"Z.closeMod()\"></button></div></div></div><div class=\"modal choice\" id"
+    "=\"dl-choice\" onclick=\"if(event.target===this)Z.closeDlChoice()\"><div class=\"choice-box\"><div class=\"choice-ttl\" data-t=\"dl.title\"></div><div"
+    " class=\"choice-sub\" id=\"dl-sub\"></div><button class=\"btn wide pri\" id=\"dl-zip\" data-t=\"dl.zip\" onclick=\"Z.chooseDl('zip')\"></button><butto"
+    "n class=\"btn wide\" id=\"dl-each\" data-t=\"dl.each\" onclick=\"Z.chooseDl('each')\"></button><button class=\"btn wide\" id=\"dl-cancel\" data-t=\"dl"
+    ".cancel\" onclick=\"Z.closeDlChoice()\"></button></div></div><div class=\"toast\" id=\"toast\"></div><div class=\"busy\" id=\"busy\"><div class=\"spin"
+    "\"></div><div id=\"busy-txt\"></div></div><script>"
     "window.ZVP_I18N=" ZVP_WEB_ACTIVE_DICT ";"
     "</script><script>(function (global) {\n'use strict';\nvar LS = {\ntheme: 'zvp.theme', dens: 'zvp.dens', grp: 'zvp.grp'\n};\nvar PAGE = 48;\nvar S = {\n"
     "flt: 'all', dateFlt: '', grpDate: 1, dens: 'm',\noff: 0, items: [], fltTotal: 0, gen: Date.now(),\ngalSel: {}, sdSel: {}, sdMode: 0,\nfsPath: 'A:/', f"
@@ -517,202 +528,208 @@ static const char g_zvp_share_index_html[] =
     "= +b || 0;\nif (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';\nif (b >= 1024) return Math.round(b / 1024) + ' KB';\nreturn b + ' B';\n}\nvar "
     "toastTmr = null;\nfunction toast(m) {\nvar t = $('toast'); t.textContent = m; t.className = 'toast on';\nif (toastTmr) clearTimeout(toastTmr);\ntoastT"
     "mr = setTimeout(function () { t.className = 'toast'; }, 2600);\n}\nfunction busy(on, txt) {\n$('busy').className = 'busy' + (on \? ' on' : '');\n$('bu"
-    "sy-txt').textContent = txt || '';\n}\nfunction origUrl(p) { return '/api/file\?path=' + enc(p); }\nfunction dlUrl(p) { return '/api/file\?dl=1&path=' "
-    "+ enc(p); }\nfunction thumbUrl(p, sz, prev) {\nreturn '/api/thumb\?' + (prev \? 'preview=1&' : '') + 'path=' + enc(p) + '&v=' + (sz || 0) + '_' + S.ge"
-    "n;\n}\nfunction applyTheme(t) {\ndocument.documentElement.setAttribute('data-theme', t);\nvar b = $('btn-theme');\nif (b) b.setAttribute('data-mode', "
-    "t);\n}\nfunction cycleTheme() {\nvar cur = document.documentElement.getAttribute('data-theme') || 'auto';\nvar nxt = cur === 'auto' \? 'dark' : (cur ="
-    "== 'dark' \? 'light' : 'auto');\napplyTheme(nxt); store(LS.theme, nxt); toast(T('toast.theme.' + nxt));\n}\nfunction swTab(n) {\n$('v-gal').style.disp"
-    "lay = n \? 'none' : 'block';\n$('v-cfg').className = 'panel' + (n \? ' on' : '');\n$('t-gal').className = 'tab' + (n \? '' : ' on');\n$('t-cfg').class"
-    "Name = 'tab' + (n \? ' on' : '');\nif (n) { loadCfg(); pollFtp(); }\n}\nfunction updateStatline() {\nfetch('/api/status', { cache: 'no-store' }).then("
-    "res).then(function (s) {\nvar el = $('statline'); if (!el) return;\nvar bits = [];\nif (s.ssid) bits.push(s.ssid);\nif (s.ip) bits.push(s.ip);\nbits.p"
-    "ush(T('stat.media', { n: s.media_total, j: s.media_jpg, a: s.media_arw, v: s.media_mp4 }));\nel.innerHTML = '';\nvar b = document.createElement('b');\n"
-    "b.textContent = s.http_running \? T('stat.online') : T('stat.offline');\nel.appendChild(b);\nel.appendChild(document.createTextNode(' \\u00B7 ' + bits"
-    ".join(' \\u00B7 ')));\n}).catch(function () { /* status line is cosmetic */ });\n}\nfunction resetGal() {\nS.off = 0; S.items = []; S.loadedOnce = 0; "
-    "S.lastGrpDate = null; S.lastGrid = null;\n$('gal-body').innerHTML = ''; $('endline').style.display = 'none';\n}\nfunction setF(f, el) {\nS.sdMode = 0;"
-    " S.flt = f; S.dateFlt = '';\nvar ds = $('date-sel'); if (ds) ds.value = '';\nS.gen = Date.now();\neach(document.querySelectorAll('#kind-chips .chip'),"
-    " function (c) { c.className = 'chip'; });\nif (el) el.className = 'chip on';\n$('v-grid-wrap').style.display = 'block';\n$('v-fs').style.display = 'no"
-    "ne';\nresetGal(); renderSel(); loadMore();\n}\nfunction setDate(v) { S.dateFlt = v || ''; resetGal(); loadMore(); }\nfunction toggleGrp() {\nS.grpDate"
-    " = S.grpDate \? 0 : 1;\nstore(LS.grp, String(S.grpDate));\nvar b = $('btn-grp');\nb.className = 'chip sm' + (S.grpDate \? ' on' : '');\nb.textContent "
-    "= T(S.grpDate \? 'group.byDate' : 'group.flat');\nrerenderGal();\n}\nfunction setDens(d) {\nS.dens = d; store(LS.dens, d);\neach(document.querySelecto"
-    "rAll('#dens .dn'), function (b) {\nb.className = 'dn' + (b.getAttribute('data-d') === d \? ' on' : '');\n});\neach(document.querySelectorAll('.grid'),"
-    " function (g) { g.className = 'grid ' + d; });\n}\nfunction visibleItems() { return S.items; }\nfunction mkCard(it, eager) {\nvar div = document.creat"
-    "eElement('div');\ndiv.className = 'item' + (S.galSel[it.path] \? ' sel' : '');\ndiv.setAttribute('data-path', it.path);\ndiv.setAttribute('data-kind',"
-    " it.kind);\nvar bd = document.createElement('span');\nbd.className = 'badge'; bd.textContent = it.kind; div.appendChild(bd);\nvar ck = document.create"
-    "Element('div');\nck.className = 'chk'; ck.textContent = '\\u2713';\nck.onclick = function (e) { e.stopPropagation(); togglePick(S.galSel, it.path); };"
-    "\ndiv.appendChild(ck);\nvar tw = document.createElement('div');\ntw.className = 'twrap';\ntw.onclick = function () { openMod(it); };\nvar ph = documen"
-    "t.createElement('div'); ph.className = 'ph'; tw.appendChild(ph);\nvar im = document.createElement('img');\nim.className = 'thumb'; im.loading = eager "
-    "\? 'eager' : 'lazy'; im.decoding = 'async'; im.alt = it.name;\nim.onload = function () { im.className = 'thumb rdy'; if (ph.parentNode) ph.parentNode."
-    "removeChild(ph); };\nim.onerror = function () { if (ph.parentNode) ph.parentNode.removeChild(ph); };\nim.src = thumbUrl(it.path, it.size, 0);\ntw.appe"
-    "ndChild(im);\nif (it.kind === 'mp4') { var pl = document.createElement('div'); pl.className = 'play'; pl.textContent = '\\u25B6'; tw.appendChild(pl); "
-    "}\ndiv.appendChild(tw);\nvar mt = document.createElement('div'); mt.className = 'meta';\nvar nm = document.createElement('span'); nm.className = 'nm';"
-    " nm.textContent = it.name; mt.appendChild(nm);\nvar sz = document.createElement('span'); sz.textContent = fmtSz(it.size); mt.appendChild(sz);\ndiv.app"
-    "endChild(mt);\nreturn div;\n}\nfunction newGrid() {\nvar g = document.createElement('div');\ng.className = 'grid ' + S.dens;\nreturn g;\n}\nfunction a"
-    "ppendCards(list) {\nvar body = $('gal-body');\nvar shown = body.querySelectorAll('.item').length;\nfunction addCard(it) { return mkCard(it, shown++ < "
-    "12); }\nif (!S.grpDate) {\nif (!S.lastGrid) { S.lastGrid = newGrid(); body.appendChild(S.lastGrid); }\nlist.forEach(function (it) { S.lastGrid.appendC"
-    "hild(addCard(it)); });\nreturn;\n}\nlist.forEach(function (it) {\nvar dk = it.date || T('date.unknown');\nif (dk !== S.lastGrpDate || !S.lastGrid) {\n"
-    "S.lastGrpDate = dk;\nvar hd = document.createElement('div'); hd.className = 'dgrp-hd';\nvar sp = document.createElement('span');\nvar strong = documen"
-    "t.createElement('div'); strong.textContent = dk; sp.appendChild(strong);\nvar cnt = document.createElement('small'); cnt.setAttribute('data-daycount',"
-    " dk); sp.appendChild(cnt);\nhd.appendChild(sp);\nvar bt = document.createElement('button');\nbt.className = 'dgrp-sel'; bt.textContent = T('group.sele"
-    "ctDay');\nbt.onclick = function () { selByDate(dk); };\nhd.appendChild(bt);\nbody.appendChild(hd);\nS.lastGrid = newGrid(); body.appendChild(S.lastGri"
-    "d);\n}\nS.lastGrid.appendChild(addCard(it));\n});\nupdateDayCounts();\n}\nfunction updateDayCounts() {\nvar vis = visibleItems();\neach(document.query"
-    "SelectorAll('[data-daycount]'), function (el) {\nvar dk = el.getAttribute('data-daycount');\nvar n = vis.filter(function (it) { return (it.date || T('"
-    "date.unknown')) === dk; }).length;\nel.textContent = T('group.dayCount', { n: n });\n});\n}\nfunction rerenderGal() {\nS.lastGrpDate = null; S.lastGri"
-    "d = null;\nvar body = $('gal-body'); if (!body) return;\nbody.innerHTML = '';\nvar vis = visibleItems();\nif (!vis.length) {\nif (S.loadedOnce && !S.l"
-    "oading) emptyMsg('grid.empty');\nreturn;\n}\nappendCards(vis);\n}\nfunction emptyMsg(key) {\nvar d = document.createElement('div'); d.className = 'emp"
-    "ty'; d.textContent = T(key);\n$('gal-body').appendChild(d);\n}\nfunction selByDate(dk) {\nvar sub = visibleItems().filter(function (it) { return (it.d"
-    "ate || T('date.unknown')) === dk; });\nif (!sub.length) return;\nvar allOn = sub.every(function (it) { return !!S.galSel[it.path]; });\nsub.forEach(fu"
-    "nction (it) { if (allOn) delete S.galSel[it.path]; else S.galSel[it.path] = 1; });\nrenderSel();\n}\nfunction syncDateSel(dates, keep) {\nvar sel = $("
-    "'date-sel'); if (!sel) return;\nS.dateLabels = dates || [];\nvar prev = S.dateFlt;\nsel.innerHTML = '';\nvar o0 = document.createElement('option'); o0"
-    ".value = ''; o0.textContent = T('date.all'); sel.appendChild(o0);\n(dates || []).forEach(function (ds) {\nvar o = document.createElement('option'); o."
-    "value = ds; o.textContent = ds; sel.appendChild(o);\n});\nsel.value = keep \? prev : '';\n}\nfunction setCount(id, n) { var e = $(id); if (e) e.textCo"
-    "ntent = (n === undefined \? '' : n); }\nfunction loadMore() {\nif (S.loading) return;\nS.loading = 1;\nvar firstPage = (S.off === 0);\nvar url = '/api"
-    "/media\?type=' + S.flt + '&offset=' + S.off + '&limit=' + PAGE +\n(S.dateFlt \? '&date=' + enc(S.dateFlt) : '') + '&_=' + S.gen;\nfetch(url, { cache: "
-    "'no-store' }).then(res).then(function (d) {\nsetCount('n-all', d.total); setCount('n-jpg', d.jpg); setCount('n-arw', d.arw); setCount('n-mp4', d.mp4);"
-    "\nif (S.off === 0) syncDateSel(d.dates, 1);\nS.fltTotal = (d.filtered !== undefined) \? d.filtered : d.total;\nvar list = d.items || [];\nlist.forEach"
-    "(function (it) { S.items.push(it); });\nS.off += list.length;\nS.loading = 0;\nS.loadedOnce = 1;\nif (firstPage) {\nrerenderGal();\n} else if (list.le"
-    "ngth) {\nappendCards(list);\n} else {\nupdateDayCounts();\n}\nrenderSel();\nvar bm = $('btn-more');\nif (S.off < S.fltTotal && list.length > 0) {\nbm."
-    "style.display = 'inline-flex';\nbm.textContent = T('grid.loadMore') + ' (' + S.off + '/' + S.fltTotal + ')';\n$('endline').style.display = 'none';\n} "
-    "else {\nbm.style.display = 'none';\n$('endline').style.display = S.items.length \? 'block' : 'none';\n}\n}).catch(function () { S.loading = 0; toast(T"
-    "('toast.loadFail')); });\n}\nfunction refreshCur() {\nif (S.sdMode) { loadFs(S.fsPath); toast(T('toast.dirRefreshed')); return; }\nrescan();\n}\nfunct"
-    "ion rescan() {\ntoast(T('toast.scanning'));\nfetch('/api/scan', { method: 'POST', cache: 'no-store' }).then(function () {\nS.gen = Date.now(); resetGa"
-    "l(); loadMore(); updateStatline(); toast(T('toast.galRefreshed'));\n}).catch(function () { toast(T('toast.netErr')); });\n}\nfunction curSel() { retur"
-    "n S.sdMode \? S.sdSel : S.galSel; }\nfunction togglePick(bag, p) { if (bag[p]) delete bag[p]; else bag[p] = 1; renderSel(); }\nfunction renderSel() {\n"
-    "var s = curSel(), c = Object.keys(s).length;\neach(document.querySelectorAll('.item'), function (d) {\nd.className = 'item' + (S.galSel[d.getAttribute"
-    "('data-path')] \? ' sel' : '');\n});\neach(document.querySelectorAll('.fsrow'), function (d) {\nd.className = 'fsrow' + (S.sdSel[d.getAttribute('data-"
-    "path')] \? ' sel' : '');\n});\n$('sel-cnt').textContent = T('dock.selected', { n: c });\n$('dock').className = 'dock' + (c \? ' show' : '');\nvar src "
-    "= S.sdMode \? S.fsFiles : visibleItems();\nvar allOn = src.length > 0 && src.every(function (it) { return !!s[it.path]; });\nsetLabel('btn-all', T(all"
-    "On \? 'bar.deselectAll' : 'bar.selectAll'));\n}\nfunction clearSel() { if (S.sdMode) S.sdSel = {}; else S.galSel = {}; renderSel(); }\nfunction toggle"
-    "All() {\nvar src = S.sdMode \? S.fsFiles : visibleItems();\nvar s = curSel();\nvar allOn = src.length > 0 && src.every(function (it) { return !!s[it.p"
-    "ath]; });\nif (S.sdMode) S.sdSel = {}; else S.galSel = {};\ns = curSel();\nif (!allOn) src.forEach(function (it) { s[it.path] = 1; });\nrenderSel();\n"
-    "}\nfunction selectedItems() {\nvar ks = Object.keys(curSel());\nvar pool = S.sdMode \? S.fsFiles : S.items;\nreturn ks.map(function (p) {\nfor (var i "
-    "= 0; i < pool.length; i++) if (pool[i].path === p) return pool[i];\nreturn { path: p, name: p.split('/').pop(), kind: guessKind(p), size: 0 };\n});\n}"
-    "\nfunction guessKind(p) {\nvar m = /\\.([A-Za-z0-9]+)$/.exec(p || '');\nvar e = m \? m[1].toLowerCase() : '';\nif (e === 'jpg' || e === 'jpeg') return"
-    " 'jpg';\nif (e === 'arw') return 'arw';\nif (e === 'mp4') return 'mp4';\nreturn 'file';\n}\nfunction openSdMode(el) {\nS.sdMode = 1;\neach(document.qu"
-    "erySelectorAll('#kind-chips .chip'), function (c) { c.className = 'chip'; });\nif (el) el.className = 'chip on';\n$('v-grid-wrap').style.display = 'no"
-    "ne';\n$('v-fs').style.display = 'block';\nrenderSel(); loadFs(S.fsPath);\n}\nfunction fsUp() { if (S.fsParent) loadFs(S.fsParent); }\nfunction loadFs("
-    "p) {\nfetch('/api/fs\?path=' + enc(p || '') + '&_=' + Date.now(), { cache: 'no-store' })\n.then(res)\n.then(function (d) {\nif (!d.ok) { toast(d.err |"
-    "| T('toast.dirFail')); return; }\nS.fsPath = d.path || 'A:/'; S.fsParent = d.parent || '';\nS.fsFiles = []; S.fsData = d;\nrenderFs();\n}).catch(funct"
-    "ion () { toast(T('toast.netErr')); });\n}\nfunction renderFs() {\nvar d = S.fsData; if (!d) return;\n$('fs-path').textContent = S.fsPath;\n$('fs-up')."
-    "disabled = !S.fsParent;\nvar dr = $('fs-drives'); dr.innerHTML = '';\n(d.drives || []).forEach(function (dv) {\nvar b = document.createElement('button"
-    "');\nb.className = 'chip sm' + (S.fsPath.indexOf(dv) === 0 \? ' on' : '');\nb.textContent = dv;\nb.onclick = function () { loadFs(dv); };\ndr.appendCh"
-    "ild(b);\n});\nvar ls = $('fs-list'); ls.innerHTML = ''; S.fsFiles = [];\nif (!(d.items || []).length) {\nvar em = document.createElement('div'); em.cl"
-    "assName = 'empty'; em.textContent = T('fs.empty');\nls.appendChild(em); renderSel(); return;\n}\n(d.items || []).forEach(function (it) {\nvar row = do"
-    "cument.createElement('div');\nrow.className = 'fsrow' + (S.sdSel[it.path] \? ' sel' : '');\nrow.setAttribute('data-path', it.path);\nif (!it.is_dir &&"
-    " (it.kind === 'jpg' || it.kind === 'arw' || it.kind === 'mp4')) {\nvar tw = document.createElement('div'); tw.className = 'fsth-wrap';\nvar im = docum"
-    "ent.createElement('img'); im.className = 'fsth'; im.loading = 'lazy'; im.alt = it.name;\nim.src = thumbUrl(it.path, it.size, 0); tw.appendChild(im);\n"
-    "if (it.kind === 'mp4') { var pl = document.createElement('div'); pl.className = 'fsth-play'; pl.textContent = '\\u25B6'; tw.appendChild(pl); }\nrow.ap"
-    "pendChild(tw);\n} else {\nvar ic = document.createElement('div');\nic.className = 'fsic' + (it.is_dir \? ' dir' : '');\nic.textContent = it.is_dir \? "
-    "'DIR' : (it.kind === 'file' \? 'FILE' : it.kind);\nrow.appendChild(ic);\n}\nvar info = document.createElement('div'); info.className = 'fsinfo';\nvar "
-    "nm = document.createElement('div'); nm.className = 'fsnm'; nm.textContent = it.name; info.appendChild(nm);\nvar sz = document.createElement('div'); sz"
-    ".className = 'fssz';\nsz.textContent = it.is_dir \? T('fs.folder') : (String(it.kind).toUpperCase() + ' \\u00B7 ' + fmtSz(it.size));\ninfo.appendChild"
-    "(sz); row.appendChild(info);\nif (it.is_dir) {\nrow.onclick = function () { loadFs(it.path); };\nvar ar = document.createElement('span'); ar.style.col"
-    "or = 'var(--sub)'; ar.textContent = '\\u203A';\nrow.appendChild(ar);\n} else {\nS.fsFiles.push(it);\nrow.onclick = function () {\nif (it.kind === 'jpg"
-    "' || it.kind === 'arw' || it.kind === 'mp4') openMod(it);\nelse togglePick(S.sdSel, it.path);\n};\nvar dl = document.createElement('a');\ndl.className"
-    " = 'btn sm'; dl.textContent = T('fs.download');\ndl.href = dlUrl(it.path); dl.download = it.name;\ndl.onclick = function (e) { e.stopPropagation(); };"
-    "\nrow.appendChild(dl);\nvar cb = document.createElement('div');\ncb.className = 'chk'; cb.style.position = 'static'; cb.textContent = '\\u2713';\ncb.o"
-    "nclick = function (e) { e.stopPropagation(); togglePick(S.sdSel, it.path); };\nrow.appendChild(cb);\n}\nls.appendChild(row);\n});\nrenderSel();\n}\nfu"
-    "nction openMod(it) {\nS.modList = S.sdMode \? S.fsFiles : visibleItems();\nS.modIdx = -1;\nfor (var i = 0; i < S.modList.length; i++) if (S.modList[i]"
-    ".path === it.path) { S.modIdx = i; break; }\nif (S.modIdx < 0) { S.modList = [it]; S.modIdx = 0; }\nshowMod();\n$('mod').className = 'modal on';\n}\nf"
-    "unction showMod() {\nvar it = S.modList[S.modIdx]; if (!it) return;\nvar bits = [it.name];\nif (it.size) bits.push(fmtSz(it.size));\nif (it.date) bits"
-    ".push(it.date + (it.time \? ' ' + it.time : ''));\n$('mod-name').textContent = bits.join('  \\u00B7  ');\nvar dl = $('mod-dl');\ndl.href = dlUrl(it.pa"
-    "th); dl.download = it.name;\ndl.textContent = T(it.kind === 'mp4' \? 'lb.downloadVideo' : 'lb.download');\n$('mod-prev').disabled = S.modIdx <= 0;\n$("
-    "'mod-next').disabled = S.modIdx >= S.modList.length - 1;\nvar im = $('mod-img'), vd = $('mod-vid');\nif (it.kind === 'mp4') {\nim.style.display = 'non"
-    "e'; im.removeAttribute('src');\nvd.style.display = 'block';\nvd.poster = thumbUrl(it.path, it.size, 1);\nvd.src = origUrl(it.path);\n} else {\nvd.paus"
-    "e(); vd.removeAttribute('src'); vd.load(); vd.style.display = 'none';\nim.style.display = 'block';\nim.onerror = function () { im.onerror = null; if ("
-    "it.kind === 'jpg') im.src = origUrl(it.path); };\nim.src = thumbUrl(it.path, it.size, 1);\n}\n}\nfunction modStep(d) {\nvar n = S.modIdx + d;\nif (n <"
-    " 0 || n >= S.modList.length) return;\nS.modIdx = n; showMod();\n}\nfunction closeMod() {\n$('mod').className = 'modal';\n$('mod-img').removeAttribute("
-    "'src');\nvar vd = $('mod-vid'); vd.pause(); vd.removeAttribute('src'); vd.load(); vd.style.display = 'none';\n}\nvar CRC_TABLE = null;\nfunction crcTa"
-    "ble() {\nif (CRC_TABLE) return CRC_TABLE;\nvar t = new Uint32Array(256);\nfor (var n = 0; n < 256; n++) {\nvar c = n;\nfor (var k = 0; k < 8; k++) c ="
-    " (c & 1) \? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);\nt[n] = c >>> 0;\n}\nCRC_TABLE = t;\nreturn t;\n}\nfunction crc32(u8) {\nvar t = crcTable(), c = 0xF"
-    "FFFFFFF;\nfor (var i = 0; i < u8.length; i++) c = t[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);\nreturn (c ^ 0xFFFFFFFF) >>> 0;\n}\nfunction utf8Bytes(s) {\nvar "
-    "out = [];\nfor (var i = 0; i < s.length; i++) {\nvar c = s.charCodeAt(i);\nif (c < 0x80) out.push(c);\nelse if (c < 0x800) out.push(0xC0 | (c >> 6), 0"
-    "x80 | (c & 0x3F));\nelse if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length) {\nvar cp = 0x10000 + (((c & 0x3FF) << 10) | (s.charCodeAt(++i) & 0x3FF))"
-    ";\nout.push(0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3F),\n0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F));\n} else {\nout.push(0xE0 | (c >> 12), 0x80"
-    " | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));\n}\n}\nreturn new Uint8Array(out);\n}\nfunction setU16(a, off, v) { a[off] = v & 0xFF; a[off + 1] = (v >>> 8"
-    ") & 0xFF; }\nfunction setU32(a, off, v) {\na[off] = v & 0xFF; a[off + 1] = (v >>> 8) & 0xFF;\na[off + 2] = (v >>> 16) & 0xFF; a[off + 3] = (v >>> 24) "
-    "& 0xFF;\n}\nfunction dosTime(d) {\nvar year = Math.max(1980, d.getFullYear());\nreturn {\ntime: ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.get"
-    "Seconds() >>> 1)) & 0xFFFF,\ndate: (((year - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF\n};\n}\nfunction pad2(n) { return n < 10 "
-    "\? '0' + n : String(n); }\nfunction zipFilename() {\nvar d = new Date();\nreturn 'ZVE10_Share_' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.ge"
-    "tDate()) +\n'_' + pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds()) + '.zip';\n}\nfunction uniqueName(name, used) {\nvar dot = name.las"
-    "tIndexOf('.');\nvar stem = dot > 0 \? name.slice(0, dot) : name;\nvar ext = dot > 0 \? name.slice(dot) : '';\nvar out = name, k = 1;\nwhile (used[out."
-    "toLowerCase()]) {\nk++;\nout = stem + ' (' + k + ')' + ext;\n}\nused[out.toLowerCase()] = 1;\nreturn out;\n}\nfunction buildZip(items, rawList) {\nvar"
-    " parts = [], central = [], offset = 0, used = {};\nvar dt = dosTime(new Date());\nfor (var i = 0; i < items.length; i++) {\nvar name = uniqueName(item"
-    "s[i].name || ('file' + (i + 1)), used);\nvar nb = utf8Bytes(name);\nvar data = new Uint8Array(rawList[i]);\nvar crc = crc32(data);\nvar lh = new Uint8"
-    "Array(30 + nb.length);\nsetU32(lh, 0, 0x04034B50);\nsetU16(lh, 4, 20);\nsetU16(lh, 6, 0x0800);\nsetU16(lh, 8, 0);\nsetU16(lh, 10, dt.time);\nsetU16(lh"
-    ", 12, dt.date);\nsetU32(lh, 14, crc);\nsetU32(lh, 18, data.length);\nsetU32(lh, 22, data.length);\nsetU16(lh, 26, nb.length);\nsetU16(lh, 28, 0);\nlh."
-    "set(nb, 30);\nparts.push(lh, data);\nvar ch = new Uint8Array(46 + nb.length);\nsetU32(ch, 0, 0x02014B50);\nsetU16(ch, 4, 20);\nsetU16(ch, 6, 20);\nset"
-    "U16(ch, 8, 0x0800);\nsetU16(ch, 10, 0);\nsetU16(ch, 12, dt.time);\nsetU16(ch, 14, dt.date);\nsetU32(ch, 16, crc);\nsetU32(ch, 20, data.length);\nsetU3"
-    "2(ch, 24, data.length);\nsetU16(ch, 28, nb.length);\nsetU16(ch, 30, 0);\nsetU16(ch, 32, 0);\nsetU16(ch, 34, 0);\nsetU16(ch, 36, 0);\nsetU32(ch, 38, 0)"
-    ";\nsetU32(ch, 42, offset);\nch.set(nb, 46);\ncentral.push(ch);\noffset += lh.length + data.length;\n}\nvar cdSize = 0;\nfor (var j = 0; j < central.le"
-    "ngth; j++) {\nparts.push(central[j]);\ncdSize += central[j].length;\n}\nvar eocd = new Uint8Array(22);\nsetU32(eocd, 0, 0x06054B50);\nsetU16(eocd, 4, "
-    "0);\nsetU16(eocd, 6, 0);\nsetU16(eocd, 8, items.length);\nsetU16(eocd, 10, items.length);\nsetU32(eocd, 12, cdSize);\nsetU32(eocd, 16, offset);\nsetU1"
-    "6(eocd, 20, 0);\nparts.push(eocd);\nreturn new Blob(parts, { type: 'application/zip' });\n}\nfunction saveBlob(blob, filename) {\nvar url = URL.create"
-    "ObjectURL(blob);\nvar a = document.createElement('a');\na.href = url; a.download = filename;\ndocument.body.appendChild(a); a.click(); document.body.r"
-    "emoveChild(a);\nsetTimeout(function () { URL.revokeObjectURL(url); }, 5000);\n}\nfunction downloadOne(it) {\nvar a = document.createElement('a');\na.h"
-    "ref = dlUrl(it.path); a.download = it.name;\ndocument.body.appendChild(a); a.click(); document.body.removeChild(a);\n}\nfunction downloadZip(list) {\n"
-    "var raw = [], idx = 0;\n(function next() {\nif (idx >= list.length) {\nvar blob;\ntry {\nblob = buildZip(list, raw);\n} catch (e) {\nbusy(false); toas"
-    "t(T('toast.zipFail')); return;\n}\nbusy(false);\nsaveBlob(blob, zipFilename());\nreturn;\n}\nvar it = list[idx];\nbusy(true, T('zip.progress', { i: id"
-    "x + 1, n: list.length }));\nfetch(origUrl(it.path), { cache: 'no-store' }).then(function (r) {\nif (r.status === 401) { global.location.reload(); thro"
-    "w 0; }\nif (!r.ok) throw new Error('http ' + r.status);\nreturn r.arrayBuffer();\n}).then(function (buf) {\nraw.push(buf);\nidx++;\nnext();\n}).catch("
-    "function () {\nbusy(false); toast(T('toast.zipFail'));\n});\n})();\n}\nfunction downloadEach(list) {\nvar i = 0;\n(function nxt() {\nif (i >= list.len"
-    "gth) return;\ndownloadOne(list[i++]);\nsetTimeout(nxt, 420);\n})();\n}\nfunction closeDlChoice() {\nvar d = $('dl-choice'); if (d) d.className = 'moda"
-    "l choice';\nS.dlList = [];\n}\nfunction chooseDl(mode) {\nvar list = S.dlList || [];\ncloseDlChoice();\nif (!list.length) return;\nif (mode === 'zip')"
-    " downloadZip(list);\nelse if (mode === 'each') downloadEach(list);\n}\nfunction dlSel() {\nvar list = selectedItems();\nif (!list.length) return;\nif "
-    "(list.length === 1) { downloadOne(list[0]); return; }\nS.dlList = list;\n$('dl-sub').textContent = T('dl.sub', { n: list.length });\n$('dl-choice').cl"
-    "assName = 'modal choice on';\n}\nfunction pushSel() {\nvar ks = Object.keys(curSel());\nif (!ks.length) return;\nfetch('/api/ftp_push', {\nmethod: 'PO"
-    "ST', headers: { 'Content-Type': 'application/json' },\nbody: JSON.stringify({ paths: ks })\n}).then(res).then(function (res) {\nif (!res.ok) { toast(r"
-    "es.err || T('toast.ftpNeedUrl')); return; }\ntoast(T('toast.ftpQueued', { n: res.queued }));\nclearSel();\n}).catch(function () { toast(T('toast.netEr"
-    "r')); });\n}\nfunction pushPending() {\nfetch('/api/ftp_push', { method: 'POST', body: '{}' })\n.then(res).then(function (res) {\nif (!res.ok) { toast"
-    "(res.err || T('toast.ftpNeedUrl')); return; }\ntoast(T('toast.ftpQueued', { n: res.queued })); pollFtp();\n}).catch(function () { toast(T('toast.netEr"
-    "r')); });\n}\nfunction pollFtp() {\nfetch('/api/ftp_status', { cache: 'no-store' }).then(res).then(function (s) {\nvar el = $('ftp-st');\nif (el) {\ne"
-    "l.textContent = T('cfg.ftp.stat', {\ns: s.status || '-', ok: s.sent_ok, q: s.queued,\np: s.uploading \? (' ' + s.pct + '%') : '', k: (s.kbps > 0) \? ("
-    "' \\u00B7 ' + s.kbps + ' KB/s') : ''\n});\n}\nif (!S.ftpTmr) {\nS.ftpTmr = setInterval(function () {\nif ($('v-cfg').className.indexOf('on') >= 0) pol"
-    "lFtp();\n}, 1800);\n}\n}).catch(function () { /* settings tab may be closed */ });\n}\nfunction fillMyIp() {\nfetch('/api/myip').then(res).then(functi"
-    "on (d) {\nif (!d.ok || !d.ip) { toast(T('toast.ipFail')); return; }\nvar el = $('ftp_url');\nvar cur = (el.value || '').trim();\nif (cur) {\nvar m = c"
-    "ur.match(/^([a-zA-Z]+:\\/\\/)\?([^:\\/]+)(:\\d+)\?(\\/.*)\?$/);\nvar proto = (m && m[1]) \? m[1] : 'ftp://';\nvar port = (m && m[3]) \? m[3] : ':2121'"
-    ";\nvar pth = (m && m[4]) \? m[4] : '';\nel.value = proto + d.ip + port + pth;\n} else {\nel.value = 'ftp://' + d.ip + ':2121';\n}\ntoast(T('toast.ipFi"
-    "lled', { ip: d.ip }));\n}).catch(function () { toast(T('toast.netErr')); });\n}\nvar TXT_KEYS = ['wifi_mode', 'ap_ssid', 'ap_channel', 'sta_ssid', 'ht"
-    "tp_pin',\n'ftp_url', 'ftp_user', 'ftp_remote_dir'];\nvar PASS_KEYS = ['ap_pass', 'sta_pass', 'ftp_pass'];\nvar CHK_KEYS = ['ftp_enabled', 'ftp_auto_pu"
-    "sh', 'ftp_include_raw'];\nfunction loadCfg() {\nfetch('/api/config', { cache: 'no-store' }).then(res).then(function (c) {\nTXT_KEYS.forEach(function ("
-    "k) { var el = $(k); if (el && c[k] !== undefined) el.value = c[k]; });\nCHK_KEYS.forEach(function (k) { var el = $(k); if (el) el.checked = !!c[k]; })"
-    ";\nPASS_KEYS.forEach(function (k) { S.passSet[k] = !!c[k + '_set']; $(k).value = ''; });\napplyPassPh();\n}).catch(function () { toast(T('toast.netErr"
-    "')); });\n}\nfunction applyPassPh() {\nPASS_KEYS.forEach(function (k) {\nvar el = $(k); if (!el) return;\nvar own = el.getAttribute('data-tp');\nel.se"
-    "tAttribute('placeholder',\nS.passSet[k] \? T('cfg.pass.keep') : (own \? T(own) : ''));\n});\n}\nfunction saveCfg(apply) {\nvar o = {};\n['ap_ssid', 's"
-    "ta_ssid', 'ftp_url', 'ftp_user', 'ftp_remote_dir']\n.forEach(function (k) { o[k] = $(k).value; });\nPASS_KEYS.forEach(function (k) { var v = $(k).valu"
-    "e; if (v) o[k] = v; });\no.wifi_mode = +$('wifi_mode').value;\no.ap_channel = +$('ap_channel').value;\nCHK_KEYS.forEach(function (k) { o[k] = $(k).che"
-    "cked \? 1 : 0; });\nvar pin = ($('http_pin').value || '').trim();\nif (pin && !/^[0-9]{6}$/.test(pin)) { toast(T('toast.pinInvalid')); return; }\no.ht"
-    "tp_pin = pin;\nif (o.ap_pass && o.ap_pass.length < 8) { toast(T('toast.apPassShort')); return; }\nfetch('/api/config', {\nmethod: 'POST', headers: { '"
-    "Content-Type': 'application/json' }, body: JSON.stringify(o)\n}).then(res).then(function (res) {\nif (!res.ok) { toast(T('toast.cfgFail')); return; }\n"
-    "if (!apply) { toast(T('toast.cfgSaved')); return; }\ntoast(T('toast.cfgApply'));\nfetch('/api/apply_wifi', { method: 'POST' });\n}).catch(function () "
-    "{ toast(T('toast.netErr')); });\n}\nfunction eye(id, btn) {\nvar el = $(id); if (!el) return;\nel.type = (el.type === 'password') \? 'text' : 'passwor"
-    "d';\nbtn.style.color = (el.type === 'text') \? 'var(--ac)' : 'var(--sub)';\n}\nfunction bindGestures() {\nvar stage = $('mod-stage'), x0 = 0, y0 = 0, "
-    "t0 = 0, armed = 0;\nfunction dragStart(x, y) { x0 = x; y0 = y; t0 = Date.now(); armed = 1; }\nfunction dragEnd(x, y) {\nif (!armed) return;\narmed = 0"
-    ";\nvar dx = x - x0, dy = y - y0;\nif (Date.now() - t0 > 700) return;\nif (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.6) modStep(dx < 0 \? 1 "
-    ": -1);\nelse if (dy > 90 && Math.abs(dy) > Math.abs(dx) * 1.6) closeMod();\n}\nif (stage) {\nif (global.PointerEvent) {\nstage.addEventListener('point"
-    "erdown', function (e) {\nif (e.pointerType === 'mouse' && e.button !== 0) return;\ndragStart(e.clientX, e.clientY);\nif (e.pointerType === 'mouse') e."
-    "preventDefault();\n});\nstage.addEventListener('pointerup', function (e) { dragEnd(e.clientX, e.clientY); });\nstage.addEventListener('pointercancel',"
-    " function () { armed = 0; });\nstage.addEventListener('pointerleave', function () { armed = 0; });\n} else {\nstage.addEventListener('touchstart', fun"
-    "ction (e) {\nif (!e.touches || e.touches.length !== 1) return;\ndragStart(e.touches[0].clientX, e.touches[0].clientY);\n}, { passive: true });\nstage."
-    "addEventListener('touchend', function (e) {\nif (!e.changedTouches || !e.changedTouches.length) return;\ndragEnd(e.changedTouches[0].clientX, e.change"
-    "dTouches[0].clientY);\n}, { passive: true });\n}\n}\ndocument.addEventListener('keydown', function (e) {\nif (e.key === 'Escape' && $('dl-choice').cla"
-    "ssName.indexOf('on') >= 0) {\ncloseDlChoice();\nreturn;\n}\nif ($('mod').className.indexOf('on') < 0) return;\nif (e.key === 'ArrowRight') modStep(1);"
-    "\nelse if (e.key === 'ArrowLeft') modStep(-1);\nelse if (e.key === 'Escape') closeMod();\n});\n}\nfunction bindDragScroll() {\nif (!global.PointerEven"
-    "t) return;\neach(document.querySelectorAll('.bar,.subbar,.chips'), function (row) {\nvar px = 0, sl = 0, on = 0, moved = 0;\nrow.addEventListener('poi"
-    "nterdown', function (e) {\nmoved = 0;\nif (e.pointerType === 'touch' || e.button !== 0) return;\nif (row.scrollWidth <= row.clientWidth + 1) return;\n"
-    "px = e.clientX; sl = row.scrollLeft; on = 1;\n});\nrow.addEventListener('pointermove', function (e) {\nif (!on) return;\nvar d = e.clientX - px;\nif ("
-    "!moved && Math.abs(d) < 4) return;\nmoved = 1;\nrow.scrollLeft = sl - d;\ne.preventDefault();\ne.stopPropagation();\n});\nfunction stop() { on = 0; }\n"
-    "row.addEventListener('pointerup', stop);\nrow.addEventListener('pointercancel', stop);\nrow.addEventListener('pointerleave', stop);\nrow.addEventListe"
-    "ner('click', function (e) {\nif (moved) { e.preventDefault(); e.stopPropagation(); }\n}, true);\n});\n}\nfunction bindInfinite() {\nif (!global.Inters"
-    "ectionObserver) return;\nvar sentinel = $('endline');\nS.io = new IntersectionObserver(function (ents) {\nfor (var i = 0; i < ents.length; i++) {\nif "
-    "(ents[i].isIntersecting && $('btn-more').style.display !== 'none') loadMore();\n}\n}, { rootMargin: '600px' });\nS.io.observe($('btn-more'));\nif (sen"
-    "tinel) S.io.observe(sentinel);\n}\nfunction init() {\napplyTheme(load(LS.theme) || 'auto');\nvar d = load(LS.dens); if (d === 's' || d === 'm' || d =="
-    "= 'l') S.dens = d;\nvar g = load(LS.grp); if (g === '0') S.grpDate = 0;\napplyLang();\nsetDens(S.dens);\n$('btn-grp').className = 'chip sm' + (S.grpDa"
-    "te \? ' on' : '');\n$('btn-grp').textContent = T(S.grpDate \? 'group.byDate' : 'group.flat');\nbindGestures();\nbindDragScroll();\nbindInfinite();\nlo"
-    "adMore();\nupdateStatline();\nS.statTmr = setInterval(updateStatline, 15000);\n}\nglobal.Z = {\nswTab: swTab, setF: setF, setDate: setDate, toggleGrp:"
-    " toggleGrp,\nsetDens: setDens, loadMore: loadMore, refreshCur: refreshCur, toggleAll: toggleAll, clearSel: clearSel,\nopenSdMode: openSdMode, fsUp: fs"
-    "Up, openMod: openMod, closeMod: closeMod, modStep: modStep,\ndlSel: dlSel, chooseDl: chooseDl, closeDlChoice: closeDlChoice,\npushSel: pushSel, pushPe"
-    "nding: pushPending,\nfillMyIp: fillMyIp, saveCfg: saveCfg, loadCfg: loadCfg, eye: eye,\ncycleTheme: cycleTheme, T: T, _s: S, _init: init\n};\nif (docu"
-    "ment.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);\nelse init();\n})(window);</script></body></html>"
+    "sy-txt').textContent = txt || '';\n}\nfunction isPhotoKind(k) {\nreturn k === 'jpg' || k === 'double' || k === 'live' || k === 'beauty';\n}\nfunction "
+    "kindBadge(k) {\nif (k === 'double') return 'DBL';\nif (k === 'live') return 'LIVE';\nif (k === 'beauty') return 'BTY';\nreturn k;\n}\nfunction origUrl"
+    "(p) { return '/api/file\?path=' + enc(p); }\nfunction dlUrl(p) { return '/api/file\?dl=1&path=' + enc(p); }\nfunction thumbUrl(p, sz, prev) {\nreturn "
+    "'/api/thumb\?' + (prev \? 'preview=1&' : '') + 'path=' + enc(p) + '&v=' + (sz || 0) + '_' + S.gen;\n}\nfunction applyTheme(t) {\ndocument.documentElem"
+    "ent.setAttribute('data-theme', t);\nvar b = $('btn-theme');\nif (b) b.setAttribute('data-mode', t);\n}\nfunction cycleTheme() {\nvar cur = document.do"
+    "cumentElement.getAttribute('data-theme') || 'auto';\nvar nxt = cur === 'auto' \? 'dark' : (cur === 'dark' \? 'light' : 'auto');\napplyTheme(nxt); stor"
+    "e(LS.theme, nxt); toast(T('toast.theme.' + nxt));\n}\nfunction swTab(n) {\n$('v-gal').style.display = n \? 'none' : 'block';\n$('v-cfg').className = '"
+    "panel' + (n \? ' on' : '');\n$('t-gal').className = 'tab' + (n \? '' : ' on');\n$('t-cfg').className = 'tab' + (n \? ' on' : '');\nif (n) { loadCfg();"
+    " pollFtp(); }\n}\nfunction updateStatline() {\nfetch('/api/status', { cache: 'no-store' }).then(res).then(function (s) {\nvar el = $('statline'); if ("
+    "!el) return;\nvar bits = [];\nif (s.ssid) bits.push(s.ssid);\nif (s.ip) bits.push(s.ip);\nvar mtxt = T('stat.media', { n: s.media_total, j: s.media_jp"
+    "g, a: s.media_arw, v: s.media_mp4 });\nvar ext = [];\nif (s.media_double) ext.push(s.media_double + ' ' + T('filter.double'));\nif (s.media_live) ext."
+    "push(s.media_live + ' ' + T('filter.live'));\nif (s.media_beauty) ext.push(s.media_beauty + ' ' + T('filter.beauty'));\nif (ext.length) mtxt += ' + ' "
+    "+ ext.join(' / ');\nbits.push(mtxt);\nel.innerHTML = '';\nvar b = document.createElement('b');\nb.textContent = s.http_running \? T('stat.online') : T"
+    "('stat.offline');\nel.appendChild(b);\nel.appendChild(document.createTextNode(' \\u00B7 ' + bits.join(' \\u00B7 ')));\n}).catch(function () { /* statu"
+    "s line is cosmetic */ });\n}\nfunction resetGal() {\nS.off = 0; S.items = []; S.loadedOnce = 0; S.lastGrpDate = null; S.lastGrid = null;\n$('gal-body'"
+    ").innerHTML = ''; $('endline').style.display = 'none';\n}\nfunction setF(f, el) {\nS.sdMode = 0; S.flt = f; S.dateFlt = '';\nvar ds = $('date-sel'); i"
+    "f (ds) ds.value = '';\nS.gen = Date.now();\neach(document.querySelectorAll('#kind-chips .chip'), function (c) { c.className = 'chip'; });\nif (el) el."
+    "className = 'chip on';\n$('v-grid-wrap').style.display = 'block';\n$('v-fs').style.display = 'none';\nresetGal(); renderSel(); loadMore();\n}\nfunctio"
+    "n setDate(v) { S.dateFlt = v || ''; resetGal(); loadMore(); }\nfunction toggleGrp() {\nS.grpDate = S.grpDate \? 0 : 1;\nstore(LS.grp, String(S.grpDate"
+    "));\nvar b = $('btn-grp');\nb.className = 'chip sm' + (S.grpDate \? ' on' : '');\nb.textContent = T(S.grpDate \? 'group.byDate' : 'group.flat');\nrere"
+    "nderGal();\n}\nfunction setDens(d) {\nS.dens = d; store(LS.dens, d);\neach(document.querySelectorAll('#dens .dn'), function (b) {\nb.className = 'dn' "
+    "+ (b.getAttribute('data-d') === d \? ' on' : '');\n});\neach(document.querySelectorAll('.grid'), function (g) { g.className = 'grid ' + d; });\n}\nfun"
+    "ction visibleItems() { return S.items; }\nfunction mkCard(it, eager) {\nvar div = document.createElement('div');\ndiv.className = 'item' + (S.galSel[i"
+    "t.path] \? ' sel' : '');\ndiv.setAttribute('data-path', it.path);\ndiv.setAttribute('data-kind', it.kind);\nvar bd = document.createElement('span');\n"
+    "bd.className = 'badge'; bd.textContent = kindBadge(it.kind); div.appendChild(bd);\nvar ck = document.createElement('div');\nck.className = 'chk'; ck.t"
+    "extContent = '\\u2713';\nck.onclick = function (e) { e.stopPropagation(); togglePick(S.galSel, it.path); };\ndiv.appendChild(ck);\nvar tw = document.c"
+    "reateElement('div');\ntw.className = 'twrap';\ntw.onclick = function () { openMod(it); };\nvar ph = document.createElement('div'); ph.className = 'ph'"
+    "; tw.appendChild(ph);\nvar im = document.createElement('img');\nim.className = 'thumb'; im.loading = eager \? 'eager' : 'lazy'; im.decoding = 'async';"
+    " im.alt = it.name;\nim.onload = function () { im.className = 'thumb rdy'; if (ph.parentNode) ph.parentNode.removeChild(ph); };\nim.onerror = function "
+    "() { if (ph.parentNode) ph.parentNode.removeChild(ph); };\nim.src = thumbUrl(it.path, it.size, 0);\ntw.appendChild(im);\nif (it.kind === 'mp4') { var "
+    "pl = document.createElement('div'); pl.className = 'play'; pl.textContent = '\\u25B6'; tw.appendChild(pl); }\ndiv.appendChild(tw);\nvar mt = document."
+    "createElement('div'); mt.className = 'meta';\nvar nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = it.name; mt.appendChild(n"
+    "m);\nvar sz = document.createElement('span'); sz.textContent = fmtSz(it.size); mt.appendChild(sz);\ndiv.appendChild(mt);\nreturn div;\n}\nfunction new"
+    "Grid() {\nvar g = document.createElement('div');\ng.className = 'grid ' + S.dens;\nreturn g;\n}\nfunction appendCards(list) {\nvar body = $('gal-body'"
+    ");\nvar shown = body.querySelectorAll('.item').length;\nfunction addCard(it) { return mkCard(it, shown++ < 12); }\nif (!S.grpDate) {\nif (!S.lastGrid)"
+    " { S.lastGrid = newGrid(); body.appendChild(S.lastGrid); }\nlist.forEach(function (it) { S.lastGrid.appendChild(addCard(it)); });\nreturn;\n}\nlist.fo"
+    "rEach(function (it) {\nvar dk = it.date || T('date.unknown');\nif (dk !== S.lastGrpDate || !S.lastGrid) {\nS.lastGrpDate = dk;\nvar hd = document.crea"
+    "teElement('div'); hd.className = 'dgrp-hd';\nvar sp = document.createElement('span');\nvar strong = document.createElement('div'); strong.textContent "
+    "= dk; sp.appendChild(strong);\nvar cnt = document.createElement('small'); cnt.setAttribute('data-daycount', dk); sp.appendChild(cnt);\nhd.appendChild("
+    "sp);\nvar bt = document.createElement('button');\nbt.className = 'dgrp-sel'; bt.textContent = T('group.selectDay');\nbt.onclick = function () { selByD"
+    "ate(dk); };\nhd.appendChild(bt);\nbody.appendChild(hd);\nS.lastGrid = newGrid(); body.appendChild(S.lastGrid);\n}\nS.lastGrid.appendChild(addCard(it))"
+    ";\n});\nupdateDayCounts();\n}\nfunction updateDayCounts() {\nvar vis = visibleItems();\neach(document.querySelectorAll('[data-daycount]'), function (e"
+    "l) {\nvar dk = el.getAttribute('data-daycount');\nvar n = vis.filter(function (it) { return (it.date || T('date.unknown')) === dk; }).length;\nel.text"
+    "Content = T('group.dayCount', { n: n });\n});\n}\nfunction rerenderGal() {\nS.lastGrpDate = null; S.lastGrid = null;\nvar body = $('gal-body'); if (!b"
+    "ody) return;\nbody.innerHTML = '';\nvar vis = visibleItems();\nif (!vis.length) {\nif (S.loadedOnce && !S.loading) emptyMsg('grid.empty');\nreturn;\n}"
+    "\nappendCards(vis);\n}\nfunction emptyMsg(key) {\nvar d = document.createElement('div'); d.className = 'empty'; d.textContent = T(key);\n$('gal-body')"
+    ".appendChild(d);\n}\nfunction selByDate(dk) {\nvar sub = visibleItems().filter(function (it) { return (it.date || T('date.unknown')) === dk; });\nif ("
+    "!sub.length) return;\nvar allOn = sub.every(function (it) { return !!S.galSel[it.path]; });\nsub.forEach(function (it) { if (allOn) delete S.galSel[it"
+    ".path]; else S.galSel[it.path] = 1; });\nrenderSel();\n}\nfunction syncDateSel(dates, keep) {\nvar sel = $('date-sel'); if (!sel) return;\nS.dateLabel"
+    "s = dates || [];\nvar prev = S.dateFlt;\nsel.innerHTML = '';\nvar o0 = document.createElement('option'); o0.value = ''; o0.textContent = T('date.all')"
+    "; sel.appendChild(o0);\n(dates || []).forEach(function (ds) {\nvar o = document.createElement('option'); o.value = ds; o.textContent = ds; sel.appendC"
+    "hild(o);\n});\nsel.value = keep \? prev : '';\n}\nfunction setCount(id, n) { var e = $(id); if (e) e.textContent = (n === undefined \? '' : n); }\nfun"
+    "ction loadMore() {\nif (S.loading) return;\nS.loading = 1;\nvar firstPage = (S.off === 0);\nvar url = '/api/media\?type=' + S.flt + '&offset=' + S.off"
+    " + '&limit=' + PAGE +\n(S.dateFlt \? '&date=' + enc(S.dateFlt) : '') + '&_=' + S.gen;\nfetch(url, { cache: 'no-store' }).then(res).then(function (d) {"
+    "\nsetCount('n-all', d.total); setCount('n-jpg', d.jpg); setCount('n-arw', d.arw); setCount('n-mp4', d.mp4);\nsetCount('n-double', d.double); setCount("
+    "'n-live', d.live); setCount('n-beauty', d.beauty);\nif (S.off === 0) syncDateSel(d.dates, 1);\nS.fltTotal = (d.filtered !== undefined) \? d.filtered :"
+    " d.total;\nvar list = d.items || [];\nlist.forEach(function (it) { S.items.push(it); });\nS.off += list.length;\nS.loading = 0;\nS.loadedOnce = 1;\nif"
+    " (firstPage) {\nrerenderGal();\n} else if (list.length) {\nappendCards(list);\n} else {\nupdateDayCounts();\n}\nrenderSel();\nvar bm = $('btn-more');\n"
+    "if (S.off < S.fltTotal && list.length > 0) {\nbm.style.display = 'inline-flex';\nbm.textContent = T('grid.loadMore') + ' (' + S.off + '/' + S.fltTotal"
+    " + ')';\n$('endline').style.display = 'none';\n} else {\nbm.style.display = 'none';\n$('endline').style.display = S.items.length \? 'block' : 'none';\n"
+    "}\n}).catch(function () { S.loading = 0; toast(T('toast.loadFail')); });\n}\nfunction refreshCur() {\nif (S.sdMode) { loadFs(S.fsPath); toast(T('toast"
+    ".dirRefreshed')); return; }\nrescan();\n}\nfunction rescan() {\ntoast(T('toast.scanning'));\nfetch('/api/scan', { method: 'POST', cache: 'no-store' })"
+    ".then(function () {\nS.gen = Date.now(); resetGal(); loadMore(); updateStatline(); toast(T('toast.galRefreshed'));\n}).catch(function () { toast(T('to"
+    "ast.netErr')); });\n}\nfunction curSel() { return S.sdMode \? S.sdSel : S.galSel; }\nfunction togglePick(bag, p) { if (bag[p]) delete bag[p]; else bag"
+    "[p] = 1; renderSel(); }\nfunction renderSel() {\nvar s = curSel(), c = Object.keys(s).length;\neach(document.querySelectorAll('.item'), function (d) {"
+    "\nd.className = 'item' + (S.galSel[d.getAttribute('data-path')] \? ' sel' : '');\n});\neach(document.querySelectorAll('.fsrow'), function (d) {\nd.cla"
+    "ssName = 'fsrow' + (S.sdSel[d.getAttribute('data-path')] \? ' sel' : '');\n});\n$('sel-cnt').textContent = T('dock.selected', { n: c });\n$('dock').cl"
+    "assName = 'dock' + (c \? ' show' : '');\nvar src = S.sdMode \? S.fsFiles : visibleItems();\nvar allOn = src.length > 0 && src.every(function (it) { re"
+    "turn !!s[it.path]; });\nsetLabel('btn-all', T(allOn \? 'bar.deselectAll' : 'bar.selectAll'));\n}\nfunction clearSel() { if (S.sdMode) S.sdSel = {}; el"
+    "se S.galSel = {}; renderSel(); }\nfunction toggleAll() {\nvar src = S.sdMode \? S.fsFiles : visibleItems();\nvar s = curSel();\nvar allOn = src.length"
+    " > 0 && src.every(function (it) { return !!s[it.path]; });\nif (S.sdMode) S.sdSel = {}; else S.galSel = {};\ns = curSel();\nif (!allOn) src.forEach(fu"
+    "nction (it) { s[it.path] = 1; });\nrenderSel();\n}\nfunction selectedItems() {\nvar ks = Object.keys(curSel());\nvar pool = S.sdMode \? S.fsFiles : S."
+    "items;\nreturn ks.map(function (p) {\nfor (var i = 0; i < pool.length; i++) if (pool[i].path === p) return pool[i];\nreturn { path: p, name: p.split('"
+    "/').pop(), kind: guessKind(p), size: 0 };\n});\n}\nfunction guessKind(p) {\nvar low = (p || '').toLowerCase();\nvar m = /\\.([a-z0-9]+)$/.exec(low);\n"
+    "var e = m \? m[1] : '';\nif (e === 'jpg' || e === 'jpeg') {\nif (low.indexOf('/zvp/double/') >= 0) return 'double';\nif (low.indexOf('/zvp/live/') >= "
+    "0) return 'live';\nif (low.indexOf('/zvp/beauty/') >= 0) return 'beauty';\nreturn 'jpg';\n}\nif (e === 'arw') return 'arw';\nif (e === 'mp4') return '"
+    "mp4';\nreturn 'file';\n}\nfunction openSdMode(el) {\nS.sdMode = 1;\neach(document.querySelectorAll('#kind-chips .chip'), function (c) { c.className = "
+    "'chip'; });\nif (el) el.className = 'chip on';\n$('v-grid-wrap').style.display = 'none';\n$('v-fs').style.display = 'block';\nrenderSel(); loadFs(S.fs"
+    "Path);\n}\nfunction fsUp() { if (S.fsParent) loadFs(S.fsParent); }\nfunction loadFs(p) {\nfetch('/api/fs\?path=' + enc(p || '') + '&_=' + Date.now(), "
+    "{ cache: 'no-store' })\n.then(res)\n.then(function (d) {\nif (!d.ok) { toast(d.err || T('toast.dirFail')); return; }\nS.fsPath = d.path || 'A:/'; S.fs"
+    "Parent = d.parent || '';\nS.fsFiles = []; S.fsData = d;\nrenderFs();\n}).catch(function () { toast(T('toast.netErr')); });\n}\nfunction renderFs() {\n"
+    "var d = S.fsData; if (!d) return;\n$('fs-path').textContent = S.fsPath;\n$('fs-up').disabled = !S.fsParent;\nvar dr = $('fs-drives'); dr.innerHTML = '"
+    "';\n(d.drives || []).forEach(function (dv) {\nvar b = document.createElement('button');\nb.className = 'chip sm' + (S.fsPath.indexOf(dv) === 0 \? ' on"
+    "' : '');\nb.textContent = dv;\nb.onclick = function () { loadFs(dv); };\ndr.appendChild(b);\n});\nvar ls = $('fs-list'); ls.innerHTML = ''; S.fsFiles "
+    "= [];\nif (!(d.items || []).length) {\nvar em = document.createElement('div'); em.className = 'empty'; em.textContent = T('fs.empty');\nls.appendChild"
+    "(em); renderSel(); return;\n}\n(d.items || []).forEach(function (it) {\nvar row = document.createElement('div');\nrow.className = 'fsrow' + (S.sdSel[i"
+    "t.path] \? ' sel' : '');\nrow.setAttribute('data-path', it.path);\nif (!it.is_dir && (isPhotoKind(it.kind) || it.kind === 'arw' || it.kind === 'mp4'))"
+    " {\nvar tw = document.createElement('div'); tw.className = 'fsth-wrap';\nvar im = document.createElement('img'); im.className = 'fsth'; im.loading = '"
+    "lazy'; im.alt = it.name;\nim.src = thumbUrl(it.path, it.size, 0); tw.appendChild(im);\nif (it.kind === 'mp4') { var pl = document.createElement('div')"
+    "; pl.className = 'fsth-play'; pl.textContent = '\\u25B6'; tw.appendChild(pl); }\nrow.appendChild(tw);\n} else {\nvar ic = document.createElement('div'"
+    ");\nic.className = 'fsic' + (it.is_dir \? ' dir' : '');\nic.textContent = it.is_dir \? 'DIR' : (it.kind === 'file' \? 'FILE' : kindBadge(it.kind));\nr"
+    "ow.appendChild(ic);\n}\nvar info = document.createElement('div'); info.className = 'fsinfo';\nvar nm = document.createElement('div'); nm.className = '"
+    "fsnm'; nm.textContent = it.name; info.appendChild(nm);\nvar sz = document.createElement('div'); sz.className = 'fssz';\nsz.textContent = it.is_dir \? "
+    "T('fs.folder') : (String(it.kind).toUpperCase() + ' \\u00B7 ' + fmtSz(it.size));\ninfo.appendChild(sz); row.appendChild(info);\nif (it.is_dir) {\nrow."
+    "onclick = function () { loadFs(it.path); };\nvar ar = document.createElement('span'); ar.style.color = 'var(--sub)'; ar.textContent = '\\u203A';\nrow."
+    "appendChild(ar);\n} else {\nS.fsFiles.push(it);\nrow.onclick = function () {\nif (isPhotoKind(it.kind) || it.kind === 'arw' || it.kind === 'mp4') open"
+    "Mod(it);\nelse togglePick(S.sdSel, it.path);\n};\nvar dl = document.createElement('a');\ndl.className = 'btn sm'; dl.textContent = T('fs.download');\n"
+    "dl.href = dlUrl(it.path); dl.download = it.name;\ndl.onclick = function (e) { e.stopPropagation(); };\nrow.appendChild(dl);\nvar cb = document.createE"
+    "lement('div');\ncb.className = 'chk'; cb.style.position = 'static'; cb.textContent = '\\u2713';\ncb.onclick = function (e) { e.stopPropagation(); togg"
+    "lePick(S.sdSel, it.path); };\nrow.appendChild(cb);\n}\nls.appendChild(row);\n});\nrenderSel();\n}\nfunction openMod(it) {\nS.modList = S.sdMode \? S.f"
+    "sFiles : visibleItems();\nS.modIdx = -1;\nfor (var i = 0; i < S.modList.length; i++) if (S.modList[i].path === it.path) { S.modIdx = i; break; }\nif ("
+    "S.modIdx < 0) { S.modList = [it]; S.modIdx = 0; }\nshowMod();\n$('mod').className = 'modal on';\n}\nfunction showMod() {\nvar it = S.modList[S.modIdx]"
+    "; if (!it) return;\nvar bits = [it.name];\nif (it.size) bits.push(fmtSz(it.size));\nif (it.date) bits.push(it.date + (it.time \? ' ' + it.time : ''));"
+    "\n$('mod-name').textContent = bits.join('  \\u00B7  ');\nvar dl = $('mod-dl');\ndl.href = dlUrl(it.path); dl.download = it.name;\ndl.textContent = T(i"
+    "t.kind === 'mp4' \? 'lb.downloadVideo' : 'lb.download');\n$('mod-prev').disabled = S.modIdx <= 0;\n$('mod-next').disabled = S.modIdx >= S.modList.leng"
+    "th - 1;\nvar im = $('mod-img'), vd = $('mod-vid');\nif (it.kind === 'mp4') {\nim.style.display = 'none'; im.removeAttribute('src');\nvd.style.display "
+    "= 'block';\nvd.poster = thumbUrl(it.path, it.size, 1);\nvd.src = origUrl(it.path);\n} else {\nvd.pause(); vd.removeAttribute('src'); vd.load(); vd.sty"
+    "le.display = 'none';\nim.style.display = 'block';\nim.onerror = function () { im.onerror = null; if (isPhotoKind(it.kind)) im.src = origUrl(it.path); "
+    "};\nim.src = thumbUrl(it.path, it.size, 1);\n}\n}\nfunction modStep(d) {\nvar n = S.modIdx + d;\nif (n < 0 || n >= S.modList.length) return;\nS.modIdx"
+    " = n; showMod();\n}\nfunction closeMod() {\n$('mod').className = 'modal';\n$('mod-img').removeAttribute('src');\nvar vd = $('mod-vid'); vd.pause(); vd"
+    ".removeAttribute('src'); vd.load(); vd.style.display = 'none';\n}\nvar CRC_TABLE = null;\nfunction crcTable() {\nif (CRC_TABLE) return CRC_TABLE;\nvar"
+    " t = new Uint32Array(256);\nfor (var n = 0; n < 256; n++) {\nvar c = n;\nfor (var k = 0; k < 8; k++) c = (c & 1) \? (0xEDB88320 ^ (c >>> 1)) : (c >>> "
+    "1);\nt[n] = c >>> 0;\n}\nCRC_TABLE = t;\nreturn t;\n}\nfunction crc32(u8) {\nvar t = crcTable(), c = 0xFFFFFFFF;\nfor (var i = 0; i < u8.length; i++) "
+    "c = t[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);\nreturn (c ^ 0xFFFFFFFF) >>> 0;\n}\nfunction utf8Bytes(s) {\nvar out = [];\nfor (var i = 0; i < s.length; i++) "
+    "{\nvar c = s.charCodeAt(i);\nif (c < 0x80) out.push(c);\nelse if (c < 0x800) out.push(0xC0 | (c >> 6), 0x80 | (c & 0x3F));\nelse if (c >= 0xD800 && c "
+    "<= 0xDBFF && i + 1 < s.length) {\nvar cp = 0x10000 + (((c & 0x3FF) << 10) | (s.charCodeAt(++i) & 0x3FF));\nout.push(0xF0 | (cp >> 18), 0x80 | ((cp >> "
+    "12) & 0x3F),\n0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F));\n} else {\nout.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));\n}\n"
+    "}\nreturn new Uint8Array(out);\n}\nfunction setU16(a, off, v) { a[off] = v & 0xFF; a[off + 1] = (v >>> 8) & 0xFF; }\nfunction setU32(a, off, v) {\na[o"
+    "ff] = v & 0xFF; a[off + 1] = (v >>> 8) & 0xFF;\na[off + 2] = (v >>> 16) & 0xFF; a[off + 3] = (v >>> 24) & 0xFF;\n}\nfunction dosTime(d) {\nvar year = "
+    "Math.max(1980, d.getFullYear());\nreturn {\ntime: ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >>> 1)) & 0xFFFF,\ndate: (((year - 1"
+    "980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF\n};\n}\nfunction pad2(n) { return n < 10 \? '0' + n : String(n); }\nfunction zipFilenam"
+    "e() {\nvar d = new Date();\nreturn 'ZVE10_Share_' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) +\n'_' + pad2(d.getHours()) + pad2(d."
+    "getMinutes()) + pad2(d.getSeconds()) + '.zip';\n}\nfunction uniqueName(name, used) {\nvar dot = name.lastIndexOf('.');\nvar stem = dot > 0 \? name.sli"
+    "ce(0, dot) : name;\nvar ext = dot > 0 \? name.slice(dot) : '';\nvar out = name, k = 1;\nwhile (used[out.toLowerCase()]) {\nk++;\nout = stem + ' (' + k"
+    " + ')' + ext;\n}\nused[out.toLowerCase()] = 1;\nreturn out;\n}\nfunction buildZip(items, rawList) {\nvar parts = [], central = [], offset = 0, used = "
+    "{};\nvar dt = dosTime(new Date());\nfor (var i = 0; i < items.length; i++) {\nvar name = uniqueName(items[i].name || ('file' + (i + 1)), used);\nvar n"
+    "b = utf8Bytes(name);\nvar data = new Uint8Array(rawList[i]);\nvar crc = crc32(data);\nvar lh = new Uint8Array(30 + nb.length);\nsetU32(lh, 0, 0x04034B"
+    "50);\nsetU16(lh, 4, 20);\nsetU16(lh, 6, 0x0800);\nsetU16(lh, 8, 0);\nsetU16(lh, 10, dt.time);\nsetU16(lh, 12, dt.date);\nsetU32(lh, 14, crc);\nsetU32("
+    "lh, 18, data.length);\nsetU32(lh, 22, data.length);\nsetU16(lh, 26, nb.length);\nsetU16(lh, 28, 0);\nlh.set(nb, 30);\nparts.push(lh, data);\nvar ch = "
+    "new Uint8Array(46 + nb.length);\nsetU32(ch, 0, 0x02014B50);\nsetU16(ch, 4, 20);\nsetU16(ch, 6, 20);\nsetU16(ch, 8, 0x0800);\nsetU16(ch, 10, 0);\nsetU1"
+    "6(ch, 12, dt.time);\nsetU16(ch, 14, dt.date);\nsetU32(ch, 16, crc);\nsetU32(ch, 20, data.length);\nsetU32(ch, 24, data.length);\nsetU16(ch, 28, nb.len"
+    "gth);\nsetU16(ch, 30, 0);\nsetU16(ch, 32, 0);\nsetU16(ch, 34, 0);\nsetU16(ch, 36, 0);\nsetU32(ch, 38, 0);\nsetU32(ch, 42, offset);\nch.set(nb, 46);\nc"
+    "entral.push(ch);\noffset += lh.length + data.length;\n}\nvar cdSize = 0;\nfor (var j = 0; j < central.length; j++) {\nparts.push(central[j]);\ncdSize "
+    "+= central[j].length;\n}\nvar eocd = new Uint8Array(22);\nsetU32(eocd, 0, 0x06054B50);\nsetU16(eocd, 4, 0);\nsetU16(eocd, 6, 0);\nsetU16(eocd, 8, item"
+    "s.length);\nsetU16(eocd, 10, items.length);\nsetU32(eocd, 12, cdSize);\nsetU32(eocd, 16, offset);\nsetU16(eocd, 20, 0);\nparts.push(eocd);\nreturn new"
+    " Blob(parts, { type: 'application/zip' });\n}\nfunction saveBlob(blob, filename) {\nvar url = URL.createObjectURL(blob);\nvar a = document.createEleme"
+    "nt('a');\na.href = url; a.download = filename;\ndocument.body.appendChild(a); a.click(); document.body.removeChild(a);\nsetTimeout(function () { URL.r"
+    "evokeObjectURL(url); }, 5000);\n}\nfunction downloadOne(it) {\nvar a = document.createElement('a');\na.href = dlUrl(it.path); a.download = it.name;\nd"
+    "ocument.body.appendChild(a); a.click(); document.body.removeChild(a);\n}\nfunction downloadZip(list) {\nvar raw = [], idx = 0;\n(function next() {\nif"
+    " (idx >= list.length) {\nvar blob;\ntry {\nblob = buildZip(list, raw);\n} catch (e) {\nbusy(false); toast(T('toast.zipFail')); return;\n}\nbusy(false)"
+    ";\nsaveBlob(blob, zipFilename());\nreturn;\n}\nvar it = list[idx];\nbusy(true, T('zip.progress', { i: idx + 1, n: list.length }));\nfetch(origUrl(it.p"
+    "ath), { cache: 'no-store' }).then(function (r) {\nif (r.status === 401) { global.location.reload(); throw 0; }\nif (!r.ok) throw new Error('http ' + r"
+    ".status);\nreturn r.arrayBuffer();\n}).then(function (buf) {\nraw.push(buf);\nidx++;\nnext();\n}).catch(function () {\nbusy(false); toast(T('toast.zip"
+    "Fail'));\n});\n})();\n}\nfunction downloadEach(list) {\nvar i = 0;\n(function nxt() {\nif (i >= list.length) return;\ndownloadOne(list[i++]);\nsetTime"
+    "out(nxt, 420);\n})();\n}\nfunction closeDlChoice() {\nvar d = $('dl-choice'); if (d) d.className = 'modal choice';\nS.dlList = [];\n}\nfunction choose"
+    "Dl(mode) {\nvar list = S.dlList || [];\ncloseDlChoice();\nif (!list.length) return;\nif (mode === 'zip') downloadZip(list);\nelse if (mode === 'each')"
+    " downloadEach(list);\n}\nfunction dlSel() {\nvar list = selectedItems();\nif (!list.length) return;\nif (list.length === 1) { downloadOne(list[0]); re"
+    "turn; }\nS.dlList = list;\n$('dl-sub').textContent = T('dl.sub', { n: list.length });\n$('dl-choice').className = 'modal choice on';\n}\nfunction push"
+    "Sel() {\nvar ks = Object.keys(curSel());\nif (!ks.length) return;\nfetch('/api/ftp_push', {\nmethod: 'POST', headers: { 'Content-Type': 'application/j"
+    "son' },\nbody: JSON.stringify({ paths: ks })\n}).then(res).then(function (res) {\nif (!res.ok) { toast(res.err || T('toast.ftpNeedUrl')); return; }\nt"
+    "oast(T('toast.ftpQueued', { n: res.queued }));\nclearSel();\n}).catch(function () { toast(T('toast.netErr')); });\n}\nfunction pushPending() {\nfetch("
+    "'/api/ftp_push', { method: 'POST', body: '{}' })\n.then(res).then(function (res) {\nif (!res.ok) { toast(res.err || T('toast.ftpNeedUrl')); return; }\n"
+    "toast(T('toast.ftpQueued', { n: res.queued })); pollFtp();\n}).catch(function () { toast(T('toast.netErr')); });\n}\nfunction pollFtp() {\nfetch('/api"
+    "/ftp_status', { cache: 'no-store' }).then(res).then(function (s) {\nvar el = $('ftp-st');\nif (el) {\nel.textContent = T('cfg.ftp.stat', {\ns: s.statu"
+    "s || '-', ok: s.sent_ok, q: s.queued,\np: s.uploading \? (' ' + s.pct + '%') : '', k: (s.kbps > 0) \? (' \\u00B7 ' + s.kbps + ' KB/s') : ''\n});\n}\ni"
+    "f (!S.ftpTmr) {\nS.ftpTmr = setInterval(function () {\nif ($('v-cfg').className.indexOf('on') >= 0) pollFtp();\n}, 1800);\n}\n}).catch(function () { /"
+    "* settings tab may be closed */ });\n}\nfunction fillMyIp() {\nfetch('/api/myip').then(res).then(function (d) {\nif (!d.ok || !d.ip) { toast(T('toast."
+    "ipFail')); return; }\nvar el = $('ftp_url');\nvar cur = (el.value || '').trim();\nif (cur) {\nvar m = cur.match(/^([a-zA-Z]+:\\/\\/)\?([^:\\/]+)(:\\d+"
+    ")\?(\\/.*)\?$/);\nvar proto = (m && m[1]) \? m[1] : 'ftp://';\nvar port = (m && m[3]) \? m[3] : ':2121';\nvar pth = (m && m[4]) \? m[4] : '';\nel.valu"
+    "e = proto + d.ip + port + pth;\n} else {\nel.value = 'ftp://' + d.ip + ':2121';\n}\ntoast(T('toast.ipFilled', { ip: d.ip }));\n}).catch(function () { "
+    "toast(T('toast.netErr')); });\n}\nvar TXT_KEYS = ['wifi_mode', 'ap_ssid', 'ap_channel', 'sta_ssid', 'http_pin',\n'ftp_url', 'ftp_user', 'ftp_remote_di"
+    "r'];\nvar PASS_KEYS = ['ap_pass', 'sta_pass', 'ftp_pass'];\nvar CHK_KEYS = ['auto_start', 'ftp_enabled', 'ftp_auto_push', 'ftp_include_raw'];\nfunctio"
+    "n loadCfg() {\nfetch('/api/config', { cache: 'no-store' }).then(res).then(function (c) {\nTXT_KEYS.forEach(function (k) { var el = $(k); if (el && c[k"
+    "] !== undefined) el.value = c[k]; });\nCHK_KEYS.forEach(function (k) { var el = $(k); if (el) el.checked = !!c[k]; });\nPASS_KEYS.forEach(function (k)"
+    " { S.passSet[k] = !!c[k + '_set']; $(k).value = ''; });\napplyPassPh();\n}).catch(function () { toast(T('toast.netErr')); });\n}\nfunction applyPassPh"
+    "() {\nPASS_KEYS.forEach(function (k) {\nvar el = $(k); if (!el) return;\nvar own = el.getAttribute('data-tp');\nel.setAttribute('placeholder',\nS.pass"
+    "Set[k] \? T('cfg.pass.keep') : (own \? T(own) : ''));\n});\n}\nfunction saveCfg(apply) {\nvar o = {};\n['ap_ssid', 'sta_ssid', 'ftp_url', 'ftp_user', "
+    "'ftp_remote_dir']\n.forEach(function (k) { o[k] = $(k).value; });\nPASS_KEYS.forEach(function (k) { var v = $(k).value; if (v) o[k] = v; });\no.wifi_m"
+    "ode = +$('wifi_mode').value;\no.ap_channel = +$('ap_channel').value;\nCHK_KEYS.forEach(function (k) { o[k] = $(k).checked \? 1 : 0; });\nvar pin = ($("
+    "'http_pin').value || '').trim();\nif (pin && !/^[0-9]{6}$/.test(pin)) { toast(T('toast.pinInvalid')); return; }\no.http_pin = pin;\nif (o.ap_pass && o"
+    ".ap_pass.length < 8) { toast(T('toast.apPassShort')); return; }\nfetch('/api/config', {\nmethod: 'POST', headers: { 'Content-Type': 'application/json'"
+    " }, body: JSON.stringify(o)\n}).then(res).then(function (res) {\nif (!res.ok) { toast(T('toast.cfgFail')); return; }\nif (!apply) { toast(T('toast.cfg"
+    "Saved')); return; }\ntoast(T('toast.cfgApply'));\nfetch('/api/apply_wifi', { method: 'POST' });\n}).catch(function () { toast(T('toast.netErr')); });\n"
+    "}\nfunction eye(id, btn) {\nvar el = $(id); if (!el) return;\nel.type = (el.type === 'password') \? 'text' : 'password';\nbtn.style.color = (el.type ="
+    "== 'text') \? 'var(--ac)' : 'var(--sub)';\n}\nfunction bindGestures() {\nvar stage = $('mod-stage'), x0 = 0, y0 = 0, t0 = 0, armed = 0;\nfunction drag"
+    "Start(x, y) { x0 = x; y0 = y; t0 = Date.now(); armed = 1; }\nfunction dragEnd(x, y) {\nif (!armed) return;\narmed = 0;\nvar dx = x - x0, dy = y - y0;\n"
+    "if (Date.now() - t0 > 700) return;\nif (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.6) modStep(dx < 0 \? 1 : -1);\nelse if (dy > 90 && Math.a"
+    "bs(dy) > Math.abs(dx) * 1.6) closeMod();\n}\nif (stage) {\nif (global.PointerEvent) {\nstage.addEventListener('pointerdown', function (e) {\nif (e.poi"
+    "nterType === 'mouse' && e.button !== 0) return;\ndragStart(e.clientX, e.clientY);\nif (e.pointerType === 'mouse') e.preventDefault();\n});\nstage.addE"
+    "ventListener('pointerup', function (e) { dragEnd(e.clientX, e.clientY); });\nstage.addEventListener('pointercancel', function () { armed = 0; });\nsta"
+    "ge.addEventListener('pointerleave', function () { armed = 0; });\n} else {\nstage.addEventListener('touchstart', function (e) {\nif (!e.touches || e.t"
+    "ouches.length !== 1) return;\ndragStart(e.touches[0].clientX, e.touches[0].clientY);\n}, { passive: true });\nstage.addEventListener('touchend', funct"
+    "ion (e) {\nif (!e.changedTouches || !e.changedTouches.length) return;\ndragEnd(e.changedTouches[0].clientX, e.changedTouches[0].clientY);\n}, { passiv"
+    "e: true });\n}\n}\ndocument.addEventListener('keydown', function (e) {\nif (e.key === 'Escape' && $('dl-choice').className.indexOf('on') >= 0) {\nclos"
+    "eDlChoice();\nreturn;\n}\nif ($('mod').className.indexOf('on') < 0) return;\nif (e.key === 'ArrowRight') modStep(1);\nelse if (e.key === 'ArrowLeft') "
+    "modStep(-1);\nelse if (e.key === 'Escape') closeMod();\n});\n}\nfunction bindDragScroll() {\nif (!global.PointerEvent) return;\neach(document.querySel"
+    "ectorAll('.bar,.subbar,.chips'), function (row) {\nvar px = 0, sl = 0, on = 0, moved = 0;\nrow.addEventListener('pointerdown', function (e) {\nmoved ="
+    " 0;\nif (e.pointerType === 'touch' || e.button !== 0) return;\nif (row.scrollWidth <= row.clientWidth + 1) return;\npx = e.clientX; sl = row.scrollLef"
+    "t; on = 1;\n});\nrow.addEventListener('pointermove', function (e) {\nif (!on) return;\nvar d = e.clientX - px;\nif (!moved && Math.abs(d) < 4) return;"
+    "\nmoved = 1;\nrow.scrollLeft = sl - d;\ne.preventDefault();\ne.stopPropagation();\n});\nfunction stop() { on = 0; }\nrow.addEventListener('pointerup',"
+    " stop);\nrow.addEventListener('pointercancel', stop);\nrow.addEventListener('pointerleave', stop);\nrow.addEventListener('click', function (e) {\nif ("
+    "moved) { e.preventDefault(); e.stopPropagation(); }\n}, true);\n});\n}\nfunction bindInfinite() {\nif (!global.IntersectionObserver) return;\nvar sent"
+    "inel = $('endline');\nS.io = new IntersectionObserver(function (ents) {\nfor (var i = 0; i < ents.length; i++) {\nif (ents[i].isIntersecting && $('btn"
+    "-more').style.display !== 'none') loadMore();\n}\n}, { rootMargin: '600px' });\nS.io.observe($('btn-more'));\nif (sentinel) S.io.observe(sentinel);\n}"
+    "\nfunction init() {\napplyTheme(load(LS.theme) || 'auto');\nvar d = load(LS.dens); if (d === 's' || d === 'm' || d === 'l') S.dens = d;\nvar g = load("
+    "LS.grp); if (g === '0') S.grpDate = 0;\napplyLang();\nsetDens(S.dens);\n$('btn-grp').className = 'chip sm' + (S.grpDate \? ' on' : '');\n$('btn-grp')."
+    "textContent = T(S.grpDate \? 'group.byDate' : 'group.flat');\nbindGestures();\nbindDragScroll();\nbindInfinite();\nloadMore();\nupdateStatline();\nS.s"
+    "tatTmr = setInterval(updateStatline, 15000);\n}\nglobal.Z = {\nswTab: swTab, setF: setF, setDate: setDate, toggleGrp: toggleGrp,\nsetDens: setDens, lo"
+    "adMore: loadMore, refreshCur: refreshCur, toggleAll: toggleAll, clearSel: clearSel,\nopenSdMode: openSdMode, fsUp: fsUp, openMod: openMod, closeMod: c"
+    "loseMod, modStep: modStep,\ndlSel: dlSel, chooseDl: chooseDl, closeDlChoice: closeDlChoice,\npushSel: pushSel, pushPending: pushPending,\nfillMyIp: fi"
+    "llMyIp, saveCfg: saveCfg, loadCfg: loadCfg, eye: eye,\ncycleTheme: cycleTheme, T: T, _s: S, _init: init\n};\nif (document.readyState === 'loading') do"
+    "cument.addEventListener('DOMContentLoaded', init);\nelse init();\n})(window);</script></body></html>"
     ;
 
 static const char g_zvp_share_auth_html[] = ZVP_WEB_AUTH_ACTIVE;

@@ -180,7 +180,7 @@ int zvp_hal_phys_write(uint32_t pa, const void *buf, size_t len)
     return phys_rw(pa, (void *)(uintptr_t)buf, len, true);
 }
 
-#if ZVP_FEAT_CRAW
+#if ZVP_FEAT_CRAW || ZVP_NEED_IMG_CODEC
 #define ZVP_DMM_OSAL_QUEUE_ID   0x0061003Cu
 #define ZVP_DMM_ALLOC_TMO_MS    500u
 
@@ -296,7 +296,7 @@ int zvp_hal_dmm_free(uint16_t uhdl)
     }
     return s_dmm_free((uint32_t)uhdl);
 }
-#endif /* ZVP_FEAT_CRAW */
+#endif /* ZVP_FEAT_CRAW || ZVP_NEED_IMG_CODEC */
 
 void zvp_hal_sleep_ms(uint32_t ms)
 {

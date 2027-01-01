@@ -177,6 +177,6 @@ uv run --with torch --with numpy --with pillow python tools/train_zve10_look.py 
    确认终端输出 `OK packed zplook v... (... looks, entry=...B, total=...B)`。
 
 3. **上机热导入与实拍复核**：
-   - 将 `.zplook` 拷入 SD 卡 **`/ZVP/`**（或 `/PRIVATE/SONY/PRO/LUT/`）；
+   - 将 `.zplook` 拷入 SD 卡 **`/ZVP/LUTS/`**（不再兼容旧路径）；
    - 在相机取景画面 **左边缘向右滑** 打开滤镜抽屉 → 点击顶栏类型键 → 进入 **SD 图标** 选择导入；
    - 建议在日光与室内暖光（约 3200K）下分别实拍一张灰卡/肤色样片，核对成片与取景预览一致性。

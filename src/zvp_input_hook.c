@@ -32,9 +32,12 @@ void zvp_input_init(zvp_input_state_t *st, uint32_t c1_keycode)
     st->c1_keycode = (c1_keycode != 0) ? c1_keycode : ZVP_KEY_C1_DEFAULT;
     st->zoom_w_func = ZVP_ZOOM_FUNC_STOCK;
     st->zoom_t_func = ZVP_ZOOM_FUNC_STOCK;
+    st->zoom_focus_speed = 1u;
     st->playback_active = false;
     st->zoom_w_is_down = false;
     st->zoom_t_is_down = false;
+    st->mode_dial_open_request = false;
+    zvp_key_remap_reset(&st->remap_cfg);
 }
 
 typedef enum zvp_zoom_slot_kind {
@@ -212,6 +215,28 @@ static const zvp_zoom_func_meta_t k_zoom_func_table[ZVP_ZOOM_FUNC_COUNT] = {
         "AWB锁定", "AWB Lock", "Khóa AWB",
         "AWBロック", "ล็อก AWB", "Kunci AWB", "AWB鎖定"
     },
+    /* no stock key slot: monitor-only False Color on/off */
+    [ZVP_ZOOM_FUNC_FALSE_COLOR] = {
+        0u, ZVP_ZOOM_SLOT_NONE, 0u, 0u,
+        "伪色", "False Color", "Màu giả",
+        "偽色", "สีหลอก", "False Color", "偽色"
+    },
+    /* 不占用任何原厂自定义键槽：纯插件电子手动对焦往远 / 往近 */
+    [ZVP_ZOOM_FUNC_FOCUS_FAR] = {
+        0u, ZVP_ZOOM_SLOT_NONE, 0u, 0u,
+        "手动对焦·远", "MF Focus Far", "Lấy nét xa",
+        "MF 遠距離", "ปรับโฟกัสไกล", "MF Fokus Jauh", "手動對焦·遠"
+    },
+    [ZVP_ZOOM_FUNC_FOCUS_NEAR] = {
+        0u, ZVP_ZOOM_SLOT_NONE, 0u, 0u,
+        "手动对焦·近", "MF Focus Near", "Lấy nét gần",
+        "MF 近距離", "ปรับโฟกัสใกล้", "MF Fokus Dekat", "手動對焦·近"
+    },
+    [ZVP_ZOOM_FUNC_RACK_AB] = {
+        0u, ZVP_ZOOM_SLOT_NONE, 0u, 0u,
+        "A-B自动拉焦", "Rack Focus A<->B", "Chuyển nét A<->B",
+        "A-B ラックフォーカス", "โฟกัส A<->B", "Rack Fokus A<->B", "A-B自動拉焦"
+    },
     /* 不占用任何原厂自定义键槽：纯插件无线文件共享快捷启停 */
     [ZVP_ZOOM_FUNC_FILE_SHARE] = {
         0u, ZVP_ZOOM_SLOT_NONE, 0u, 0u,
@@ -302,6 +327,107 @@ void zvp_zoom_build_slot_plan(zvp_zoom_func_t w_func,
     }
 }
 
+/* 为同一个 FuncID 对找已有虚拟槽（复用）或分配空闲槽；无可用槽返回 0 */
+static uint32_t find_or_alloc_fid_slot(zvp_zoom_slot_plan_t *plan,
+                                       uint8_t still_fid, uint8_t movie_fid)
+{
+    for (int i = 0; i < ZVP_ZOOM_VSLOT_COUNT; ++i) {
+        if ((plan->vslot_used & (uint8_t)(1u << i)) != 0u &&
+            plan->vslot_still_fid[i] == still_fid &&
+            plan->vslot_movie_fid[i] == movie_fid) {
+            return k_vslot_keycode[i];
+        }
+    }
+    for (int i = 0; i < ZVP_ZOOM_VSLOT_COUNT; ++i) {
+        if ((plan->vslot_used & (uint8_t)(1u << i)) == 0u) {
+            plan->vslot_used |= (uint8_t)(1u << i);
+            plan->vslot_still_fid[i] = still_fid;
+            plan->vslot_movie_fid[i] = movie_fid;
+            return k_vslot_keycode[i];
+        }
+    }
+    return 0u;
+}
+
+static bool stock_act_uses_func(uint16_t act, zvp_remap_stock_func_t f)
+{
+    return ZVP_RACT_KIND(act) == ZVP_RKIND_STOCK_FUNC &&
+           (uint8_t)ZVP_RACT_VAL(act) == (uint8_t)f;
+}
+
+void zvp_zoom_build_slot_plan_keymap(zvp_zoom_func_t w_func,
+                                     zvp_zoom_func_t t_func,
+                                     const zvp_key_remap_cfg_t *keymap,
+                                     zvp_zoom_slot_plan_t *out_plan)
+{
+    if (!out_plan) {
+        return;
+    }
+    zvp_zoom_build_slot_plan(w_func, t_func, out_plan);
+    memset(out_plan->remap_stock_kc, 0, sizeof(out_plan->remap_stock_kc));
+    if (!keymap) {
+        return;
+    }
+    for (int fi = 0; fi < (int)ZVP_RSF_COUNT; ++fi) {
+        zvp_remap_stock_func_t f = (zvp_remap_stock_func_t)fi;
+        bool used = false;
+        for (int k = 0; k < (int)ZVP_RK_COUNT && !used; ++k) {
+            used = stock_act_uses_func(keymap->keys[k].short_act, f) ||
+                   stock_act_uses_func(keymap->keys[k].long_act, f);
+        }
+        if (keymap->combo_enabled != 0u) {
+            for (int c = 0; c < (int)ZVP_COMBO_COUNT && !used; ++c) {
+                used = stock_act_uses_func(keymap->combo_acts[c], f);
+            }
+        }
+        if (!used) {
+            continue;
+        }
+        uint32_t kc = 0u;
+        if (zvp_ract_stock_needs_vslot(f)) {
+            uint8_t sf = 0u, mf = 0u;
+            if (zvp_ract_stock_vslot_fids(f, &sf, &mf)) {
+                kc = find_or_alloc_fid_slot(out_plan, sf, mf);
+            }
+        } else {
+            kc = zvp_ract_stock_keycode(zvp_ract_stock(f));
+        }
+        out_plan->remap_stock_kc[fi] = kc;
+    }
+}
+
+bool zvp_input_keymap_stock_assignable(const zvp_input_state_t *st,
+                                       zvp_remap_stock_func_t func)
+{
+    if (!st || (uint32_t)func >= (uint32_t)ZVP_RSF_COUNT) {
+        return false;
+    }
+    if (!zvp_ract_stock_needs_vslot(func)) {
+        return zvp_ract_stock_supported(func);
+    }
+    uint8_t sf = 0u, mf = 0u;
+    if (!zvp_ract_stock_vslot_fids(func, &sf, &mf)) {
+        return false;
+    }
+    zvp_zoom_slot_plan_t plan;
+    zvp_zoom_build_slot_plan_keymap(st->zoom_w_func, st->zoom_t_func,
+                                    &st->remap_cfg, &plan);
+    if (plan.remap_stock_kc[func] != 0u) {
+        return true;
+    }
+    /* 变焦拨杆已占用同 FuncID 槽位时可直接复用 */
+    zvp_zoom_slot_plan_t zplan;
+    zvp_zoom_build_slot_plan(st->zoom_w_func, st->zoom_t_func, &zplan);
+    for (int i = 0; i < ZVP_ZOOM_VSLOT_COUNT; ++i) {
+        if ((zplan.vslot_used & (uint8_t)(1u << i)) != 0u &&
+            zplan.vslot_still_fid[i] == sf && zplan.vslot_movie_fid[i] == mf) {
+            return true;
+        }
+    }
+    uint8_t full = (uint8_t)((1u << ZVP_ZOOM_VSLOT_COUNT) - 1u);
+    return (plan.vslot_used & full) != full;
+}
+
 zvp_zoom_func_t zvp_zoom_migrate_removed_func(zvp_zoom_func_t func)
 {
     if (func == ZVP_ZOOM_FUNC_EXP_MODE) {
@@ -333,7 +459,132 @@ bool zvp_zoom_func_selectable(zvp_zoom_func_t func)
            func == ZVP_ZOOM_FUNC_MODE_DIAL ||
            func == ZVP_ZOOM_FUNC_POSE_GUIDE ||
            func == ZVP_ZOOM_FUNC_AWB_LOCK ||
+           func == ZVP_ZOOM_FUNC_FALSE_COLOR ||
+           func == ZVP_ZOOM_FUNC_FOCUS_FAR ||
+           func == ZVP_ZOOM_FUNC_FOCUS_NEAR ||
+           func == ZVP_ZOOM_FUNC_RACK_AB ||
            func == ZVP_ZOOM_FUNC_FILE_SHARE;
+}
+
+bool zvp_zoom_is_focus_func(zvp_zoom_func_t func)
+{
+    return func == ZVP_ZOOM_FUNC_FOCUS_FAR ||
+           func == ZVP_ZOOM_FUNC_FOCUS_NEAR ||
+           func == ZVP_ZOOM_FUNC_RACK_AB;
+}
+
+uint8_t zvp_input_clamp_zoom_focus_speed(uint8_t speed)
+{
+    return (speed <= 4u) ? speed : 1u;
+}
+
+void zvp_input_set_zoom_focus_speed(zvp_input_state_t *st, uint8_t speed)
+{
+    if (st) {
+        st->zoom_focus_speed = zvp_input_clamp_zoom_focus_speed(speed);
+    }
+}
+
+int zvp_zoom_focus_drive_speed_for_preset(uint8_t speed)
+{
+    switch (zvp_input_clamp_zoom_focus_speed(speed)) {
+    case 0u:  return 0; /* 最慢 micro-step (~0.025 m^-1) */
+    case 2u:
+    case 3u:
+    case 4u:  return 3; /* 标准/更快/极速 (全步进 ~0.200 m^-1，通过缩短间隔提速) */
+    default:  return 2; /* 较慢 (~0.080 m^-1) */
+    }
+}
+
+uint32_t zvp_zoom_focus_step_gap_ms(uint8_t speed)
+{
+    switch (zvp_input_clamp_zoom_focus_speed(speed)) {
+    case 0u:  return 100u; /* Slowest */
+    case 1u:  return 75u;  /* Slower */
+    case 2u:  return 50u;  /* Normal */
+    case 3u:  return 25u;  /* Faster */
+    case 4u:  return 10u;  /* Fastest */
+    default:  return 75u;
+    }
+}
+
+uint32_t zvp_rack_step_gap_ms(uint8_t speed)
+{
+    /* Rack Focus 专用节拍：实机日志表明 <=20ms 会冲垮 0x4027 队列，55~280ms 稳定无丢步 */
+    switch (zvp_input_clamp_zoom_focus_speed(speed)) {
+    case 0u:  return 280u; /* Slowest */
+    case 1u:  return 190u; /* Slower */
+    case 2u:  return 130u; /* Normal */
+    case 3u:  return 85u;  /* Faster */
+    case 4u:  return 55u;  /* Fastest */
+    default:  return 130u;
+    }
+}
+
+int zvp_rack_eval_step(int32_t target_fd,
+                       int32_t cur_fd,
+                       int32_t start_fd,
+                       uint8_t base_speed,
+                       uint8_t *out_dir,
+                       int *out_drv_spd)
+{
+    (void)base_speed;
+    if (target_fd <= 0 || cur_fd <= 0) {
+        return -1;
+    }
+    /* 实机验证 drv_spd=3 为各 E 卡口镜头最稳定可动步长（spd=0/2 在多款镜头末段易不动作） */
+    const int drv = 3;
+    const int32_t k_inf = 100000;
+
+    if (target_fd >= k_inf) {
+        if (cur_fd >= k_inf) {
+            return 1;
+        }
+        if (out_dir) *out_dir = 1u; /* NEAR_TO_FAR */
+        if (out_drv_spd) *out_drv_spd = drv;
+        return 0;
+    }
+
+    if (cur_fd >= k_inf) {
+        if (out_dir) *out_dir = 2u; /* FAR_TO_NEAR */
+        if (out_drv_spd) *out_drv_spd = drv;
+        return 0;
+    }
+
+    int32_t tol = target_fd / 100;
+    if (tol < 5) tol = 5;
+    if (tol > 50) tol = 50;
+
+    bool moving_far = (start_fd > 0 && start_fd < k_inf)
+                          ? (target_fd >= start_fd)
+                          : (target_fd >= cur_fd);
+    if (moving_far) {
+        if (cur_fd >= target_fd - tol) {
+            return 1;
+        }
+    } else {
+        if (cur_fd <= target_fd + tol) {
+            return 1;
+        }
+    }
+
+    if (out_dir) *out_dir = (target_fd > cur_fd) ? 1u : 2u;
+    if (out_drv_spd) *out_drv_spd = drv;
+    return 0;
+}
+
+const char *zvp_zoom_focus_speed_label(uint8_t speed, zvp_label_lang_t lang)
+{
+    static const char *const k_spd[5][7] = {
+        { "Slowest", "最慢", "Chậm nhất",  "最低速",   "ช้าที่สุด",  "Paling Lambat", "最慢" },
+        { "Slower",  "较慢", "Chậm hơn",   "より遅く", "ช้าลง",     "Lebih Lambat",  "較慢" },
+        { "Normal",  "标准", "Thường",     "標準",     "ปกติ",      "Normal",        "標準" },
+        { "Faster",  "更快", "Nhanh hơn",  "より速く", "เร็วขึ้น",  "Lebih Cepat",   "更快" },
+        { "Fastest", "极速", "Nhanh nhất", "最高速",   "เร็วที่สุด", "Tercepat",      "極速" },
+    };
+    uint8_t s = zvp_input_clamp_zoom_focus_speed(speed);
+    uint32_t li = ((uint32_t)lang <= (uint32_t)ZVP_LABEL_TW) ? (uint32_t)lang : 0u;
+    return k_spd[s][li];
 }
 
 zvp_zoom_func_t zvp_zoom_migrate_v5_func(uint8_t old_v5)
@@ -364,6 +615,8 @@ void zvp_input_set_zoom_map(zvp_input_state_t *st, zvp_zoom_func_t w_func, zvp_z
     st->zoom_t_func = zvp_zoom_migrate_removed_func(t_func);
     st->zoom_w_is_down = false;
     st->zoom_t_is_down = false;
+    __atomic_store_n(&st->zoom_focus_far_held, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&st->zoom_focus_near_held, 0u, __ATOMIC_RELEASE);
 }
 
 void zvp_input_select_zoom_func(zvp_input_state_t *st, bool is_w, zvp_zoom_func_t func)
@@ -924,7 +1177,22 @@ static bool zoom_func_is_enabled(zvp_zoom_func_t func)
         return false;
     }
 #endif
+#if !ZVP_FEAT_COLOR_CAL
+    if (func == ZVP_ZOOM_FUNC_FALSE_COLOR) {
+        return false;
+    }
+#endif
     return (uint32_t)func < (uint32_t)ZVP_ZOOM_FUNC_COUNT;
+}
+
+static void sync_zoom_focus_hold_flags(zvp_input_state_t *st)
+{
+    bool far_down = (st->zoom_w_is_down && st->zoom_w_func == ZVP_ZOOM_FUNC_FOCUS_FAR) ||
+                    (st->zoom_t_is_down && st->zoom_t_func == ZVP_ZOOM_FUNC_FOCUS_FAR);
+    bool near_down = (st->zoom_w_is_down && st->zoom_w_func == ZVP_ZOOM_FUNC_FOCUS_NEAR) ||
+                     (st->zoom_t_is_down && st->zoom_t_func == ZVP_ZOOM_FUNC_FOCUS_NEAR);
+    __atomic_store_n(&st->zoom_focus_far_held, far_down ? 1u : 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&st->zoom_focus_near_held, near_down ? 1u : 0u, __ATOMIC_RELEASE);
 }
 
 /* 统一处理变焦拨杆 W / T 端的主包与 +4 伴生辅包，并过滤连发抖动 */
@@ -937,24 +1205,29 @@ static uint32_t process_zoom_lever_key(zvp_input_state_t *st,
 {
     if (st->menu_visible) {
         *io_is_down = false;
+        sync_zoom_focus_hold_flags(st);
         return ZVP_ACT_CONSUME_SYS;
     }
     if (st->lut_drawer_open && func != ZVP_ZOOM_FUNC_LUT_DRAWER) {
         *io_is_down = false;
+        sync_zoom_focus_hold_flags(st);
         return ZVP_ACT_CONSUME_SYS;
     }
     if (!zoom_func_is_enabled(func) || func == ZVP_ZOOM_FUNC_STOCK ||
         func == ZVP_ZOOM_FUNC_MODE_DIAL) {
         *io_is_down = false;
+        sync_zoom_focus_hold_flags(st);
         return ZVP_ACT_NONE;
     }
     /* 回放界面中全部自定义模式（含禁用）均恢复原厂照片放大与缩略图索引功能 */
     if (st->playback_active) {
         *io_is_down = false;
+        sync_zoom_focus_hold_flags(st);
         return ZVP_ACT_NONE;
     }
     if (func == ZVP_ZOOM_FUNC_DISABLE) {
         *io_is_down = false;
+        sync_zoom_focus_hold_flags(st);
         return ZVP_ACT_CONSUME_SYS;
     }
     if (is_aux) {
@@ -989,17 +1262,40 @@ static uint32_t process_zoom_lever_key(zvp_input_state_t *st,
                 __atomic_add_fetch(&st->share_toggle_seq, 1u, __ATOMIC_RELEASE);
                 return ZVP_ACT_CONSUME_SYS;
             }
+            if (func == ZVP_ZOOM_FUNC_FALSE_COLOR) {
+                __atomic_add_fetch(&st->false_color_toggle_seq, 1u, __ATOMIC_RELEASE);
+                return ZVP_ACT_CONSUME_SYS;
+            }
+            if (func == ZVP_ZOOM_FUNC_FOCUS_FAR) {
+                __atomic_add_fetch(&st->zoom_focus_far_req_seq, 1u, __ATOMIC_RELEASE);
+                sync_zoom_focus_hold_flags(st);
+                return ZVP_ACT_CONSUME_SYS;
+            }
+            if (func == ZVP_ZOOM_FUNC_FOCUS_NEAR) {
+                __atomic_add_fetch(&st->zoom_focus_near_req_seq, 1u, __ATOMIC_RELEASE);
+                sync_zoom_focus_hold_flags(st);
+                return ZVP_ACT_CONSUME_SYS;
+            }
+            if (func == ZVP_ZOOM_FUNC_RACK_AB) {
+                __atomic_add_fetch(&st->zoom_rack_toggle_seq, 1u, __ATOMIC_RELEASE);
+                return ZVP_ACT_CONSUME_SYS;
+            }
             return remap_act | ZVP_ACT_CONSUME_SYS;
         }
         return ZVP_ACT_CONSUME_SYS;
     }
     if (*io_is_down) {
         *io_is_down = false;
+        sync_zoom_focus_hold_flags(st);
         if (func == ZVP_ZOOM_FUNC_SAFETY_SHUTTER ||
             func == ZVP_ZOOM_FUNC_LUT_DRAWER ||
             func == ZVP_ZOOM_FUNC_POSE_GUIDE ||
             func == ZVP_ZOOM_FUNC_AWB_LOCK ||
-            func == ZVP_ZOOM_FUNC_FILE_SHARE) {
+            func == ZVP_ZOOM_FUNC_FILE_SHARE ||
+            func == ZVP_ZOOM_FUNC_FALSE_COLOR ||
+            func == ZVP_ZOOM_FUNC_FOCUS_FAR ||
+            func == ZVP_ZOOM_FUNC_FOCUS_NEAR ||
+            func == ZVP_ZOOM_FUNC_RACK_AB) {
             return ZVP_ACT_CONSUME_SYS;
         }
         return remap_act | ZVP_ACT_CONSUME_SYS;
@@ -1136,6 +1432,184 @@ static bool is_pose_param_adjust_keycode(uint32_t keycode)
 }
 #endif
 
+/* 切换插件主菜单显隐的公共动作（C1 原有逻辑 / 自定义按键 / 插件菜单呼出键共用） */
+static uint32_t remap_toggle_menu_act(zvp_input_state_t *st)
+{
+    uint32_t ret = ZVP_ACT_TOGGLE_MENU;
+    st->menu_visible = !st->menu_visible;
+    if (st->menu_visible && st->lut_drawer_open) {
+        st->lut_drawer_open = false;
+        st->lut_ruler_active = false;
+        ret |= ZVP_ACT_CLOSE_LUT_DRAWER;
+    }
+    return ret;
+}
+
+static uint32_t remap_apply_lut_drawer_toggle(zvp_input_state_t *st, uint32_t act)
+{
+#if ZVP_FEAT_LUT
+    if (act & ZVP_ACT_TOGGLE_LUT_DRAWER) {
+        st->fn_last_tap_ms = 0u;
+        if (st->lut_drawer_open) {
+            st->lut_drawer_open = false;
+            st->lut_ruler_active = false;
+        } else if (!st->playback_active && !st->native_ui_open) {
+            if (st->menu_visible) {
+                st->menu_visible = false;
+                act |= ZVP_ACT_CLOSE_MENU;
+            }
+            st->lut_drawer_open = true;
+        } else {
+            act &= ~(uint32_t)ZVP_ACT_TOGGLE_LUT_DRAWER;
+        }
+    }
+#else
+    (void)st;
+#endif
+    return act;
+}
+
+static uint32_t remap_apply_plugin_act(zvp_input_state_t *st, uint32_t act, bool convert_mode_dial)
+{
+    if (convert_mode_dial && (act & (ZVP_ACT_MODE_DIAL_W | ZVP_ACT_MODE_DIAL_T))) {
+        /* 按键/组合键动作选「虚拟模式转盘」：请求呼出拨盘，不走需持续按压的拨杆 rocker 语义 */
+        __atomic_store_n(&st->mode_dial_open_request, true, __ATOMIC_RELEASE);
+        act &= ~(uint32_t)(ZVP_ACT_MODE_DIAL_W | ZVP_ACT_MODE_DIAL_T);
+    }
+    if (act & ZVP_ACT_TOGGLE_MENU) {
+        act = (act & ~(uint32_t)ZVP_ACT_TOGGLE_MENU) | remap_toggle_menu_act(st);
+    }
+    act = remap_apply_lut_drawer_toggle(st, act);
+#if ZVP_FEAT_PALETTE
+    if (act & ZVP_ACT_TOGGLE_PALETTE) {
+        st->fn_last_tap_ms = 0u;
+        if (st->lut_drawer_open) {
+            st->lut_drawer_open = false;
+            st->lut_ruler_active = false;
+            act |= ZVP_ACT_CLOSE_LUT_DRAWER;
+        }
+    }
+#endif
+    if (act & ZVP_ACT_CLOSE_MENU) {
+        st->menu_visible = false;
+    }
+    return act;
+}
+
+/* 组合键（Fn 联动）生效的拍摄上下文：插件菜单/抽屉、回放、原厂菜单、拨盘、姿势引导中不拦截 */
+static bool fn_combo_context_ok(const zvp_input_state_t *st)
+{
+    return !st->menu_visible && !st->lut_drawer_open && !st->playback_active &&
+           !st->native_ui_open && !st->mode_dial_visible && !st->mode_dial_applying &&
+           !st->pose_active;
+}
+
+/* 处理 Fn 组合键（Fn+拨杆 W/T、Fn+C1、Fn+录制键）。
+ * 返回 true 表示当前按键事件已由组合键接管（结果含 CONSUME_SYS / 动作位 / 重放键码）。 */
+static bool process_fn_combo_key(zvp_input_state_t *st, uint32_t keycode,
+                                 bool is_press, uint32_t *out_act)
+{
+    if (!st || !out_act || st->remap_cfg.combo_enabled == 0u) {
+        return false;
+    }
+    zvp_remap_combo_t combo;
+    bool is_aux = false;
+    if (keycode == ZVP_KEY_ZOOM_W) {
+        combo = ZVP_COMBO_FN_W;
+    } else if (keycode == ZVP_KEY_ZOOM_W_AUX) {
+        combo = ZVP_COMBO_FN_W;
+        is_aux = true;
+    } else if (keycode == ZVP_KEY_ZOOM_T) {
+        combo = ZVP_COMBO_FN_T;
+    } else if (keycode == ZVP_KEY_ZOOM_T_AUX) {
+        combo = ZVP_COMBO_FN_T;
+        is_aux = true;
+    } else if (keycode == st->c1_keycode) {
+        combo = ZVP_COMBO_FN_C1;
+    } else if (keycode == ZVP_KEY_C1_DEFOCUS_AUX) {
+        combo = ZVP_COMBO_FN_C1;
+        is_aux = true;
+    } else if (keycode == ZVP_KEY_MOVIE) {
+        combo = ZVP_COMBO_FN_REC;
+    } else {
+        return false;
+    }
+    *out_act = ZVP_ACT_NONE;
+
+    /* 已经由组合键接管：吞掉该按压周期的按下/伴生/松开全部事件 */
+    if (st->combo_key_fired[combo]) {
+        if (is_press) {
+            if (is_aux) st->combo_key_aux_down[combo] = true;
+            else        st->combo_key_main_down[combo] = true;
+        } else {
+            if (is_aux) st->combo_key_aux_down[combo] = false;
+            else        st->combo_key_main_down[combo] = false;
+            if (!st->combo_key_main_down[combo] && !st->combo_key_aux_down[combo]) {
+                st->combo_key_fired[combo] = false;
+            }
+        }
+        *out_act = ZVP_ACT_CONSUME_SYS;
+        return true;
+    }
+
+    if (!st->combo_fn_held) {
+        return false;
+    }
+    uint16_t act = zvp_key_remap_combo_act(&st->remap_cfg, combo);
+    if (act == ZVP_RACT_DEFAULT) {
+        return false; /* 未配置该组合键：保持原有 Fn/拨杆行为 */
+    }
+    bool allow_toggle_close = false;
+    if (!st->playback_active && !st->native_ui_open &&
+        !st->mode_dial_visible && !st->mode_dial_applying && !st->pose_active) {
+        if (act == zvp_ract_plugin(ZVP_RPF_LUT_DRAWER) && st->lut_drawer_open && !st->menu_visible) {
+            allow_toggle_close = true;
+        } else if ((act == zvp_ract_plugin(ZVP_RPF_TOGGLE_MENU) ||
+                    act == zvp_ract_plugin(ZVP_RPF_CLOSE_MENU)) &&
+                   st->menu_visible && !st->lut_drawer_open) {
+            allow_toggle_close = true;
+        } else if (act == zvp_ract_plugin(ZVP_RPF_TOGGLE_MENU) && st->lut_drawer_open && !st->menu_visible) {
+            allow_toggle_close = true;
+        }
+    }
+    if (!fn_combo_context_ok(st) && !allow_toggle_close) {
+        return false;
+    }
+    if (is_aux) {
+        /* 伴生 +4 包（或 C1 散焦辅码）：Fn 按住时直接吞掉，等主包触发 */
+        if (is_press) {
+            st->combo_key_aux_down[combo] = true;
+        } else {
+            st->combo_key_aux_down[combo] = false;
+        }
+        *out_act = ZVP_ACT_CONSUME_SYS;
+        return true;
+    }
+    if (!is_press) {
+        return false; /* 未在按下时触发（如按下时 Fn 未按住）：松开按原逻辑 */
+    }
+
+    zvp_remap_result_t rr;
+    if (!zvp_key_remap_combo_evaluate_cfg(&st->remap_cfg, act, &rr)) {
+        return false;
+    }
+    st->combo_key_fired[combo] = true;
+    st->combo_key_main_down[combo] = true;
+    st->combo_fn_used = true;
+    /* 取消本次 Fn 按住的长按、短按与原厂回放 */
+    st->fn_long_fired = true;
+    st->remap_state.long_fired[ZVP_RK_FN] = true;
+    st->combo_drop_fn_defer = true;
+
+    uint32_t out = remap_apply_plugin_act(st, rr.act_mask, true) | ZVP_ACT_CONSUME_SYS;
+    if (rr.replay_keycode != 0u) {
+        st->remap_replay_keycode = rr.replay_keycode;
+        st->remap_replay_use_current = true;
+    }
+    *out_act = out;
+    return true;
+}
+
 uint32_t zvp_input_process_key(zvp_input_state_t *st,
                                uint32_t keycode,
                                bool is_press,
@@ -1181,59 +1655,80 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
 
     bool ui_active = st->menu_visible || st->lut_drawer_open;
 
+    st->remap_replay_keycode = 0u;
+    st->remap_defer_press = false;
+    st->remap_replay_use_current = false;
+    st->combo_drop_fn_defer = false;
+
+    /* 物理 Fn 按住跟踪（组合键修饰键）：与 Fn 自身是否自定义/被拦截无关 */
+    if (keycode == ZVP_KEY_FN) {
+        if (is_press) {
+            if (!st->combo_fn_held) {
+                st->combo_fn_held = true;
+                st->combo_fn_press_ms = now_ms;
+                st->combo_fn_used = false;
+            }
+        } else {
+            st->combo_fn_held = false;
+            st->combo_fn_used = false;
+            st->combo_fn_press_ms = 0u;
+        }
+    }
+
+    /* ---- Fn 组合键（联动）拦截：优先于普通按键自定义/原逻辑 ---- */
+    {
+        uint32_t combo_act = ZVP_ACT_NONE;
+        if (process_fn_combo_key(st, keycode, is_press, &combo_act)) {
+            return combo_act;
+        }
+    }
+
+    /* ---- 通用按键自定义（短按/长按，含「插件菜单呼出键」占用槽位）--------
+     * 在既有按键逻辑之前查表。仅当该实体键配置了自定义动作（或被设为菜单呼出键）时才接管；
+     * 未配置的键保持原有全部行为（含 Fn/DEL/变焦拨杆的既有语义与 C1 原厂直通）。
+     * 原厂菜单/回放/虚拟模式拨盘/姿势引导进行中时不接管，避免破坏原厂导航与其他功能。 */
+    zvp_remap_key_t rk;
+    if (!st->native_ui_open && !st->playback_active && !st->pose_active &&
+        zvp_key_remap_key_from_keycode(keycode, &rk) &&
+        /* 虚拟模式转盘浮层可见/写入中不接管新按键（保护确认/取消/拨轮），
+         * 但触发浮层的那次长按仍须继续处理其松开以清理按下态。 */
+        (!(st->mode_dial_visible || st->mode_dial_applying) ||
+         st->remap_state.down[rk]) &&
+        !(st->lut_drawer_open && zvp_key_remap_menu_nav_key(rk) &&
+          !st->remap_state.down[rk]) &&
+        zvp_key_remap_has_custom_any(&st->remap_cfg, rk)) {
+        zvp_remap_result_t rr;
+        if (zvp_key_remap_process(&st->remap_state, &st->remap_cfg, rk,
+                                  is_press, now_ms, ZVP_C1_LONG_PRESS_MS,
+                                  st->menu_visible, &rr)) {
+            if (rr.replay_keycode != 0u) {
+                /* 原厂功能重放：入口层会把原按下包与当前包改写成目标键码后交给原厂回调 */
+                st->remap_replay_keycode = rr.replay_keycode;
+                return ZVP_ACT_CONSUME_SYS;
+            }
+            if (rr.replay_original) {
+                /* 仅配置了长按自定义、短按未达阈值：以原键码回放按下+松开，保持原厂短按行为 */
+                st->remap_replay_keycode = keycode;
+                return ZVP_ACT_CONSUME_SYS;
+            }
+            /* 按下被暂扣：入口层需保存原始按下包，待松手/跨阈值后重放 */
+            if (is_press && rr.consumed) {
+                st->remap_defer_press = true;
+            }
+            /* 插件功能动作：菜单/滤镜抽屉/调色盘/虚拟模式转盘需同步状态位再交给 entry 更新 UI */
+            rr.act_mask = remap_apply_plugin_act(st, rr.act_mask, true);
+            return rr.act_mask | (rr.consumed ? ZVP_ACT_CONSUME_SYS : ZVP_ACT_NONE);
+        }
+        /* process 返回 false：菜单内被过滤或未接管，继续走原逻辑 */
+    }
+
     if (keycode == ZVP_KEY_C1_DEFOCUS_AUX) {
-        /* 短按独占模式、UI 开启状态或已触发长按时，一并吞掉伴生散焦/自定义事件 */
-        if (st->c1_mode == ZVP_C1_MODE_SHORT_EXCLUSIVE || ui_active ||
-            st->c1_long_fired) {
-            return ZVP_ACT_CONSUME_SYS;
-        }
-        /* 长按模式下等待 500ms 判别期间暂扣伴生按下事件，短按松手时一并回放给原厂 */
-        if (is_press && st->c1_is_down) {
-            return ZVP_ACT_DEFER_C1 | ZVP_ACT_CONSUME_SYS;
-        }
-        if (!is_press && st->c1_suppress_aux_up) {
-            st->c1_suppress_aux_up = false;
+        /* C1 已配置自定义（含被设为菜单呼出键）时吞掉伴生散焦功能码，防止误触原厂 C1；
+         * 未配置时原样放行。 */
+        if (zvp_key_remap_has_custom_any(&st->remap_cfg, ZVP_RK_C1)) {
             return ZVP_ACT_CONSUME_SYS;
         }
         return ZVP_ACT_NONE;
-    }
-
-    if (keycode == st->c1_keycode) {
-        if (st->c1_mode == ZVP_C1_MODE_SHORT_EXCLUSIVE) {
-            if (is_press) {
-                if (!st->c1_is_down) {
-                    st->c1_is_down = true;
-                    uint32_t ret = ZVP_ACT_TOGGLE_MENU | ZVP_ACT_CONSUME_SYS;
-                    st->menu_visible = !st->menu_visible;
-                    if (st->menu_visible && st->lut_drawer_open) {
-                        st->lut_drawer_open = false;
-                        st->lut_ruler_active = false;
-                        ret |= ZVP_ACT_CLOSE_LUT_DRAWER;
-                    }
-                    return ret;
-                }
-                return ZVP_ACT_CONSUME_SYS;
-            } else {
-                st->c1_is_down = false;
-                st->c1_long_fired = false;
-                return ZVP_ACT_CONSUME_SYS;
-            }
-        } else {
-            uint32_t act = process_long_press_key(&st->c1_is_down, &st->c1_long_fired,
-                                                  &st->c1_press_ms, &st->c1_suppress_aux_up,
-                                                  ui_active, is_press, now_ms,
-                                                  ZVP_ACT_TOGGLE_MENU, ZVP_ACT_DEFER_C1,
-                                                  ZVP_ACT_REPLAY_C1);
-            if (act & ZVP_ACT_TOGGLE_MENU) {
-                st->menu_visible = !st->menu_visible;
-                if (st->menu_visible && st->lut_drawer_open) {
-                    st->lut_drawer_open = false;
-                    st->lut_ruler_active = false;
-                    act |= ZVP_ACT_CLOSE_LUT_DRAWER;
-                }
-            }
-            return act;
-        }
     }
 
 #if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_SAFETY_SHUTTER || ZVP_FEAT_FILE_SHARE
@@ -1275,7 +1770,12 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
 #if ZVP_FEAT_SAFETY_SHUTTER
         want_safety_fn = (st->safety_hotkey == 3u && !ui_active && !st->playback_active);
 #endif
-        if (!want_fn_long && !want_safety_fn) {
+        bool combo_defer = (st->remap_cfg.combo_enabled != 0u);
+        if (combo_defer) {
+            /* 组合键开启：Fn 仅作联动修饰键，Fn 长按（调色盘/滤镜/LUT）停用且不可自定义 */
+            want_fn_long = false;
+        }
+        if (!want_fn_long && !want_safety_fn && !combo_defer) {
             if (!is_press && st->fn_is_down) {
                 bool was_long = st->fn_long_fired;
                 st->fn_is_down = false;
@@ -1283,6 +1783,14 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
                 return was_long ? ZVP_ACT_CONSUME_SYS : ZVP_ACT_REPLAY_FN;
             }
             return ZVP_ACT_NONE;
+        }
+        if (combo_defer && ui_active) {
+            /* 菜单/抽屉打开时组合键不生效：Fn 仅吞掉，不暂扣也不回放原厂 Fn */
+            if (!is_press) {
+                st->fn_is_down = false;
+                st->fn_long_fired = false;
+            }
+            return ZVP_ACT_CONSUME_SYS;
         }
         uint32_t act = ZVP_ACT_NONE;
         if (want_fn_long) {
@@ -1327,9 +1835,11 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
                 }
             } else {
                 bool was_down = st->fn_is_down;
+                bool was_fired = st->fn_long_fired;
                 st->fn_is_down = false;
                 st->fn_long_fired = false;
-                act = was_down ? ZVP_ACT_REPLAY_FN : ZVP_ACT_NONE;
+                act = was_down ? (was_fired ? ZVP_ACT_CONSUME_SYS : ZVP_ACT_REPLAY_FN)
+                               : ZVP_ACT_NONE;
             }
         }
 #if ZVP_FEAT_PALETTE
@@ -1427,8 +1937,9 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
         bool is_aux = keycode == ZVP_KEY_ZOOM_W_AUX || keycode == ZVP_KEY_ZOOM_T_AUX;
         zvp_zoom_func_t lever_func = is_w ? st->zoom_w_func : st->zoom_t_func;
         bool dial_ready = (lever_func == ZVP_ZOOM_FUNC_MODE_DIAL) &&
-                          st->mode_dial_ready && !st->menu_visible &&
-                          !st->lut_drawer_open && !st->playback_active;
+                          st->mode_dial_ready && !st->movie_recording &&
+                          !st->menu_visible && !st->lut_drawer_open &&
+                          !st->playback_active;
         uint32_t dial_act = process_mode_dial_lever_key(
             is_w ? &st->mode_dial_w : &st->mode_dial_t, dial_ready, is_aux, is_press,
             is_w != st->dial_reverse);
@@ -1526,21 +2037,25 @@ uint32_t zvp_input_tick(zvp_input_state_t *st, uint64_t now_ms)
         return ZVP_ACT_NONE;
     }
     uint32_t act = ZVP_ACT_NONE;
-    if (st->c1_mode == ZVP_C1_MODE_LONG_PRESS &&
-        st->c1_is_down && !st->c1_long_fired &&
-        now_ms >= st->c1_press_ms &&
-        (now_ms - st->c1_press_ms) >= ZVP_C1_LONG_PRESS_MS) {
-        st->c1_long_fired = true;
-        st->menu_visible = !st->menu_visible;
-        act |= ZVP_ACT_TOGGLE_MENU | ZVP_ACT_CONSUME_SYS;
-        if (st->menu_visible && st->lut_drawer_open) {
-            st->lut_drawer_open = false;
-            st->lut_ruler_active = false;
-            act |= ZVP_ACT_CLOSE_LUT_DRAWER;
+    /* 通用按键自定义：长按动作绑定插件功能时，跨过阈值即由 tick 触发（无需设备重复按下事件）。
+     * 原厂功能重放需要保存的原始按下包与本次回调，由松手/下一次按下事件路径完成，这里跳过。 */
+    for (int rk_i = 0; rk_i < (int)ZVP_RK_COUNT; ++rk_i) {
+        if (rk_i == (int)ZVP_RK_FN && st->remap_cfg.combo_enabled != 0u) continue;
+        if (!st->remap_state.down[rk_i] || st->remap_state.long_fired[rk_i]) continue;
+        uint16_t la = st->remap_cfg.keys[rk_i].long_act;
+        if (!zvp_ract_is_active(la) || ZVP_RACT_KIND(la) != ZVP_RKIND_PLUGIN) continue;
+        if (now_ms < st->remap_state.press_ms[rk_i] ||
+            (now_ms - st->remap_state.press_ms[rk_i]) < ZVP_C1_LONG_PRESS_MS) continue;
+        zvp_remap_result_t rr;
+        if (zvp_key_remap_process(&st->remap_state, &st->remap_cfg, (zvp_remap_key_t)rk_i,
+                                  true, now_ms, ZVP_C1_LONG_PRESS_MS, st->menu_visible, &rr)) {
+            uint32_t am = remap_apply_plugin_act(st, rr.act_mask, false);
+            act |= am | (rr.consumed ? ZVP_ACT_CONSUME_SYS : ZVP_ACT_NONE);
         }
     }
 #if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
-    if (st->fn_long_mode != ZVP_FN_LONG_OFF && st->fn_is_down && !st->fn_long_fired &&
+    if (st->fn_long_mode != ZVP_FN_LONG_OFF && st->remap_cfg.combo_enabled == 0u &&
+        st->fn_is_down && !st->fn_long_fired &&
         now_ms >= st->fn_press_ms &&
         (now_ms - st->fn_press_ms) >= ZVP_C1_LONG_PRESS_MS) {
         st->fn_long_fired = true;

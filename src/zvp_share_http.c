@@ -249,9 +249,8 @@ static bool handle_fs_req(int fd, zvp_share_ctx_t *ctx, const char *query,
     for (uint32_t i = 0u; i < cnt && pos + 256u < io_cap; ++i) {
         const zvp_share_fs_entry_t *it = &entries[i];
         const char *kstr = it->is_dir ? "dir"
-                         : (it->kind == ZVP_MEDIA_JPG ? "jpg"
-                         : (it->kind == ZVP_MEDIA_ARW ? "arw"
-                         : (it->kind == ZVP_MEDIA_MP4 ? "mp4" : "file")));
+                         : (it->kind == ZVP_MEDIA_OTHER ? "file"
+                         : zvp_share_media_kind_str((zvp_share_media_kind_t)it->kind));
         if (i > 0u) out[pos++] = ',';
         pos += (size_t)snprintf(out + pos, io_cap - pos, "{\"name\":\"");
         pos = json_append_escaped(out, io_cap, pos, it->name);
@@ -367,8 +366,8 @@ static uint64_t lookup_cached_size(const zvp_share_ctx_t *ctx, const char *path)
 
 static const char *mime_for_kind(zvp_share_media_kind_t k)
 {
+    if (zvp_share_media_kind_is_jpeg(k)) return "image/jpeg";
     switch (k) {
-        case ZVP_MEDIA_JPG: return "image/jpeg";
         case ZVP_MEDIA_MP4: return "video/mp4";
         case ZVP_MEDIA_ARW: return "application/octet-stream";
         default:            return "application/octet-stream";
@@ -401,7 +400,7 @@ static bool handle_thumb_req(int fd, zvp_share_ctx_t *ctx, const char *query,
     static const char k_no_store[] =
         "Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\nPragma: no-cache\r\n";
 
-    zvp_share_media_kind_t kind = zvp_share_classify_media(path);
+    zvp_share_media_kind_t kind = zvp_share_classify_media_path(path);
     if (kind == ZVP_MEDIA_MP4 &&
         ctx->ops.open_ro && ctx->ops.read_ro && ctx->ops.close_ro && ctx->ops.stat_path) {
         /* 索尼 XAVC S 伴生封面路径:
@@ -483,7 +482,8 @@ static bool handle_thumb_req(int fd, zvp_share_ctx_t *ctx, const char *query,
             }
         }
     }
-    if ((kind == ZVP_MEDIA_JPG || kind == ZVP_MEDIA_ARW) &&
+    bool is_jpeg = zvp_share_media_kind_is_jpeg(kind);
+    if ((is_jpeg || kind == ZVP_MEDIA_ARW) &&
         ctx->ops.open_ro && ctx->ops.read_ro && ctx->ops.seek_ro && ctx->ops.close_ro) {
         /* 串行化单次缩略图 Fsys 读取周期，避免多 Worker 并发持有跨核 Fsys 句柄 */
         pthread_mutex_lock(&s_thumb_fsys_lock);
@@ -538,12 +538,97 @@ static bool handle_thumb_req(int fd, zvp_share_ctx_t *ctx, const char *query,
                     return ok && keep_alive;
                 }
             }
+            /* Live 实况照片 (Motion Photo)：无 EXIF 缩略图时截取前置封面 JPEG 到首个 EOI (FF D9) */
+            if (kind == ZVP_MEDIA_LIVE && got >= 4u && io_buf[0] == 0xFFu && io_buf[1] == 0xD8u) {
+                while (got < io_cap) {
+                    int r = ctx->ops.read_ro(fh, io_buf + got, (uint32_t)(io_cap - got));
+                    if (r <= 0) break;
+                    got += (size_t)r;
+                }
+                size_t jend = zvp_share_find_jpeg_end(io_buf, got);
+                if (jend > 0u) {
+                    (void)ctx->ops.close_ro(fh);
+                    pthread_mutex_unlock(&s_thumb_fsys_lock);
+                    return send_simple_resp(fd, 200, "OK", "image/jpeg",
+                                            io_buf, jend, k_no_store, keep_alive, head_only);
+                }
+                /* 封面超过 Worker io_buf (256KB) 时临时扩读到 512KB */
+                const size_t live_cap = 512u * 1024u;
+                if (cur_sz > got && io_cap < live_cap) {
+                    uint8_t *lbuf = (uint8_t *)malloc(live_cap);
+                    if (lbuf) {
+                        memcpy(lbuf, io_buf, got);
+                        size_t lgot = got;
+                        while (lgot < live_cap) {
+                            int r = ctx->ops.read_ro(fh, lbuf + lgot, (uint32_t)(live_cap - lgot));
+                            if (r <= 0) break;
+                            lgot += (size_t)r;
+                        }
+                        jend = zvp_share_find_jpeg_end(lbuf, lgot);
+                        (void)ctx->ops.close_ro(fh);
+                        pthread_mutex_unlock(&s_thumb_fsys_lock);
+                        bool res = false;
+                        if (jend > 0u) {
+                            res = send_simple_resp(fd, 200, "OK", "image/jpeg",
+                                                   lbuf, jend, k_no_store, keep_alive, head_only);
+                            free(lbuf);
+                            return res;
+                        }
+                        free(lbuf);
+                        goto send_svg;
+                    }
+                }
+            }
+            /* 双重曝光 / 美颜成片通常无 EXIF 内嵌缩略图：直接流式输出原 JPG（零 malloc） */
+            uint64_t full_max = want_preview ? (16u * 1024u * 1024u) : (8u * 1024u * 1024u);
+            if ((kind == ZVP_MEDIA_DOUBLE || kind == ZVP_MEDIA_BEAUTY) &&
+                cur_sz > 0u && cur_sz <= full_max &&
+                got >= 2u && io_buf[0] == 0xFFu && io_buf[1] == 0xD8u) {
+                char hdr[384];
+                int hn = snprintf(
+                    hdr, sizeof(hdr),
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: image/jpeg\r\n"
+                    "Content-Length: %llu\r\n"
+                    "X-Content-Type-Options: nosniff\r\n"
+                    "%s"
+                    "%s\r\n\r\n",
+                    (unsigned long long)cur_sz,
+                    k_no_store,
+                    keep_alive ? "Connection: keep-alive\r\nKeep-Alive: timeout=10, max=64"
+                               : "Connection: close");
+                bool ok = (hn > 0 && (size_t)hn < sizeof(hdr) &&
+                           send_all(fd, hdr, (size_t)hn) == 0);
+                if (ok && !head_only) {
+                    size_t first_send = (got <= cur_sz) ? got : (size_t)cur_sz;
+                    if (first_send > 0u && send_all(fd, io_buf, first_send) != 0) {
+                        ok = false;
+                    }
+                    uint64_t rem = cur_sz - first_send;
+                    while (ok && rem > 0u && !s_http_stop) {
+                        uint32_t chunk = (rem > io_cap) ? (uint32_t)io_cap : (uint32_t)rem;
+                        int r = ctx->ops.read_ro(fh, io_buf, chunk);
+                        if (r <= 0) { ok = false; break; }
+                        if (send_all(fd, io_buf, (size_t)r) != 0) { ok = false; break; }
+                        rem -= (uint64_t)r;
+                    }
+                }
+                (void)ctx->ops.close_ro(fh);
+                pthread_mutex_unlock(&s_thumb_fsys_lock);
+                return ok && keep_alive;
+            }
             (void)ctx->ops.close_ro(fh);
         }
         pthread_mutex_unlock(&s_thumb_fsys_lock);
     }
 
-    const char *lbl = (kind == ZVP_MEDIA_MP4) ? "MP4" : ((kind == ZVP_MEDIA_ARW) ? "ARW" : "IMG");
+send_svg:
+    ;
+    const char *lbl = (kind == ZVP_MEDIA_MP4) ? "MP4"
+                    : ((kind == ZVP_MEDIA_ARW) ? "ARW"
+                    : ((kind == ZVP_MEDIA_DOUBLE) ? "DBL"
+                    : ((kind == ZVP_MEDIA_LIVE) ? "LIVE"
+                    : ((kind == ZVP_MEDIA_BEAUTY) ? "BTY" : "IMG"))));
     char svg[256];
     int sn = snprintf(
         svg, sizeof(svg),

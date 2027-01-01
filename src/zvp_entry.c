@@ -160,7 +160,13 @@ static const zvp_boot_guard_ops_t s_bg_ops = {
 #define ZVP_PREFS_VERSION_V16 16u
 #define ZVP_PREFS_VERSION_V17 17u
 #define ZVP_PREFS_VERSION_V18 18u
-#define ZVP_PREFS_VERSION     18u
+#define ZVP_PREFS_VERSION_V19 19u
+#define ZVP_PREFS_VERSION_V20 20u
+#define ZVP_PREFS_VERSION     20u
+#define ZVP_KEYREMAP_MAGIC    0xA4u /* v2 布局：实体键表 + 16 位动作 + 独立菜单呼出键 */
+#define ZVP_KEYREMAP_LO(a)    ((uint8_t)((uint16_t)(a) & 0xFFu))
+#define ZVP_KEYREMAP_HI(a)    ((uint8_t)(((uint16_t)(a) >> 8) & 0xFFu))
+#define ZVP_KEYREMAP_JOIN(lo, hi) ((uint16_t)((uint16_t)(lo) | ((uint16_t)(hi) << 8)))
 
 #ifndef ZVP_SOUND_NAME_LEN
 #define ZVP_SOUND_NAME_LEN 64u
@@ -665,11 +671,23 @@ typedef struct zvp_prefs_disk {
      * 保持 v18 文件总长不变且旧配置自动回落为默认关闭。 */
     uint8_t  temp_overlay_enabled; /* 0=关闭（缺省）, 1=开启 */
     uint8_t  temp_reserved[3];     /* [0]=awb_opt_enabled, [1..2]=保留对齐 */
+    /* --- v19 追加区：通用按键自定义（短按/长按）+ 独立菜单呼出键 ---
+     * 每键 2 个动作 × 2 字节（小端 uint16，完整保留 kind+val）。
+     * reserved[0] = 插件菜单呼出键（zvp_remap_key_t）；[1] = 0 短按 / 1 长按。
+     * 最后 1 字节为启用魔数，缺省(0)时全部回落为原厂默认，保证旧配置零行为变化。 */
+    uint8_t  keyremap[ZVP_RK_COUNT * 4];
+    uint8_t  keyremap_magic;       /* 0xA4 = 用户已配置（采信 keyremap[] 与 reserved[0..1]） */
+    uint8_t  keyremap_reserved[3]; /* [0]=menu_hotkey_key, [1]=menu_hotkey_long, [2]=保留 */
+    /* --- v20 追加区：Fn 联动组合键总开关与 4 个单一动作（W/T/C1/录制键）---
+     * combo_acts 与 zvp_remap_combo_t 下标一致；0=未配置。combo_enabled=0 时完全保持旧行为。 */
+    uint8_t  combo_enabled;
+    uint8_t  combo_reserved[3];
+    uint16_t combo_acts[ZVP_COMBO_COUNT];
 } zvp_prefs_disk_t;
 
-/* v14=v13+8B, v15=v14+4B, v16=v15+8B, v17=v16+8B, v18=v17+4B */
-_Static_assert(sizeof(zvp_prefs_disk_t) == sizeof(zvp_prefs_disk_v13_t) + 32u,
-               "v18 prefs must only append 4 bytes after the v17 layout");
+/* v14=v13+8B, v15=v14+4B, v16=v15+8B, v17=v16+8B, v18=v17+4B, v19=v18+44B, v20=v19+12B(开关4+动作8) */
+_Static_assert(sizeof(zvp_prefs_disk_t) == sizeof(zvp_prefs_disk_v13_t) + 88u,
+               "v20 prefs must only append 12 bytes after the v19 layout");
 
 static size_t prefs_expected_size_for_version(uint32_t version)
 {
@@ -687,10 +705,12 @@ static size_t prefs_expected_size_for_version(uint32_t version)
         case ZVP_PREFS_VERSION_V11: return sizeof(zvp_prefs_disk_v11_t);
         case ZVP_PREFS_VERSION_V12: return sizeof(zvp_prefs_disk_v12_t);
         case ZVP_PREFS_VERSION_V13: return sizeof(zvp_prefs_disk_v13_t);
-        case ZVP_PREFS_VERSION_V14: return sizeof(zvp_prefs_disk_t) - 24u;
-        case ZVP_PREFS_VERSION_V15: return sizeof(zvp_prefs_disk_t) - 20u;
-        case ZVP_PREFS_VERSION_V16: return sizeof(zvp_prefs_disk_t) - 12u;
-        case ZVP_PREFS_VERSION_V17: return sizeof(zvp_prefs_disk_t) - 4u;
+        case ZVP_PREFS_VERSION_V14: return sizeof(zvp_prefs_disk_t) - 80u;
+        case ZVP_PREFS_VERSION_V15: return sizeof(zvp_prefs_disk_t) - 76u;
+        case ZVP_PREFS_VERSION_V16: return sizeof(zvp_prefs_disk_t) - 68u;
+        case ZVP_PREFS_VERSION_V17: return sizeof(zvp_prefs_disk_t) - 60u;
+        case ZVP_PREFS_VERSION_V18: return sizeof(zvp_prefs_disk_t) - 56u;
+        case ZVP_PREFS_VERSION_V19: return sizeof(zvp_prefs_disk_t) - 12u;
         case ZVP_PREFS_VERSION:     return sizeof(zvp_prefs_disk_t);
         default:                   return 0u;
     }
@@ -788,15 +808,19 @@ void zvp_runtime_save_prefs(void)
     cfg.zoom_t_func = (uint8_t)g_rt.input.zoom_t_func;
     /* v8 kept these bytes zero. A tag also rejects stale reserved bytes. */
     cfg.zoom_reserved[0] = 0xd5u;
+    /* bit1（长按中央键开模式拨盘）已废弃：中央键长按统一由「自定义按键」页配置；
+     * 保留 bit0 (dial_reverse) 与 bit2..4 (MF 对焦速度) */
+    uint8_t mf_spd_code = (uint8_t)((zvp_input_clamp_zoom_focus_speed(g_rt.input.zoom_focus_speed) + 1u) & 7u);
     cfg.zoom_reserved[1] = (g_rt.input.dial_reverse ? 1u : 0u) |
-                           (g_rt.input.dial_center_enabled ? 2u : 0u);
+                           (uint8_t)(mf_spd_code << 2);
     cfg.zoom_bk_saved = 0u;
     memset(cfg.zoom_bk_orig, 0, sizeof(cfg.zoom_bk_orig));
     cfg.zoom_bk_reserved[0] = 0u;
     cfg.zoom_bk_v2_magic = ZVP_ZOOM_BK_V2_MAGIC;
     cfg.zoom_bk_written_mask = (uint8_t)(g_rt.zoom_bk.written_mask & ((1u << ZVP_ZOOM_VSLOT_COUNT) - 1u));
     memcpy(cfg.zoom_bk_v2_orig, g_rt.zoom_bk.orig, sizeof(cfg.zoom_bk_v2_orig));
-    memset(cfg.zoom_bk_v2_reserved, 0, sizeof(cfg.zoom_bk_v2_reserved));
+    cfg.zoom_bk_v2_reserved[0] = (uint8_t)((zvp_input_clamp_zoom_focus_speed(g_rt.rack_speed) + 1u) & 7u);
+    cfg.zoom_bk_v2_reserved[1] = 0u;
 #endif
 #if ZVP_FEAT_HIRES
     cfg.hires_mode = (uint8_t)g_rt.hires.mode;
@@ -831,11 +855,14 @@ void zvp_runtime_save_prefs(void)
     cfg.fbrk_slot_c = g_rt.fbrk.cfg.slot_c;
 #endif
 #if ZVP_FEAT_DOUBLE_EXP
-    /* 仅持久化混合/透明度/画质配置；武装开关绝不跨开机持久化 */
+    /* 仅持久化混合/透明度/画质配置；武装开关绝不跨开机持久化。
+     * dexp_reserved[0]: bit7=1 时低 7 位为自定义透明度百分比 (0..100)。 */
     cfg.dexp_blend_mode = g_rt.dexp.cfg.blend_mode;
     cfg.dexp_ghost_alpha = g_rt.dexp.cfg.ghost_alpha;
     cfg.dexp_quality = g_rt.dexp.cfg.quality;
-    cfg.dexp_reserved[0] = 0u;
+    cfg.dexp_reserved[0] = (uint8_t)(0x80u | (g_rt.dexp.cfg.ghost_alpha_pct <= 100u
+                                                  ? g_rt.dexp.cfg.ghost_alpha_pct
+                                                  : 40u));
 #endif
 #if ZVP_FEAT_POSE_GUIDE
     /* 仅持久化外观与操作选项；开启开关绝不跨开机持久化。
@@ -873,6 +900,31 @@ void zvp_runtime_save_prefs(void)
 #endif
     cfg.temp_reserved[1]     = g_rt.badge_hide_mask;
     cfg.temp_reserved[2]     = (uint8_t)g_rt.input.del_action;
+    /* v19: 通用按键自定义配置（每键短/长按各 16 位）+ 插件菜单呼出键；无自定义时不写魔数 */
+    {
+        bool any = false;
+        for (int i = 0; i < (int)ZVP_RK_COUNT; ++i) {
+            uint16_t s = g_rt.input.remap_cfg.keys[i].short_act;
+            uint16_t l = g_rt.input.remap_cfg.keys[i].long_act;
+            cfg.keyremap[i * 4 + 0] = ZVP_KEYREMAP_LO(s);
+            cfg.keyremap[i * 4 + 1] = ZVP_KEYREMAP_HI(s);
+            cfg.keyremap[i * 4 + 2] = ZVP_KEYREMAP_LO(l);
+            cfg.keyremap[i * 4 + 3] = ZVP_KEYREMAP_HI(l);
+            if (s != 0u || l != 0u) any = true;
+        }
+        cfg.keyremap_reserved[0] = g_rt.input.remap_cfg.menu_hotkey_key;
+        cfg.keyremap_reserved[1] = g_rt.input.remap_cfg.menu_hotkey_long ? 1u : 0u;
+        cfg.keyremap_reserved[2] = 0u;
+        cfg.keyremap_magic = any ? ZVP_KEYREMAP_MAGIC : 0u;
+    }
+    /* v20: 组合键总开关与 4 个单一动作（独立于 keyremap 魔数，哪怕只配了组合键也保存） */
+    cfg.combo_enabled = g_rt.input.remap_cfg.combo_enabled ? 1u : 0u;
+    cfg.combo_reserved[0] = 0u;
+    cfg.combo_reserved[1] = 0u;
+    cfg.combo_reserved[2] = 0u;
+    for (int ci = 0; ci < (int)ZVP_COMBO_COUNT; ++ci) {
+        cfg.combo_acts[ci] = g_rt.input.remap_cfg.combo_acts[ci];
+    }
 
     int fd = open(ZVP_PREFS_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
@@ -922,35 +974,42 @@ static void sync_zoom_before_write_cb(void *user_data)
 
 int zvp_runtime_sync_zoom_backup(void)
 {
-#if ZVP_FEAT_ZOOM_LEVER
     uint8_t prev_mask = g_rt.zoom_bk.written_mask;
     bool prefs_dirty = false;
     zvp_wifi5g_platform_ops_t wops;
     zvp_bridge_init_platform(&wops, NULL);
-    int err = zvp_zoom_sync_slots(&wops,
-                                  g_rt.input.zoom_w_func,
-                                  g_rt.input.zoom_t_func,
-                                  &g_rt.zoom_bk,
-                                  sync_zoom_before_write_cb,
-                                  NULL,
-                                  &prefs_dirty);
+    int err = zvp_zoom_sync_slots_keymap(&wops,
+                                         g_rt.input.zoom_w_func,
+                                         g_rt.input.zoom_t_func,
+                                         &g_rt.input.remap_cfg,
+                                         &g_rt.zoom_bk,
+                                         sync_zoom_before_write_cb,
+                                         NULL,
+                                         &prefs_dirty);
     if (prefs_dirty) {
         zvp_runtime_save_prefs();
     }
-    if (prev_mask != g_rt.zoom_bk.written_mask || g_rt.zoom_bk.written_mask != 0u || err != 0) {
-        zvp_zoom_slot_plan_t plan;
-        zvp_zoom_build_slot_plan(g_rt.input.zoom_w_func, g_rt.input.zoom_t_func, &plan);
-        zvp_logf("zoom_bk sync: w_kc=0x%x t_kc=0x%x used=0x%x wmask=0x%x orig=(%02x/%02x,%02x/%02x) rc=%d",
+    /* 同步解析结果到运行时配置：按键/组合键绑定的原厂功能重放实际使用的键码
+     * （可分配功能走虚拟槽键码，实体键直接物理键码；无可用槽位时为 0） */
+    zvp_zoom_slot_plan_t plan;
+    zvp_zoom_build_slot_plan_keymap(g_rt.input.zoom_w_func, g_rt.input.zoom_t_func,
+                                    &g_rt.input.remap_cfg, &plan);
+    memcpy(g_rt.input.remap_cfg.stock_replay_kc, plan.remap_stock_kc,
+           sizeof(plan.remap_stock_kc));
+    g_rt.input.remap_cfg.stock_kc_ready = true;
+    if (prev_mask != g_rt.zoom_bk.written_mask || g_rt.zoom_bk.written_mask != 0u || err != 0 ||
+        plan.remap_stock_kc[ZVP_RSF_ISO] != 0u || plan.remap_stock_kc[ZVP_RSF_EXP_FOCUS] != 0u) {
+        zvp_logf("zoom_bk sync: w_kc=0x%x t_kc=0x%x used=0x%x wmask=0x%x orig=(%02x/%02x,%02x/%02x) kc(ISO=0x%x,WB=0x%x,AEL=0x%x,EXP=0x%x) rc=%d",
                  (unsigned)plan.w_keycode, (unsigned)plan.t_keycode,
                  (unsigned)plan.vslot_used, (unsigned)g_rt.zoom_bk.written_mask,
                  g_rt.zoom_bk.orig[0], g_rt.zoom_bk.orig[1],
-                 g_rt.zoom_bk.orig[2], g_rt.zoom_bk.orig[3], err);
+                 g_rt.zoom_bk.orig[2], g_rt.zoom_bk.orig[3],
+                 (unsigned)plan.remap_stock_kc[ZVP_RSF_ISO],
+                 (unsigned)plan.remap_stock_kc[ZVP_RSF_WB],
+                 (unsigned)plan.remap_stock_kc[ZVP_RSF_AEL],
+                 (unsigned)plan.remap_stock_kc[ZVP_RSF_EXP_FOCUS], err);
     }
     return err;
-#else
-    (void)sync_zoom_before_write_cb;
-    return 0;
-#endif
 }
 
 /* ============================================================================
@@ -1182,11 +1241,14 @@ static bool mode_dial_apply_pp(void *user, int pp)
 static void runtime_step_mode_dial(uint64_t now, bool *io_render_now)
 {
     zvp_input_state_t *in = &g_rt.input;
+    in->movie_recording = zvp_capture_probe_movie_recording();
     bool rocker = (in->zoom_w_func == ZVP_ZOOM_FUNC_MODE_DIAL ||
                    in->zoom_t_func == ZVP_ZOOM_FUNC_MODE_DIAL);
-    bool center = in->dial_center_enabled && zvp_bridge_center_replay_available();
-    bool enabled = rocker || center;
-    if (!center && __atomic_load_n(&in->dial_center_ready, __ATOMIC_ACQUIRE))
+    /* 中央键长按已统一交给「自定义按键」页：只要任意按键/组合键映射了模式拨盘，
+     * 就保持拨盘状态轮询；旧的 dial_center_ready 中央键深度机制不再启用。 */
+    bool keymap_dial = zvp_key_remap_uses_mode_dial(&in->remap_cfg);
+    bool enabled = rocker || keymap_dial;
+    if (__atomic_load_n(&in->dial_center_ready, __ATOMIC_ACQUIRE))
         zvp_input_set_center_ready(in, false);
     /* 确认后拨盘立即收起，写入与读回在后台继续，期间也要每帧推进 */
     bool busy = in->mode_dial_visible || g_rt.mode_dial.dial.phase != ZVP_DIAL_HIDDEN ||
@@ -1223,6 +1285,7 @@ static void runtime_step_mode_dial(uint64_t now, bool *io_render_now)
     if (avail) {
         zvp_bridge_read_shoot_state(&ss);
         env.interrupted = !ss.valid || ss.playback || ss.recording ||
+                          zvp_capture_probe_movie_recording() ||
                           in->menu_visible || in->lut_drawer_open ||
                           zvp_runtime_is_power_quiescing();
         uint8_t resolved_cat = ZVP_DIAL_CATEGORY_UNKNOWN;
@@ -1252,18 +1315,14 @@ static void runtime_step_mode_dial(uint64_t now, bool *io_render_now)
     bool was_visible = in->mode_dial_visible;
     bool was_ready = in->mode_dial_ready;
     zvp_mode_dial_step_result_t res;
-    if (!env.standby || env.category != g_rt.mode_dial.env.category ||
-        in->mode_dial_w.down || in->mode_dial_t.down || was_visible)
+    if (__atomic_load_n(&in->dial_center_ready, __ATOMIC_ACQUIRE))
         zvp_input_set_center_ready(in, false);
-    if (zvp_input_center_tick(in, now))
-        (void)zvp_mode_dial_queue_push(&g_rt.mode_dial_events, ZVP_DIAL_EV_OPEN_WHEEL, now);
     zvp_mode_dial_driver_step(&g_rt.mode_dial, &env, &g_rt.mode_dial_events, now, &res);
     const zvp_mode_dial_phase_t phase = g_rt.mode_dial.dial.phase;
     zvp_input_set_mode_dial_ready(in, rocker && res.ready);
     /* 后台写入期间保留中央键和 MENU，防止打断曝光与 PP 的连续写入。
      * 确认完成后即可再次长按打开。 */
-    zvp_input_set_center_ready(in, center && res.ready && !res.visible &&
-                               (phase == ZVP_DIAL_HIDDEN || phase == ZVP_DIAL_CONFIRMED));
+    zvp_input_set_center_ready(in, false);
     /* Both physical dials belong to a center-key session: the rear wheel turns
      * the disc, the top dial the PP strip. Once W/T takes over, both return to
      * the stock functions and the strip keeps the PP already chosen. After the
@@ -1551,10 +1610,19 @@ static void load_prefs_and_apply(void)
                                  ? zvp_zoom_migrate_v5_func(cfg.zoom_t_func)
                                  : (zvp_zoom_func_t)cfg.zoom_t_func;
         if (cfg.version >= ZVP_PREFS_VERSION_V13 && cfg.zoom_reserved[0] == 0xd5u &&
-            cfg.zoom_reserved[1] <= 3u) {
+            cfg.zoom_reserved[1] <= 31u) {
             g_rt.input.dial_reverse = (cfg.zoom_reserved[1] & 1u) != 0;
-            g_rt.input.dial_center_enabled = (cfg.zoom_reserved[1] & 2u) != 0;
+            uint8_t mf_spd_code = (uint8_t)((cfg.zoom_reserved[1] >> 2) & 7u);
+            if (mf_spd_code >= 1u && mf_spd_code <= 5u) {
+                zvp_input_set_zoom_focus_speed(&g_rt.input, (uint8_t)(mf_spd_code - 1u));
+            }
         }
+        if (cfg.version >= ZVP_ZOOM_BK_PREFS_V2_VERSION &&
+            cfg.zoom_bk_v2_magic == ZVP_ZOOM_BK_V2_MAGIC &&
+            cfg.zoom_bk_v2_reserved[0] >= 1u && cfg.zoom_bk_v2_reserved[0] <= 5u) {
+            g_rt.rack_speed = (uint8_t)(cfg.zoom_bk_v2_reserved[0] - 1u);
+        }
+        g_rt.input.dial_center_enabled = false; /* 旧开关废弃：长按中央键见自定义按键页 */
         zvp_input_set_zoom_map(&g_rt.input, wf, tf);
     }
 #endif
@@ -1687,6 +1755,12 @@ static void load_prefs_and_apply(void)
         dcfg.blend_mode = cfg.dexp_blend_mode;
         dcfg.ghost_alpha = cfg.dexp_ghost_alpha;
         dcfg.quality = cfg.dexp_quality;
+        if ((cfg.dexp_reserved[0] & 0x80u) != 0u) {
+            uint8_t pct = (uint8_t)(cfg.dexp_reserved[0] & 0x7Fu);
+            dcfg.ghost_alpha_pct = (pct <= 100u) ? pct : 40u;
+        } else {
+            dcfg.ghost_alpha_pct = zvp_dexp_alpha_enum_to_pct((zvp_dexp_alpha_t)cfg.dexp_ghost_alpha);
+        }
         zvp_dexp_set_config(&g_rt.dexp, &dcfg);
     }
 #endif
@@ -1754,6 +1828,36 @@ static void load_prefs_and_apply(void)
         g_rt.awb_opt_enabled = (lv > 0u);
     }
 #endif
+    /* v19: 通用按键自定义恢复（含插件菜单呼出键槽位）；魔数不符/旧配置保持默认 */
+    zvp_key_remap_reset(&g_rt.input.remap_cfg);
+    if (cfg.version >= ZVP_PREFS_VERSION_V19 && cfg.keyremap_magic == ZVP_KEYREMAP_MAGIC) {
+        for (int i = 0; i < (int)ZVP_RK_COUNT; ++i) {
+            /* 短按自定义功能已移除：忽略旧配置中的短按动作，稍后仅由菜单呼出键占用短按槽位 */
+            g_rt.input.remap_cfg.keys[i].short_act = ZVP_RACT_DEFAULT;
+            g_rt.input.remap_cfg.keys[i].long_act =
+                ZVP_KEYREMAP_JOIN(cfg.keyremap[i * 4 + 2], cfg.keyremap[i * 4 + 3]);
+        }
+        uint8_t hk = cfg.keyremap_reserved[0];
+        if (hk < (uint8_t)ZVP_RK_COUNT) {
+            g_rt.input.remap_cfg.menu_hotkey_key = hk;
+            g_rt.input.remap_cfg.menu_hotkey_long = cfg.keyremap_reserved[1] ? 1u : 0u;
+        }
+        /* 按配置把菜单呼出键占用槽位校准为「开关插件菜单」 */
+        zvp_key_remap_apply_menu_hotkey(&g_rt.input.remap_cfg);
+    } else if (g_rt.input.c1_mode == ZVP_C1_MODE_LONG_PRESS) {
+        /* 兼容旧版「C1 长按 1s 唤醒」：迁移为 插件菜单呼出键 = C1 长按 */
+        zvp_key_remap_set_menu_hotkey(&g_rt.input.remap_cfg, ZVP_RK_C1, true);
+    }
+    /* v20: 组合键恢复（旧配置回落默认关闭/未配置） */
+    if (cfg.version >= ZVP_PREFS_VERSION_V20) {
+        for (int ci = 0; ci < (int)ZVP_COMBO_COUNT; ++ci) {
+            g_rt.input.remap_cfg.combo_acts[ci] = cfg.combo_acts[ci];
+        }
+        zvp_key_remap_set_combos_enabled(&g_rt.input.remap_cfg, cfg.combo_enabled != 0u);
+    }
+    /* MENU 键短按固定为原厂菜单（虚拟内置，不落盘；仅长按可自定义） */
+    g_rt.input.remap_cfg.keys[ZVP_RK_MENU].short_act = ZVP_RACT_DEFAULT;
+    memset(&g_rt.input.remap_state, 0, sizeof(g_rt.input.remap_state));
 #if ZVP_FEAT_SOUND
     if ((g_rt.shutter_sound_enabled || g_rt.mini_widget_enabled) && !g_rt.sound.prepared) {
         (void)zvp_sound_prepare_current(&g_rt.sound);
@@ -2780,9 +2884,21 @@ static void runtime_on_animate_at(uint64_t now)
         flip_pending = true;
     }
 
+#if ZVP_FEAT_ZOOM_LEVER
+    if (__atomic_exchange_n(&g_rt.input.mode_dial_open_request, false, __ATOMIC_ACQ_REL)) {
+        (void)zvp_mode_dial_queue_push(&g_rt.mode_dial_events, ZVP_DIAL_EV_OPEN_WHEEL, now);
+        had_key_nav = true;
+    }
+#endif
     uint32_t tick_act = zvp_input_tick(&g_rt.input, now);
     if (tick_act != ZVP_ACT_NONE) {
         had_key_nav = true;
+#if ZVP_FEAT_ZOOM_LEVER
+        if (tick_act & (ZVP_ACT_MODE_DIAL_W | ZVP_ACT_MODE_DIAL_T)) {
+            /* 自定义按键长按选择「模式拨盘」：跨过阈值即呼出虚拟模式拨盘 */
+            (void)zvp_mode_dial_queue_push(&g_rt.mode_dial_events, ZVP_DIAL_EV_OPEN_WHEEL, now);
+        }
+#endif
         zvp_runtime_handle_action_mask(tick_act);
     }
 
@@ -3068,12 +3184,20 @@ static void runtime_on_animate_at(uint64_t now)
 #else
     bool pb_lut_overlay_active = false;
 #endif
+#if ZVP_FEAT_ZOOM_LEVER
+    bool zfocus_overlay_active = !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
+                                 !g_rt.input.playback_active &&
+                                 g_rt.zoom_focus_hud_until_ms != 0u;
+#else
+    bool zfocus_overlay_active = false;
+#endif
     bool shots_badge_overlay_active = !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
                                       !g_rt.input.playback_active &&
                                       !(g_rt.badge_hide_mask & ZVP_BADGE_HIDE_SHOTS);
     bool status_overlay_active = temp_overlay_active || awbl_overlay_active ||
                                  lut_badge_overlay_active || share_overlay_active ||
-                                 pb_lut_overlay_active || shots_badge_overlay_active;
+                                 pb_lut_overlay_active || shots_badge_overlay_active ||
+                                 zfocus_overlay_active;
 #if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE || (ZVP_FEAT_FILTER_LOG && ZVP_FEAT_PB_FOCUS)
     if (lut_badge_overlay_active || share_overlay_active || pb_lut_overlay_active ||
         shots_badge_overlay_active) {
@@ -3238,6 +3362,12 @@ void zvp_runtime_ui_frame_tick(void)
 #endif
 #if ZVP_FEAT_FILM_BRACKET
                          zvp_fbrk_is_active(&g_rt.fbrk) ||
+#endif
+#if ZVP_FEAT_ZOOM_LEVER
+                         (__atomic_load_n(&g_rt.input.zoom_focus_far_held, __ATOMIC_ACQUIRE) != 0u) ||
+                         (__atomic_load_n(&g_rt.input.zoom_focus_near_held, __ATOMIC_ACQUIRE) != 0u) ||
+                         (g_rt.zoom_focus_pending_dir != 0u) ||
+                         g_rt.rack_running ||
 #endif
                          g_rt.input.c1_is_down || g_rt.input.fn_is_down;
         for (unsigned i = 0; i < ZVP_INPUT_MAX_EXTRA_FLOATS && !want_60hz; ++i) {
@@ -3434,6 +3564,18 @@ static void enqueue_action_mask(uint32_t act)
         g_rt.q_tail = next;
     }
 }
+
+#if ZVP_FEAT_ZOOM_LEVER
+/* 输入线程（createEvent 直达路径）触发自定义按键动作时的入队：
+ * 模式拨盘位走独立带时间戳队列，其余插件动作走通用动作队列（由 UI 线程消费）。 */
+static void enqueue_center_remap_actions(uint32_t act, uint64_t now_ms)
+{
+    if (act & (ZVP_ACT_MODE_DIAL_W | ZVP_ACT_MODE_DIAL_T)) {
+        (void)zvp_mode_dial_queue_push(&g_rt.mode_dial_events, ZVP_DIAL_EV_OPEN_WHEEL, now_ms);
+    }
+    enqueue_action_mask(act);
+}
+#endif
 
 static void enqueue_touch_sample(int16_t raw_x, int16_t raw_y, int16_t x, int16_t y, bool pressed)
 {
@@ -3821,9 +3963,16 @@ static uint32_t dispatch_event_fast(const zvp_infra_input_event_t *ev, bool nati
 #else
             bool pose_want_lever = false;
 #endif
-            if (pose_want_lever || zf != ZVP_ZOOM_FUNC_STOCK) {
+            bool combo_zoom = (g_rt.input.remap_cfg.combo_enabled != 0u &&
+                               g_rt.input.combo_fn_held &&
+                               zvp_key_remap_combo_act(
+                                   &g_rt.input.remap_cfg,
+                                   (keycode == ZVP_KEY_ZOOM_W || keycode == ZVP_KEY_ZOOM_W_AUX)
+                                       ? ZVP_COMBO_FN_W
+                                       : ZVP_COMBO_FN_T) != ZVP_RACT_DEFAULT);
+            if (pose_want_lever || zf != ZVP_ZOOM_FUNC_STOCK || combo_zoom) {
                 g_rt.input.playback_active = is_playback_open_fast();
-                if (pose_want_lever || zf == ZVP_ZOOM_FUNC_LUT_DRAWER) {
+                if (pose_want_lever || zf == ZVP_ZOOM_FUNC_LUT_DRAWER || combo_zoom) {
                     g_rt.input.native_ui_open = is_native_ui_open_fast();
 #if ZVP_FEAT_PALETTE
                     g_rt.input.palette_active = g_rt.palette.enabled;
@@ -3832,21 +3981,39 @@ static uint32_t dispatch_event_fast(const zvp_infra_input_event_t *ev, bool nati
 #endif
                 }
             }
-        } else if ((keycode == ZVP_KEY_DELETE && g_rt.input.safety_hotkey != 0u) ||
-                   (keycode == ZVP_KEY_FN &&
-                    (g_rt.input.safety_hotkey == 3u ||
-                     g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT ||
-                     g_rt.input.fn_long_mode == ZVP_FN_LONG_FILE_SHARE))) {
-            g_rt.input.playback_active = is_playback_open_fast();
-            if (keycode == ZVP_KEY_FN &&
-                (g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT ||
-                 g_rt.input.fn_long_mode == ZVP_FN_LONG_FILE_SHARE)) {
+        } else {
+            zvp_remap_key_t rk_ctx;
+            bool custom_key_ctx = zvp_key_remap_key_from_keycode(keycode, &rk_ctx) &&
+                                  zvp_key_remap_has_custom_any(&g_rt.input.remap_cfg, rk_ctx);
+            bool combo_key_ctx = g_rt.input.remap_cfg.combo_enabled != 0u &&
+                                 g_rt.input.combo_fn_held &&
+                                 ((keycode == g_rt.input.c1_keycode ||
+                                   keycode == ZVP_KEY_C1_DEFOCUS_AUX) ||
+                                  keycode == ZVP_KEY_MOVIE);
+            if (custom_key_ctx || combo_key_ctx) {
+                g_rt.input.playback_active = is_playback_open_fast();
                 g_rt.input.native_ui_open = is_native_ui_open_fast();
 #if ZVP_FEAT_PALETTE
                 g_rt.input.palette_active = g_rt.palette.enabled;
 #else
                 g_rt.input.palette_active = false;
 #endif
+            } else if ((keycode == ZVP_KEY_DELETE && g_rt.input.safety_hotkey != 0u) ||
+                       (keycode == ZVP_KEY_FN &&
+                        (g_rt.input.safety_hotkey == 3u ||
+                         g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT ||
+                         g_rt.input.fn_long_mode == ZVP_FN_LONG_FILE_SHARE))) {
+                g_rt.input.playback_active = is_playback_open_fast();
+                if (keycode == ZVP_KEY_FN &&
+                    (g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT ||
+                     g_rt.input.fn_long_mode == ZVP_FN_LONG_FILE_SHARE)) {
+                    g_rt.input.native_ui_open = is_native_ui_open_fast();
+#if ZVP_FEAT_PALETTE
+                    g_rt.input.palette_active = g_rt.palette.enabled;
+#else
+                    g_rt.input.palette_active = false;
+#endif
+                }
             }
         }
         /* Interpret W/T as on/off. Only a zero word is neutral. */
@@ -4304,6 +4471,8 @@ void zvp_shot_count_note_remove_rc(const char *path, int rc)
 }
 
 static volatile long s_key_dispatch_tid = 0;
+static zvp_deferred_key_pkt_t s_remap_press;
+static bool s_remap_press_valid = false;
 static void record_deferred_pkt(int chan, bool is_snd, void *fn, int dev, const zvp_infra_input_event_t *ev)
 {
     if (!ev || !fn || chan < 0 || chan >= ZVP_DEFER_CHAN_CNT) {
@@ -4576,10 +4745,62 @@ static int dispatch_key_entry_impl(const char *cb_tag, bool is_snd, void *fn_ptr
         if (kact & ZVP_ACT_DEFER_DEL) {
             record_deferred_pkt(ZVP_DEFER_CHAN_DEL, is_snd, fn_ptr, dev, ev);
         }
+        /* 自定义按键的按下被暂扣：保存原始按下包，待短/长按判定后按目标键码重放。 */
+        if (g_rt.input.remap_defer_press) {
+            g_rt.input.remap_defer_press = false;
+            if (ev) {
+                s_remap_press.is_snd = is_snd;
+                s_remap_press.fn = fn_ptr;
+                s_remap_press.dev = dev;
+                s_remap_press.ev = *ev;
+                s_remap_press_valid = true;
+            }
+        }
+        /* 组合键已触发：丢弃暂扣的 Fn 按下包与可能残留的暂存按下包，避免组合键后误回放 Fn */
+        if (g_rt.input.combo_drop_fn_defer) {
+            g_rt.input.combo_drop_fn_defer = false;
+            s_defer_cnt[ZVP_DEFER_CHAN_FN] = 0u;
+            s_remap_press_valid = false;
+        }
         uint32_t remap_kc = 0u;
         if (kact & (ZVP_ACT_ZOOM_W_REMAP | ZVP_ACT_ZOOM_T_REMAP)) {
             bool is_w = (kact & ZVP_ACT_ZOOM_W_REMAP) != 0u;
             remap_kc = zvp_zoom_func_target_keycode(&g_rt.input, is_w);
+        }
+        /* 通用按键自定义的原厂功能重放（由 zvp_input_process_key 在判别出短/长按时写入）。
+         * 与变焦拨杆重映射同一路径：把暂扣的按下包与当前包改写为目标原厂键码，直接交给
+         * 本次回调的原函数 fn_ptr（不经过本 hook，无递归）。 */
+        if (g_rt.input.remap_replay_keycode != 0u) {
+            uint32_t kc = g_rt.input.remap_replay_keycode;
+            g_rt.input.remap_replay_keycode = 0u;
+            zvp_infra_input_event_t press_ev;
+            if (s_remap_press_valid && !g_rt.input.remap_replay_use_current) {
+                press_ev = s_remap_press.ev;
+            } else {
+                press_ev = *ev;
+            }
+            g_rt.input.remap_replay_use_current = false;
+            press_ev.w0 = kc;
+            press_ev.w2 = 1u; /* 按下沿 */
+            zvp_infra_input_event_t rel_ev = *ev;
+            rel_ev.w0 = kc;
+            rel_ev.w2 = 0u;   /* 松开沿 */
+            s_remap_press_valid = false;
+            zvp_logf("[keymap] replay stock kc=0x%08x via %s dev=%d",
+                     (unsigned)kc, cb_tag, dev);
+            mark_thread_suppress(tid, false, 0);
+            int ret = 0;
+            if (fn_ptr) {
+                if (is_snd) {
+                    ret = ((fn_snd_event_t)fn_ptr)(&press_ev);
+                    ret = ((fn_snd_event_t)fn_ptr)(&rel_ev);
+                } else {
+                    ret = ((fn_cb_panel_t)fn_ptr)(dev, &press_ev);
+                    ret = ((fn_cb_panel_t)fn_ptr)(dev, &rel_ev);
+                }
+            }
+            __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+            return ret;
         }
         bool has_remap = (remap_kc != 0u);
         bool suppress = consumed && !has_remap;
@@ -4699,6 +4920,77 @@ int _ZN12InputService16callback_convertEiP16_InfraInputEvent(int dev, zvp_infra_
 {
     static fn_cb_panel_t real_fn = NULL;
     return dispatch_key_cb_common("conv", &real_fn, "_ZN12InputService16callback_convertEiP16_InfraInputEvent", dev, ev);
+}
+
+/* 电影模式下 W/T 的原生镜头变焦还走 InputService::callback_um_zoom 直达镜头控制，
+ * 不经过 callback_convert。若拨杆已分配自定义功能（含虚拟模式拨盘）或插件 UI 正占用，
+ * 必须在此拦截，否则会出现「原厂变焦 + 插件动作」同时发生。 */
+static bool zoom_native_callback_blocked(uint32_t keycode)
+{
+    if (!g_rt.plugin_active) return false;
+    zvp_zoom_func_t f;
+    if (keycode == ZVP_KEY_ZOOM_W || keycode == ZVP_KEY_ZOOM_W_AUX) {
+        f = g_rt.input.zoom_w_func;
+    } else if (keycode == ZVP_KEY_ZOOM_T || keycode == ZVP_KEY_ZOOM_T_AUX) {
+        f = g_rt.input.zoom_t_func;
+    } else {
+        return false;
+    }
+    /* 回放态全部恢复原厂照片放大/缩略图缩放 */
+    if (g_rt.input.playback_active || is_playback_open_fast()) return false;
+    if (g_rt.input.menu_visible || g_rt.input.lut_drawer_open ||
+        g_rt.input.mode_dial_visible || g_rt.input.mode_dial_applying) {
+        return true;
+    }
+    if (g_rt.input.pose_active && g_rt.input.pose_rocker_switch_enabled) return true;
+    /* Fn 联动组合键（Fn+W / Fn+T）已配置动作时，同样拦截电影模式原生变焦 */
+    if (g_rt.input.remap_cfg.combo_enabled != 0u && g_rt.input.combo_fn_held) {
+        zvp_remap_combo_t combo = (keycode == ZVP_KEY_ZOOM_W || keycode == ZVP_KEY_ZOOM_W_AUX)
+                                      ? ZVP_COMBO_FN_W
+                                      : ZVP_COMBO_FN_T;
+        if (zvp_key_remap_combo_act(&g_rt.input.remap_cfg, combo) != ZVP_RACT_DEFAULT) {
+            return true;
+        }
+    }
+    if ((uint32_t)f >= (uint32_t)ZVP_ZOOM_FUNC_COUNT || f == ZVP_ZOOM_FUNC_STOCK) return false;
+#if !ZVP_FEAT_SAFETY_SHUTTER
+    if (f == ZVP_ZOOM_FUNC_SAFETY_SHUTTER) return false;
+#endif
+#if !ZVP_FEAT_LUT
+    if (f == ZVP_ZOOM_FUNC_LUT_DRAWER) return false;
+#endif
+#if !ZVP_FEAT_POSE_GUIDE
+    if (f == ZVP_ZOOM_FUNC_POSE_GUIDE) return false;
+#endif
+#if !ZVP_FEAT_REC_LOCK
+    if (f == ZVP_ZOOM_FUNC_AWB_LOCK) return false;
+#endif
+    if (f == ZVP_ZOOM_FUNC_MODE_DIAL) {
+        /* 拨盘未就绪（录像中/录制中/切换视图等）保留原厂变焦作为回退 */
+        return g_rt.input.mode_dial_ready && !g_rt.input.movie_recording &&
+               !zvp_capture_probe_movie_recording();
+    }
+    return true;
+}
+
+int _ZN12InputService16callback_um_zoomEiP16_InfraInputEvent(int dev, zvp_infra_input_event_t *ev)
+{
+    static fn_cb_panel_t real_fn = NULL;
+    static uint32_t s_logs;
+    if (!real_fn) {
+        real_fn = (fn_cb_panel_t)dlsym(RTLD_NEXT, "_ZN12InputService16callback_um_zoomEiP16_InfraInputEvent");
+    }
+    if (should_bypass_all()) {
+        return real_fn ? real_fn(dev, ev) : 0;
+    }
+    bool blocked = ev && zoom_native_callback_blocked(ev->w0);
+    if (ev && s_logs < 24u) {
+        s_logs++;
+        zvp_logf("[zoom] um_zoom ev=0x%08x w2=0x%08x block=%d", (unsigned)ev->w0,
+                 (unsigned)ev->w2, blocked ? 1 : 0);
+    }
+    if (blocked) return 0;
+    return real_fn ? real_fn(dev, ev) : 0;
 }
 
 int _ZN12InputService53callback_direct_not_user_operation_and_not_reload_mssEiP16_InfraInputEvent(int dev, zvp_infra_input_event_t *ev)
@@ -5048,6 +5340,11 @@ static bool mode_dial_filter_create_event(uint32_t ev32)
     uint64_t now = zvp_monotonic_ms();
     bool was_owned = *owned;
     uint32_t kact = zvp_input_process_key(&g_rt.input, keycode, is_press, now);
+    /* 旁路 createEvent 不承接自定义按键重放（本路径无 fn_ptr/dev），清掉标记避免泄漏到后续主事件 */
+    g_rt.input.remap_replay_keycode = 0u;
+    g_rt.input.remap_defer_press = false;
+    g_rt.input.remap_replay_use_current = false;
+    g_rt.input.combo_drop_fn_defer = false;
     enqueue_mode_dial_actions(kact, is_press, now);
     enqueue_action_mask(kact);
     static uint32_t s_overlay_key_logs = 0u;
@@ -5082,28 +5379,80 @@ void *_ZN12InputService11createEventEmh(void *self, unsigned long ev_id, unsigne
     uint32_t event = (uint32_t)ev_id;
     uint32_t base = event & 0xfffffff0u;
 #if ZVP_FEAT_ZOOM_LEVER
+    /* 轮盘中央 OK 键只走 createEvent 直达路径（不经过 callback/snd 分发），
+     * 因此「自定义按键」页的中央键长按/禁用/原厂功能重放必须在此接管：
+     *  - 按下：交通用按键状态机暂扣（吞掉原厂事件），记录输入线程 tid；
+     *  - 松手未达阈值：回放一次原厂中央键短按（emit_key + 原 release）；
+     *  - 松手/阈值：插件动作由 tick 或此处触发，原厂功能经 callback_convert 注入。
+     * 未配置中央键自定义时原样放行，保持原厂行为。 */
     if (g_rt.plugin_active && base == ZVP_KEY_ENTER && flag == 4u) {
         if (__atomic_load_n(&replay_tid, __ATOMIC_ACQUIRE) == tid)
             return real_fn ? real_fn(self, ev_id, flag) : NULL;
         uint64_t now = zvp_monotonic_ms();
-        zvp_center_action_t action = zvp_input_center_event(&g_rt.input, event, now);
-        if (action == ZVP_CENTER_OPEN) {
-            (void)zvp_mode_dial_queue_push(&g_rt.mode_dial_events, ZVP_DIAL_EV_OPEN_WHEEL, now);
+        bool is_press = (event == ZVP_EV_ENTER_PRESS);
+        bool is_release = (event == ZVP_EV_ENTER_RELEASE);
+        bool is_repeat = (event == (ZVP_KEY_ENTER | 4u));
+        if (is_press) {
+            if (__atomic_load_n(&center_press_tid, __ATOMIC_ACQUIRE) == tid &&
+                g_rt.input.remap_state.down[ZVP_RK_OK]) {
+                return NULL; /* 重复按下包：维持暂扣 */
+            }
+            zvp_remap_key_t rk_chk;
+            bool ok_ctx = zvp_key_remap_key_from_keycode(ZVP_KEY_ENTER, &rk_chk) &&
+                          rk_chk == ZVP_RK_OK &&
+                          zvp_key_remap_has_custom_any(&g_rt.input.remap_cfg, ZVP_RK_OK) &&
+                          !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
+                          !g_rt.input.native_ui_open && !g_rt.input.playback_active &&
+                          !g_rt.input.pose_active && !g_rt.input.mode_dial_visible &&
+                          !g_rt.input.mode_dial_applying &&
+                          zvp_bridge_center_replay_available();
+            if (ok_ctx) {
+                uint32_t kact = zvp_input_process_key(&g_rt.input, ZVP_KEY_ENTER, true, now);
+                g_rt.input.remap_replay_keycode = 0u;
+                g_rt.input.remap_defer_press = false;
+                g_rt.input.remap_replay_use_current = false;
+                g_rt.input.combo_drop_fn_defer = false;
+                if (kact & ZVP_ACT_CONSUME_SYS) {
+                    __atomic_store_n(&center_press_tid, tid, __ATOMIC_RELEASE);
+                    return NULL;
+                }
+            }
+        } else if (is_repeat) {
+            if (__atomic_load_n(&center_press_tid, __ATOMIC_ACQUIRE) == tid &&
+                g_rt.input.remap_state.down[ZVP_RK_OK]) {
+                return NULL;
+            }
+        } else if (is_release &&
+                   __atomic_load_n(&center_press_tid, __ATOMIC_ACQUIRE) == tid) {
+            uint32_t kact = zvp_input_process_key(&g_rt.input, ZVP_KEY_ENTER, false, now);
+            uint32_t rkc = g_rt.input.remap_replay_keycode;
+            g_rt.input.remap_replay_keycode = 0u;
+            g_rt.input.remap_defer_press = false;
+            g_rt.input.remap_replay_use_current = false;
+            g_rt.input.combo_drop_fn_defer = false;
+            __atomic_store_n(&center_press_tid, 0L, __ATOMIC_RELEASE);
+            if (!(kact & ZVP_ACT_CONSUME_SYS)) {
+                /* 上下文已变化导致状态机未接管：清理按下态，避免残留卡住下次按压 */
+                g_rt.input.remap_state.down[ZVP_RK_OK] = false;
+                g_rt.input.remap_state.long_fired[ZVP_RK_OK] = false;
+            }
+            if (rkc == ZVP_KEY_ENTER) {
+                /* 短按（或未达长按阈值）：回放原厂中央键按下，再让原 release 进原厂 */
+                if (!self) return NULL;
+                __atomic_store_n(&replay_tid, tid, __ATOMIC_RELEASE);
+                zvp_bridge_replay_center_press();
+                __atomic_store_n(&replay_tid, 0L, __ATOMIC_RELEASE);
+                return real_fn ? real_fn(self, ev_id, flag) : NULL;
+            }
+            if (rkc != 0u) {
+                /* 长按原厂功能：经原厂 callback_convert 注入目标键码（与其它键重放同路径） */
+                uint32_t base_kc = rkc & ~0xFu;
+                zvp_logf("[keymap] center replay stock kc=0x%08x", (unsigned)base_kc);
+                (void)zvp_runtime_inject_input_event(base_kc | 2u);
+                (void)zvp_runtime_inject_input_event(base_kc | 1u);
+            }
+            enqueue_center_remap_actions(kact, now);
             return NULL;
-        }
-        if (action == ZVP_CENTER_CONSUME) {
-            if (event == ZVP_EV_ENTER_PRESS && zvp_input_center_pending(&g_rt.input))
-                __atomic_store_n(&center_press_tid, tid, __ATOMIC_RELEASE);
-            return NULL;
-        }
-        if (action == ZVP_CENTER_REPLAY) {
-            /* The native input filter is thread-affine. A synthetic event
-             * without a real service object must never enter that filter. */
-            if (!self || tid != __atomic_load_n(&center_press_tid, __ATOMIC_ACQUIRE)) return NULL;
-            __atomic_store_n(&replay_tid, tid, __ATOMIC_RELEASE);
-            zvp_bridge_replay_center_press();
-            __atomic_store_n(&replay_tid, 0L, __ATOMIC_RELEASE);
-            return real_fn ? real_fn(self, ev_id, flag) : NULL;
         }
     }
     if (g_rt.plugin_active && zvp_input_owns_wheel(&g_rt.input, base)) {
@@ -5148,11 +5497,15 @@ void *_ZN12InputService11createEventEmh(void *self, unsigned long ev_id, unsigne
         }
         /* 防御性拦截：若禁用 W/T 且不在回放模式，阻止旁路变焦事件漏进 createEvent；回放模式恢复变焦杆缩放 */
         uint32_t base_s = ev32_s & 0xFFFFFFF0u;
-        if (base_s == ZVP_KEY_ZOOM_W && g_rt.input.zoom_w_func == ZVP_ZOOM_FUNC_DISABLE &&
+        if (base_s == ZVP_KEY_ZOOM_W &&
+            (g_rt.input.zoom_w_func == ZVP_ZOOM_FUNC_DISABLE ||
+             zvp_zoom_is_focus_func(g_rt.input.zoom_w_func)) &&
             !is_playback_open_fast()) {
             return NULL;
         }
-        if (base_s == ZVP_KEY_ZOOM_T && g_rt.input.zoom_t_func == ZVP_ZOOM_FUNC_DISABLE &&
+        if (base_s == ZVP_KEY_ZOOM_T &&
+            (g_rt.input.zoom_t_func == ZVP_ZOOM_FUNC_DISABLE ||
+             zvp_zoom_is_focus_func(g_rt.input.zoom_t_func)) &&
             !is_playback_open_fast()) {
             return NULL;
         }
@@ -5211,6 +5564,10 @@ void *_ZN12InputService11createEventEmh(void *self, unsigned long ev_id, unsigne
         if (ev32 == ZVP_EV_ENTER_PRESS || ev32 == ZVP_EV_ENTER_RELEASE) {
             bool is_press = (ev32 == ZVP_EV_ENTER_PRESS);
             uint32_t kact = zvp_input_process_key(&g_rt.input, ZVP_KEY_ENTER, is_press, zvp_monotonic_ms());
+            g_rt.input.remap_replay_keycode = 0u;
+            g_rt.input.remap_defer_press = false;
+            g_rt.input.remap_replay_use_current = false;
+            g_rt.input.combo_drop_fn_defer = false;
             if (kact != ZVP_ACT_NONE) {
                 enqueue_action_mask(kact);
             }
@@ -5561,12 +5918,20 @@ static void observe_vdf_yuv_rect(void *vdf_self, const void *prm_buf, const char
     /* 主 LCD LiveView 通道为 41 (0x29)；仅在收到合理屏幕矩形时更新观测缓存 */
     if (ch == 41u) {
         static bool s_vdf_yuv_hidden = false;
+#if ZVP_FEAT_COLOR_CAL
+        static bool s_cal_seen_valid = false;
+#endif
         if (dst_w == 0 && dst_h == 0) {
             s_vdf_yuv_hidden = true;
+#if ZVP_FEAT_COLOR_CAL
+            __atomic_store_n(&g_rt.vdf_yuv_ready, false, __ATOMIC_RELEASE);
+#endif
         } else if (dst_w >= 160 && dst_h >= 120 &&
                    dst_x >= 0 && dst_y >= 0 &&
                    (int32_t)dst_x + (int32_t)dst_w <= ZVP_SCREEN_WIDTH &&
                    (int32_t)dst_y + (int32_t)dst_h <= ZVP_SCREEN_HEIGHT) {
+            bool was_hidden = s_vdf_yuv_hidden;
+            (void)was_hidden;
             if (s_vdf_yuv_hidden) {
                 s_vdf_yuv_hidden = false;
 #if ZVP_FEAT_LUT
@@ -5574,6 +5939,14 @@ static void observe_vdf_yuv_rect(void *vdf_self, const void *prm_buf, const char
                 __atomic_store_n(&g_rt.lut_rearm_pending, true, __ATOMIC_RELEASE);
 #endif
             }
+#if ZVP_FEAT_COLOR_CAL
+            __atomic_store_n(&g_rt.vdf_yuv_ever_seen, true, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_rt.vdf_yuv_ready, true, __ATOMIC_RELEASE);
+            if (!s_cal_seen_valid || was_hidden) {
+                s_cal_seen_valid = true;
+                __atomic_store_n(&g_rt.cal_rearm_pending, true, __ATOMIC_RELEASE);
+            }
+#endif
             g_rt.pending_vdf_x = dst_x;
             g_rt.pending_vdf_y = dst_y;
             g_rt.pending_vdf_w = dst_w;

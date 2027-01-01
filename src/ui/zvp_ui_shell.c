@@ -213,6 +213,7 @@ void zvp_ui_build(zvp_ui_t *ui)
     lv_obj_clear_flag(top_sep, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
     init_vis_pages();
+    int tab_x0 = 14;
     int tab_w = (s_vis_page_cnt <= 3) ? 140 : ((s_vis_page_cnt == 4) ? 120 : 100);
     int tab_step = (s_vis_page_cnt <= 3) ? 148 : ((s_vis_page_cnt == 4) ? 124 : 102);
 
@@ -225,7 +226,7 @@ void zvp_ui_build(zvp_ui_t *ui)
     for (int v = 0; v < s_vis_page_cnt; ++v) {
         int i = (int)s_vis_pages[v];
         lv_obj_t *tb = lv_button_create(ui->m1_topbar);
-        lv_obj_set_pos(tb, 14 + v * tab_step, 6);
+        lv_obj_set_pos(tb, tab_x0 + v * tab_step, 6);
         lv_obj_set_size(tb, tab_w, 48);
         lv_obj_set_style_bg_color(tb, ZVP_COLOR_BG_BLACK, 0);
         lv_obj_set_style_bg_opa(tb, LV_OPA_TRANSP, 0);
@@ -263,7 +264,8 @@ void zvp_ui_build(zvp_ui_t *ui)
     lv_obj_set_size(ui->btn_close_pill, 94, 44);
     zvp_ui_style_m1_mini_btn(ui->btn_close_pill, ZVP_UI_TONE_NEUTRAL);
     lv_obj_add_event_cb(ui->btn_close_pill, on_close_pill_clicked, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *cl_lbl = zvp_ui_make_label(ui->btn_close_pill, "C1 ×", &zvp_font_zh18, ZVP_COLOR_WHITE);
+    /* 关闭按钮仅显示纯 ×（呼出键已可自定义，不再固定提示 C1） */
+    lv_obj_t *cl_lbl = zvp_ui_make_label(ui->btn_close_pill, "×", &zvp_font_zh24, ZVP_COLOR_WHITE);
     lv_obj_center(cl_lbl);
 
     /* Bento / 子页主体区 (0, 56, 640, 372) */
@@ -323,6 +325,9 @@ void zvp_ui_build(zvp_ui_t *ui)
 #endif
 #if ZVP_FEAT_PB_FOCUS
     zvp_ui_overlay_pb_focus_build(ui, ui->scr);
+#endif
+#if ZVP_FEAT_RACK_FOCUS
+    zvp_ui_overlay_rack_build(ui, ui->scr);
 #endif
     zvp_ui_overlay_status_build(ui, ui->scr);
 
@@ -401,9 +406,21 @@ void zvp_ui_refresh(zvp_ui_t *ui)
 #elif ZVP_FEAT_FILE_SHARE
         zvp_ui_overlay_lut_badge_refresh(ui, rt);
 #endif
+#if ZVP_FEAT_ZOOM_LEVER
+        if (rt->temp_display_enabled || rt->zoom_focus_hud_until_ms != 0u ||
+            rt->rack_msg_until_ms != 0u || rt->rack_running) {
+            zvp_ui_overlay_status_refresh(ui, rt);
+        }
+#if ZVP_FEAT_RACK_FOCUS
+        if (rt->rack_hud_visible) {
+            zvp_ui_overlay_rack_refresh(ui, rt);
+        }
+#endif
+#else
         if (rt->temp_display_enabled) {
             zvp_ui_overlay_status_refresh(ui, rt);
         }
+#endif
 #if ZVP_FEAT_FOCUS_BRACKET
         if (zvp_fb_is_running(&rt->fb) && k_page_ops[ZVP_PAGE_TOOLS] &&
             k_page_ops[ZVP_PAGE_TOOLS]->refresh) {
@@ -591,7 +608,19 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #else
     bool show_share_ov = false;
 #endif
-    bool show_status = show_temp || show_awbl;
+#if ZVP_FEAT_RACK_FOCUS
+    bool show_rack = (!show_menu && !show_drawer && !pb_open && !show_pose && rt->rack_hud_visible);
+#else
+    bool show_rack = false;
+#endif
+#if ZVP_FEAT_ZOOM_LEVER
+    bool show_zfocus = (!show_menu && !show_drawer && !pb_open &&
+                        (rt->zoom_focus_hud_until_ms != 0u ||
+                         (!show_rack && (rt->rack_running || rt->rack_msg_until_ms != 0u))));
+#else
+    bool show_zfocus = false;
+#endif
+    bool show_status = show_temp || show_awbl || show_zfocus;
 
 #if ZVP_FEAT_ASPECT
     bool show_aspect = zvp_aspect_should_display(&rt->aspect,
@@ -608,7 +637,7 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #endif
 #if ZVP_FEAT_LUT
     bool show_lut_only = (!show_menu && !show_drawer && !pb_open && !show_pal && !show_dial &&
-                          !(rt->badge_hide_mask & ZVP_BADGE_HIDE_LUT) &&
+                          !show_rack && !(rt->badge_hide_mask & ZVP_BADGE_HIDE_LUT) &&
                           rt->lut.active_sel > 0u && rt->lut.active_sel < rt->lut.num_slots);
 #else
     bool show_lut_only = false;
@@ -626,7 +655,7 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 
     bool need_overlay = show_menu || show_drawer || show_mini || show_pal || show_pal_picker ||
                         show_aspect || show_toast || show_pb_focus || show_fb_hud || show_fbrk_hud ||
-                        show_dexp_hud || show_dexp_ghost || show_pose || show_status ||
+                        show_dexp_hud || show_dexp_ghost || show_pose || show_rack || show_status ||
                         show_lut_badge;
     static bool s_was_overlay = false;
 
@@ -638,7 +667,7 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
             if (rt->lvgl.initialized && !ui->built) {
                 if (show_menu || show_drawer || show_mini || show_pal ||
                     show_aspect || show_toast || show_fb_hud || show_fbrk_hud ||
-                    show_dexp_hud || show_dexp_ghost || show_pose || show_status ||
+                    show_dexp_hud || show_dexp_ghost || show_pose || show_rack || show_status ||
                     show_lut_badge) {
                     zvp_ui_build(ui);
 #if ZVP_FEAT_PB_FOCUS
@@ -673,6 +702,9 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #if ZVP_FEAT_PB_FOCUS
                 zvp_ui_overlay_pb_focus_sync(ui, show_pb_focus, pb_x, pb_y, pb_w, pb_h);
 #endif
+#if ZVP_FEAT_RACK_FOCUS
+                zvp_ui_overlay_rack_sync(ui, show_rack);
+#endif
                 zvp_ui_overlay_status_sync(ui, show_status, rt);
 #if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
                 zvp_ui_overlay_lut_badge_sync(ui, show_lut_badge, rt);
@@ -699,6 +731,9 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
             } else {
 #if ZVP_FEAT_PB_FOCUS
                 zvp_ui_overlay_pb_focus_sync(ui, show_pb_focus, pb_x, pb_y, pb_w, pb_h);
+#endif
+#if ZVP_FEAT_RACK_FOCUS
+                zvp_ui_overlay_rack_sync(ui, show_rack);
 #endif
                 zvp_ui_overlay_status_sync(ui, show_status, rt);
 #if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
@@ -728,9 +763,15 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
                                               : (show_dexp_hud ? ZVP_DEXP_HUD_W : ZVP_FBRK_HUD_W),
                                   show_fb_hud ? ZVP_FB_HUD_H
                                               : (show_dexp_hud ? ZVP_DEXP_HUD_H : ZVP_FBRK_HUD_H));
+#if ZVP_FEAT_ZOOM_LEVER
+        zvp_input_set_extra_float(&rt->input, 3u, show_rack,
+                                  ZVP_RACK_HUD_X, ZVP_RACK_HUD_Y,
+                                  ZVP_RACK_HUD_W, ZVP_RACK_HUD_H);
+#else
         zvp_input_set_extra_float(&rt->input, 3u, false,
                                   ZVP_FBRK_HUD_X, ZVP_FBRK_HUD_Y,
                                   ZVP_FBRK_HUD_W, ZVP_FBRK_HUD_H);
+#endif
 #if ZVP_FEAT_POSE_GUIDE
         /* 零浮窗纯净取景态：拍摄界面不占任何触控热区（slots 4..6 全关），同步输入接管标志 */
         zvp_input_set_pose_runtime_flags(&rt->input, show_pose,
@@ -761,9 +802,15 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
         zvp_input_set_extra_float(&rt->input, 2u, false,
                                   ZVP_FB_HUD_X, ZVP_FB_HUD_Y,
                                   ZVP_FB_HUD_W, ZVP_FB_HUD_H);
+#if ZVP_FEAT_ZOOM_LEVER
+        zvp_input_set_extra_float(&rt->input, 3u, show_rack,
+                                  ZVP_RACK_HUD_X, ZVP_RACK_HUD_Y,
+                                  ZVP_RACK_HUD_W, ZVP_RACK_HUD_H);
+#else
         zvp_input_set_extra_float(&rt->input, 3u, false,
                                   ZVP_FBRK_HUD_X, ZVP_FBRK_HUD_Y,
                                   ZVP_FBRK_HUD_W, ZVP_FBRK_HUD_H);
+#endif
 #if ZVP_FEAT_POSE_GUIDE
         zvp_input_set_pose_runtime_flags(&rt->input, false,
                                          rt->pose.cfg.rocker_switch != 0u,
@@ -794,6 +841,9 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #if ZVP_FEAT_PB_FOCUS
             zvp_ui_overlay_pb_focus_sync(ui, false, 0, 0, 0, 0);
 #endif
+#if ZVP_FEAT_RACK_FOCUS
+            zvp_ui_overlay_rack_sync(ui, false);
+#endif
             zvp_ui_overlay_status_sync(ui, false, rt);
 #if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE
             zvp_ui_overlay_lut_badge_sync(ui, false, rt);
@@ -806,6 +856,9 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
         } else {
 #if ZVP_FEAT_PB_FOCUS
             zvp_ui_overlay_pb_focus_sync(ui, false, 0, 0, 0, 0);
+#endif
+#if ZVP_FEAT_RACK_FOCUS
+            zvp_ui_overlay_rack_sync(ui, false);
 #endif
             zvp_ui_overlay_status_sync(ui, false, rt);
 #if ZVP_FEAT_LUT || ZVP_FEAT_FILE_SHARE

@@ -10,6 +10,9 @@
   "stat.media": "{n} berkas ({j} JPG / {a} ARW / {v} MP4)",
 
   "filter.all": "Semua",
+  "filter.double": "Ganda",
+  "filter.live": "Live",
+  "filter.beauty": "Beauty",
   "filter.sd": "Kartu SD",
   "bar.refresh": "Segarkan",
   "bar.selectAll": "Pilih semua",
@@ -49,6 +52,7 @@
   "fs.download": "Unduh",
 
   "cfg.wifi.title": "Mode Wi-Fi, hotspot, dan router",
+  "cfg.autoStart": "Otomatis aktifkan berbagi saat kamera menyala",
   "cfg.wifi.mode": "Mode kerja",
   "cfg.wifi.ap": "5G AP — kamera membuat hotspot sendiri",
   "cfg.wifi.sta": "STA — bergabung ke router yang ada (DHCP)",

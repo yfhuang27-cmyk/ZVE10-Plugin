@@ -98,6 +98,15 @@ function busy(on, txt) {
   $('busy').className = 'busy' + (on ? ' on' : '');
   $('busy-txt').textContent = txt || '';
 }
+function isPhotoKind(k) {
+  return k === 'jpg' || k === 'double' || k === 'live' || k === 'beauty';
+}
+function kindBadge(k) {
+  if (k === 'double') return 'DBL';
+  if (k === 'live') return 'LIVE';
+  if (k === 'beauty') return 'BTY';
+  return k;
+}
 function origUrl(p) { return '/api/file?path=' + enc(p); }
 function dlUrl(p) { return '/api/file?dl=1&path=' + enc(p); }
 function thumbUrl(p, sz, prev) {
@@ -132,7 +141,13 @@ function updateStatline() {
     var bits = [];
     if (s.ssid) bits.push(s.ssid);
     if (s.ip) bits.push(s.ip);
-    bits.push(T('stat.media', { n: s.media_total, j: s.media_jpg, a: s.media_arw, v: s.media_mp4 }));
+    var mtxt = T('stat.media', { n: s.media_total, j: s.media_jpg, a: s.media_arw, v: s.media_mp4 });
+    var ext = [];
+    if (s.media_double) ext.push(s.media_double + ' ' + T('filter.double'));
+    if (s.media_live) ext.push(s.media_live + ' ' + T('filter.live'));
+    if (s.media_beauty) ext.push(s.media_beauty + ' ' + T('filter.beauty'));
+    if (ext.length) mtxt += ' + ' + ext.join(' / ');
+    bits.push(mtxt);
     el.innerHTML = '';
     var b = document.createElement('b');
     b.textContent = s.http_running ? T('stat.online') : T('stat.offline');
@@ -180,7 +195,7 @@ function mkCard(it, eager) {
   div.setAttribute('data-kind', it.kind);
 
   var bd = document.createElement('span');
-  bd.className = 'badge'; bd.textContent = it.kind; div.appendChild(bd);
+  bd.className = 'badge'; bd.textContent = kindBadge(it.kind); div.appendChild(bd);
 
   var ck = document.createElement('div');
   ck.className = 'chk'; ck.textContent = '\u2713';
@@ -290,6 +305,7 @@ function loadMore() {
     (S.dateFlt ? '&date=' + enc(S.dateFlt) : '') + '&_=' + S.gen;
   fetch(url, { cache: 'no-store' }).then(res).then(function (d) {
     setCount('n-all', d.total); setCount('n-jpg', d.jpg); setCount('n-arw', d.arw); setCount('n-mp4', d.mp4);
+    setCount('n-double', d.double); setCount('n-live', d.live); setCount('n-beauty', d.beauty);
     if (S.off === 0) syncDateSel(d.dates, 1);
     S.fltTotal = (d.filtered !== undefined) ? d.filtered : d.total;
     var list = d.items || [];
@@ -363,9 +379,15 @@ function selectedItems() {
   });
 }
 function guessKind(p) {
-  var m = /\.([A-Za-z0-9]+)$/.exec(p || '');
-  var e = m ? m[1].toLowerCase() : '';
-  if (e === 'jpg' || e === 'jpeg') return 'jpg';
+  var low = (p || '').toLowerCase();
+  var m = /\.([a-z0-9]+)$/.exec(low);
+  var e = m ? m[1] : '';
+  if (e === 'jpg' || e === 'jpeg') {
+    if (low.indexOf('/zvp/double/') >= 0) return 'double';
+    if (low.indexOf('/zvp/live/') >= 0) return 'live';
+    if (low.indexOf('/zvp/beauty/') >= 0) return 'beauty';
+    return 'jpg';
+  }
   if (e === 'arw') return 'arw';
   if (e === 'mp4') return 'mp4';
   return 'file';
@@ -412,7 +434,7 @@ function renderFs() {
     var row = document.createElement('div');
     row.className = 'fsrow' + (S.sdSel[it.path] ? ' sel' : '');
     row.setAttribute('data-path', it.path);
-    if (!it.is_dir && (it.kind === 'jpg' || it.kind === 'arw' || it.kind === 'mp4')) {
+    if (!it.is_dir && (isPhotoKind(it.kind) || it.kind === 'arw' || it.kind === 'mp4')) {
       var tw = document.createElement('div'); tw.className = 'fsth-wrap';
       var im = document.createElement('img'); im.className = 'fsth'; im.loading = 'lazy'; im.alt = it.name;
       im.src = thumbUrl(it.path, it.size, 0); tw.appendChild(im);
@@ -421,7 +443,7 @@ function renderFs() {
     } else {
       var ic = document.createElement('div');
       ic.className = 'fsic' + (it.is_dir ? ' dir' : '');
-      ic.textContent = it.is_dir ? 'DIR' : (it.kind === 'file' ? 'FILE' : it.kind);
+      ic.textContent = it.is_dir ? 'DIR' : (it.kind === 'file' ? 'FILE' : kindBadge(it.kind));
       row.appendChild(ic);
     }
     var info = document.createElement('div'); info.className = 'fsinfo';
@@ -436,7 +458,7 @@ function renderFs() {
     } else {
       S.fsFiles.push(it);
       row.onclick = function () {
-        if (it.kind === 'jpg' || it.kind === 'arw' || it.kind === 'mp4') openMod(it);
+        if (isPhotoKind(it.kind) || it.kind === 'arw' || it.kind === 'mp4') openMod(it);
         else togglePick(S.sdSel, it.path);
       };
       var dl = document.createElement('a');
@@ -483,7 +505,7 @@ function showMod() {
   } else {
     vd.pause(); vd.removeAttribute('src'); vd.load(); vd.style.display = 'none';
     im.style.display = 'block';
-    im.onerror = function () { im.onerror = null; if (it.kind === 'jpg') im.src = origUrl(it.path); };
+    im.onerror = function () { im.onerror = null; if (isPhotoKind(it.kind)) im.src = origUrl(it.path); };
     im.src = thumbUrl(it.path, it.size, 1);
   }
 }
@@ -755,7 +777,7 @@ var TXT_KEYS = ['wifi_mode', 'ap_ssid', 'ap_channel', 'sta_ssid', 'http_pin',
 /* The camera reports whether each password is stored, never the password
    itself, so these three are write-only: blank means "keep what is there". */
 var PASS_KEYS = ['ap_pass', 'sta_pass', 'ftp_pass'];
-var CHK_KEYS = ['ftp_enabled', 'ftp_auto_push', 'ftp_include_raw'];
+var CHK_KEYS = ['auto_start', 'ftp_enabled', 'ftp_auto_push', 'ftp_include_raw'];
 function loadCfg() {
   fetch('/api/config', { cache: 'no-store' }).then(res).then(function (c) {
     TXT_KEYS.forEach(function (k) { var el = $(k); if (el && c[k] !== undefined) el.value = c[k]; });

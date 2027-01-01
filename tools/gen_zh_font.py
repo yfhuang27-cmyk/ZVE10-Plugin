@@ -264,6 +264,62 @@ def collect_codepoints(root: str, lang: str = "zh") -> list[int]:
                 cp = ord(ch)
                 if 0x4E00 <= cp <= 0x9FFF:
                     cps.add(cp)
+        elif base in ("page_beauty.c", "page_sound.c", "zvp_portrait_beauty.c", "zvp_live_photo.c"):
+            # 扫描非注释字符串字面量里的简体中文（排除 ZVP_TR 第 2..7 语种参数：先剔除 ZVP_TR 调用内繁/日/泰文本，只保留裸中文）
+            n_t = len(text)
+            idx = 0
+            while idx < n_t:
+                if text[idx:idx + 2] == "//":
+                    nl = text.find("\n", idx)
+                    idx = n_t if nl == -1 else nl + 1
+                    continue
+                if text[idx:idx + 2] == "/*":
+                    end = text.find("*/", idx + 2)
+                    idx = n_t if end == -1 else end + 2
+                    continue
+                if text[idx:idx + 6] == "ZVP_TR" and (idx == 0 or not (text[idx - 1].isalnum() or text[idx - 1] == "_")):
+                    # 跳过整个 ZVP_TR(...)，其第 1 参数已在上面收录
+                    j = idx + 6
+                    while j < n_t and text[j] in " \t\r\n":
+                        j += 1
+                    if j < n_t and text[j] == "(":
+                        k = j + 1
+                        depth = 1
+                        while k < n_t and depth > 0:
+                            if text[k] == '"':
+                                k += 1
+                                while k < n_t:
+                                    if text[k] == "\\":
+                                        k += 2
+                                    elif text[k] == '"':
+                                        k += 1
+                                        break
+                                    else:
+                                        k += 1
+                                continue
+                            if text[k] == "(":
+                                depth += 1
+                            elif text[k] == ")":
+                                depth -= 1
+                            k += 1
+                        idx = k
+                        continue
+                if text[idx] == '"':
+                    idx += 1
+                    while idx < n_t:
+                        if text[idx] == "\\":
+                            idx += 2
+                            continue
+                        if text[idx] == '"':
+                            idx += 1
+                            break
+                        ch = text[idx]
+                        cp = ord(ch)
+                        if (0x4E00 <= cp <= 0x9FFF) or cp in (0x300C, 0x300D, 0xFF08, 0xFF09, 0x00B7, 0x2014):
+                            cps.add(cp)
+                        idx += 1
+                    continue
+                idx += 1
 
     return sorted(cps)
 

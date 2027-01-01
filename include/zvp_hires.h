@@ -94,6 +94,7 @@ typedef enum {
     ZVP_HIRES_MODE_HD_10B_422_100M = 16,
     ZVP_HIRES_MODE_HD_10B_422_150M = 17,
     ZVP_HIRES_MODE_HD_10B_422_200M = 18,
+    ZVP_HIRES_MODE_49K_4K_200M = 19,
     ZVP_HIRES_MODE_COUNT
 } zvp_hires_mode_t;
 
@@ -203,7 +204,8 @@ static inline bool zvp_hires_is_enabled(const zvp_hires_ctx_t *ctx)
 
 static inline bool zvp_hires_is_49k_mode(zvp_hires_mode_t mode)
 {
-    return mode >= ZVP_HIRES_MODE_49K_100M && mode <= ZVP_HIRES_MODE_49K_8B_200M;
+    return (mode >= ZVP_HIRES_MODE_49K_100M && mode <= ZVP_HIRES_MODE_49K_8B_200M) ||
+           mode == ZVP_HIRES_MODE_49K_4K_200M;
 }
 
 static inline bool zvp_hires_is_hd_mode(zvp_hires_mode_t mode)

@@ -23,10 +23,9 @@
 
 ### Dual Built-In Packs & SD Hot-Import
 - Ships card-free with both **Built V2 (default, 56 calibrated presets)** and **Built V1 (classic 56 presets)** covering Sony 12 / Fuji 11 / Ricoh GR 7 / Lumix G9M2 7 / Pentax 5 / Leica M8 / ARRI 10 / Hasselblad X2D & HNCS 3, switchable anytime from the drawer's **SD** list with reboot persistence.
-- Copy custom `.zplook` (`ZPLOOK01` v1/v2) bundles onto your SD card in either folder (first recommended):
+- Copy custom `.zplook` (`ZPLOOK01` v1/v2) bundles onto your SD card in (legacy paths removed):
   ```text
-  /ZVP/
-  /PRIVATE/SONY/PRO/LUT/
+  /ZVP/LUTS/
   ```
   (Bundles pushed to on-camera `/setting/zvp/bundles/` are also discovered automatically.)
 - **Swipe right from the left edge** to open the Filter Drawer -> tap the top-bar category selector -> open the **SD icon** to scan, validate, and hot-load custom packs. Includes 9 real-time tuning sliders (`Drag-to-Peek`, single-axis tap zeroing, and instant reset).

@@ -1313,7 +1313,7 @@ int zvp_bridge_init_opengate_ops(zvp_opengate_platform_ops_t *out_ops)
  * 安全快门焦距探测与对焦包围原生桥接
  * ========================================================================== */
 
-#if ZVP_FEAT_SAFETY_SHUTTER || ZVP_FEAT_FOCUS_BRACKET
+#if ZVP_FEAT_SAFETY_SHUTTER || ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_ZOOM_LEVER
 #if !defined(ZVP_HOST_TEST)
 static bool safety_calc_focal_x10(uint32_t numer, uint32_t denom, uint32_t *out_fx10)
 {
@@ -1539,7 +1539,7 @@ static int safety_read_lens_focal(uint32_t *out_focal_x10, bool *out_has_electro
     return 0;
 #endif
 }
-#endif /* ZVP_FEAT_SAFETY_SHUTTER || ZVP_FEAT_FOCUS_BRACKET */
+#endif /* ZVP_FEAT_SAFETY_SHUTTER || ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_ZOOM_LEVER */
 
 #if ZVP_FEAT_SAFETY_SHUTTER
 int zvp_bridge_init_safety_ops(zvp_safety_platform_ops_t *out_ops)
@@ -1585,6 +1585,78 @@ static int fb_remote_shutter_exec(bool s2_down, bool is_release_edge)
 }
 #endif /* (ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_FILM_BRACKET) && !ZVP_HOST_TEST */
 
+#if ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_ZOOM_LEVER
+bool zvp_bridge_read_lens_focus_state(uint32_t *out_focal_x10,
+                                      bool *out_has_electronic_lens,
+                                      bool *out_focus_mode_valid,
+                                      int32_t *out_focus_mode,
+                                      bool *out_focus_dist_valid,
+                                      int32_t *out_focus_dist,
+                                      bool *out_mf_bar_valid,
+                                      int32_t *out_mf_bar_val)
+{
+    uint32_t fx10 = 0u;
+    bool has_elec = false;
+#if !defined(ZVP_HOST_TEST)
+    (void)safety_read_lens_focal(&fx10, &has_elec);
+#endif
+    if (out_focal_x10) *out_focal_x10 = fx10;
+    if (out_has_electronic_lens) *out_has_electronic_lens = has_elec;
+    if (out_focus_mode_valid) *out_focus_mode_valid = false;
+    if (out_focus_mode) *out_focus_mode = 0;
+    if (out_focus_dist_valid) *out_focus_dist_valid = false;
+    if (out_focus_dist) *out_focus_dist = 0;
+    if (out_mf_bar_valid) *out_mf_bar_valid = false;
+    if (out_mf_bar_val) *out_mf_bar_val = 0;
+
+#if !defined(ZVP_HOST_TEST)
+    int val = 0;
+    if (zvp_hal_model_query_int(ZVP_SONY_MODEL_CAMERA_VIEW, ZVP_SONY_INFO_FOCUS_MODE,
+                                ZVP_SONY_PKEY_FOCUS_MODE_CUR, &val)) {
+        if (out_focus_mode) *out_focus_mode = val;
+        if (out_focus_mode_valid) *out_focus_mode_valid = true;
+    }
+    if (zvp_hal_model_query_int(ZVP_SONY_MODEL_CAMERA_VIEW, ZVP_SONY_INFO_FOCUS_DIST,
+                                ZVP_SONY_PKEY_FOCUS_DIST, &val)) {
+        if (out_focus_dist) *out_focus_dist = val;
+        if (out_focus_dist_valid) *out_focus_dist_valid = true;
+    }
+    if (zvp_hal_model_query_int(ZVP_SONY_MODEL_CAMERA_VIEW, ZVP_SONY_INFO_MF_BAR,
+                                ZVP_SONY_PKEY_MF_BAR, &val)) {
+        if (out_mf_bar_val) *out_mf_bar_val = val;
+        if (out_mf_bar_valid) *out_mf_bar_valid = true;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
+int zvp_bridge_focus_drive_step(bool near_to_far, int drive_speed, int *out_native_rc)
+{
+    if (out_native_rc) {
+        *out_native_rc = 0;
+    }
+#if !defined(ZVP_HOST_TEST)
+    const int dir_val = near_to_far ? 1 : 0;
+    const unsigned long keys[2] = { ZVP_SONY_PKEY_WPH_DRV_VAL, ZVP_SONY_PKEY_WPH_DRV_DIR };
+    const int vals[2] = { drive_speed, dir_val };
+    int native_rc = 0;
+    int rc = zvp_hal_model_exec_ints(true, ZVP_SONY_MODEL_CAMERA_VIEW,
+                                     ZVP_SONY_EXEC_WPH_FOCUS_DRV,
+                                     2u, keys, vals, &native_rc);
+    if (out_native_rc) {
+        *out_native_rc = native_rc;
+    }
+    return rc;
+#else
+    (void)near_to_far;
+    (void)drive_speed;
+    return -ENOSYS;
+#endif
+}
+#endif /* ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_ZOOM_LEVER */
+
 #if ZVP_FEAT_FOCUS_BRACKET
 #if !defined(ZVP_HOST_TEST)
 static int fb_plat_read_lens_info(zvp_fb_lens_info_t *out_info)
@@ -1595,24 +1667,14 @@ static int fb_plat_read_lens_info(zvp_fb_lens_info_t *out_info)
     memset(out_info, 0, sizeof(*out_info));
 
     out_info->in_playback = zvp_hal_is_playback_open();
-    (void)safety_read_lens_focal(&out_info->focal_x10, &out_info->has_electronic_lens);
-
-    int val = 0;
-    if (zvp_hal_model_query_int(ZVP_SONY_MODEL_CAMERA_VIEW, ZVP_SONY_INFO_FOCUS_MODE,
-                                ZVP_SONY_PKEY_FOCUS_MODE_CUR, &val)) {
-        out_info->focus_mode = val;
-        out_info->focus_mode_valid = true;
-    }
-    if (zvp_hal_model_query_int(ZVP_SONY_MODEL_CAMERA_VIEW, ZVP_SONY_INFO_FOCUS_DIST,
-                                ZVP_SONY_PKEY_FOCUS_DIST, &val)) {
-        out_info->focus_dist = val;
-        out_info->focus_dist_valid = true;
-    }
-    if (zvp_hal_model_query_int(ZVP_SONY_MODEL_CAMERA_VIEW, ZVP_SONY_INFO_MF_BAR,
-                                ZVP_SONY_PKEY_MF_BAR, &val)) {
-        out_info->mf_bar_val = val;
-        out_info->mf_bar_valid = true;
-    }
+    (void)zvp_bridge_read_lens_focus_state(&out_info->focal_x10,
+                                           &out_info->has_electronic_lens,
+                                           &out_info->focus_mode_valid,
+                                           &out_info->focus_mode,
+                                           &out_info->focus_dist_valid,
+                                           &out_info->focus_dist,
+                                           &out_info->mf_bar_valid,
+                                           &out_info->mf_bar_val);
     return 0;
 }
 
@@ -1647,12 +1709,8 @@ static int fb_plat_step_focus_start(zvp_fb_focus_method_t method,
     int drive_speed = 3;
     uint8_t rep_cnt = 1u;
     zvp_fb_step_profile(step_size, &drive_speed, &rep_cnt);
-    const unsigned long keys[2] = { ZVP_SONY_PKEY_WPH_DRV_VAL, ZVP_SONY_PKEY_WPH_DRV_DIR };
-    const int vals[2] = { drive_speed, dir_val };
     int native_rc = 0;
-    int rc = zvp_hal_model_exec_ints(true, ZVP_SONY_MODEL_CAMERA_VIEW,
-                                     ZVP_SONY_EXEC_WPH_FOCUS_DRV,
-                                     2u, keys, vals, &native_rc);
+    int rc = zvp_bridge_focus_drive_step(dir == ZVP_FB_DIR_NEAR_TO_FAR, drive_speed, &native_rc);
     if (out_diag_rc) {
         *out_diag_rc = (uint32_t)native_rc;
     }
@@ -1812,6 +1870,21 @@ int zvp_bridge_init_fbracket_ops(zvp_fbrk_platform_ops_t *out_ops)
 #if ZVP_FEAT_DOUBLE_EXP
 #if !defined(ZVP_HOST_TEST)
 extern void zvp_ui_dexp_ghost_detach(void);
+extern int  zvp_hw_list_dexp_jpgs(char (*out_paths)[ZVP_DEXP_PATH_MAX], int max_cnt);
+extern int  zvp_hw_jpg_decode_rgb(const uint8_t *jpg, size_t jpg_len,
+                                  int out_max_w, int out_max_h,
+                                  uint8_t **out_rgb, int *out_w, int *out_h);
+extern int  zvp_hw_jpg_encode_rgb(const uint8_t *rgb, int w, int h, int quality,
+                                  const uint8_t *app1, size_t app1_len,
+                                  uint8_t **out_jpg, size_t *out_len);
+extern int  zvp_hw_jpg_blend_uyvy(const uint8_t *jpg1, size_t len1,
+                                  const uint8_t *jpg2, size_t len2,
+                                  int quality,
+                                  const uint8_t *app1, size_t app1_len,
+                                  int (*blend_fn)(uint8_t *dst_uyvy, const uint8_t *src_uyvy,
+                                                  int w, int h, void *ctx),
+                                  void *ctx,
+                                  uint8_t **out_jpg, size_t *out_len);
 
 static bool dexp_plat_is_focus_bracket_running(void)
 {
@@ -1883,6 +1956,10 @@ int zvp_bridge_init_dexp_ops(zvp_dexp_platform_ops_t *out_ops)
     out_ops->free                     = dexp_plat_free;
     out_ops->scan_jpeg_offsets        = zvp_hal_scan_sd_jpeg_offsets;
     out_ops->before_ghost_free        = zvp_ui_dexp_ghost_detach;
+    out_ops->list_jpgs                = zvp_hw_list_dexp_jpgs;
+    out_ops->hw_decode_jpg_rgb        = zvp_hw_jpg_decode_rgb;
+    out_ops->hw_encode_jpg_rgb        = zvp_hw_jpg_encode_rgb;
+    out_ops->hw_blend_jpg_uyvy        = zvp_hw_jpg_blend_uyvy;
     out_ops->log_msg                  = dexp_plat_log;
 #endif
     return 0;

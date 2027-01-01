@@ -12,7 +12,7 @@ extern "C" {
 /* 滤镜记录模块 (Filter Record / Issue #74)：
  *  - 在 Fsys_Open(mode & 2) 零阻塞捕获 DCIM 照片写盘路径 (.JPG/.JPEG/.ARW/.HIF)；
  *  - 在机内日志输出 `[cap] DSCxxxx.JPG <- slot=N SHORT_NAME ...`；
- *  - 同时在 SD 卡 `A:/ZVP/filter_log.csv` 追加 UTF-8 CSV 映射记录，供电脑读卡直查。 */
+ *  - 同时在 SD 卡 `A:/ZVP/LOGS/FLOG.CSV` 追加 UTF-8 CSV 映射记录，供电脑读卡直查。 */
 
 #define ZVP_FLOG_CFG_PATH       "/setting/zvp/zvp_filter_log.cfg"
 #define ZVP_FLOG_CFG_MAGIC      0x464C4F47u /* "FLOG" */

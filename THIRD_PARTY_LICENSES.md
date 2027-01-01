@@ -133,6 +133,15 @@ freely, subject to the following restrictions:
 
 ---
 
+## `dino2048/ZV-E10-Custom-LUT` (GPLv3)
+
+The initial LUT / filter version of ZVE10-Plugin was ported from `dino2048/ZV-E10-Custom-LUT`. The filter module was subsequently reworked and reimplemented in ZVE10-Plugin. Special thanks to `dino2048` for the foundational Custom LUT work and open-source release.
+
+- Upstream repository: https://github.com/dino2048/ZV-E10-Custom-LUT
+- License: GNU General Public License v3.0 (GPLv3) — https://www.gnu.org/licenses/gpl-3.0.html
+
+---
+
 ## `shenmintao/V-Log-Alchemy` (Apache License 2.0)
 
 11 curated film and camera look profiles (`leica-classic`, `leica-natural`, `red-ipp2-soft`, `red-filmbias`, `red-bleach`, `red-offset`, `red-achromic`, `cineon-2383`, `cineon-3513`, `fuji-acros`, and `nikon-nlog709`) in:

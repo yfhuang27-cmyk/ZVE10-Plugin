@@ -32,6 +32,9 @@
       <button class="chip" id="c-jpg" onclick="Z.setF('jpg',this)"><b>JPG</b><i class="cnt" id="n-jpg"></i></button>
       <button class="chip" id="c-arw" onclick="Z.setF('arw',this)"><b>ARW</b><i class="cnt" id="n-arw"></i></button>
       <button class="chip" id="c-mp4" onclick="Z.setF('mp4',this)"><b>MP4</b><i class="cnt" id="n-mp4"></i></button>
+      <button class="chip" id="c-double" onclick="Z.setF('double',this)"><b data-t="filter.double"></b><i class="cnt" id="n-double"></i></button>
+      <button class="chip" id="c-live" onclick="Z.setF('live',this)"><b data-t="filter.live"></b><i class="cnt" id="n-live"></i></button>
+      <button class="chip" id="c-beauty" onclick="Z.setF('beauty',this)"><b data-t="filter.beauty"></b><i class="cnt" id="n-beauty"></i></button>
       <button class="chip" id="c-sd" onclick="Z.openSdMode(this)"><b data-t="filter.sd"></b></button>
     </div>
     </div>
@@ -73,6 +76,7 @@
 <section id="v-cfg" class="panel">
   <div class="card">
     <h3 data-t="cfg.wifi.title"></h3>
+    <div class="sw"><span data-t="cfg.autoStart"></span><input type="checkbox" id="auto_start"></div>
     <div class="row"><label data-t="cfg.wifi.mode"></label>
       <select id="wifi_mode">
         <option value="0" data-t="cfg.wifi.ap"></option>

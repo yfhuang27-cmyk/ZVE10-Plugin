@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include "zvp_key_remap.h"
 
 #ifndef ZVP_FEAT_LUT
 #define ZVP_FEAT_LUT 1
@@ -71,6 +72,9 @@
 #endif
 #ifndef ZVP_FEAT_REC_LOCK
 #define ZVP_FEAT_REC_LOCK 1
+#endif
+#ifndef ZVP_FEAT_BEAUTY_PROBE
+#define ZVP_FEAT_BEAUTY_PROBE 1
 #endif
 
 #ifdef __cplusplus
@@ -331,8 +335,12 @@ typedef enum zvp_zoom_func {
     ZVP_ZOOM_FUNC_MODE_DIAL      = 25, /* 虚拟模式拨盘（可单独绑定 W / T 或两端同时占用，不占原厂键槽） */
     ZVP_ZOOM_FUNC_POSE_GUIDE     = 26, /* 姿势线稿引导开关/切下一张（纯插件动作，不占原厂键槽） */
     ZVP_ZOOM_FUNC_AWB_LOCK       = 27, /* 手动 AWB 锁定开关（纯插件动作，不占原厂键槽） */
-    ZVP_ZOOM_FUNC_FILE_SHARE     = 28, /* 无线文件共享快捷启停（纯插件动作，不占原厂键槽） */
-    ZVP_ZOOM_FUNC_COUNT          = 29
+    ZVP_ZOOM_FUNC_FALSE_COLOR    = 28, /* False Color on/off, monitor only (plugin action, no stock key slot) */
+    ZVP_ZOOM_FUNC_FOCUS_FAR      = 29, /* 手动对焦·远（纯插件动作，驱动电子对焦往远） */
+    ZVP_ZOOM_FUNC_FOCUS_NEAR     = 30, /* 手动对焦·近（纯插件动作，驱动电子对焦往近） */
+    ZVP_ZOOM_FUNC_RACK_AB        = 31, /* A-B 自动拉焦切换（在 A/B 焦点间平滑驱动对焦） */
+    ZVP_ZOOM_FUNC_FILE_SHARE     = 32, /* 无线文件共享快捷启停（纯插件动作，不占原厂键槽） */
+    ZVP_ZOOM_FUNC_COUNT          = 33
 } zvp_zoom_func_t;
 
 /* 存活虚拟槽位数量：槽 0 = C4 (0x150103A0，机身无物理键)，
@@ -356,6 +364,8 @@ typedef struct zvp_zoom_slot_plan {
     uint8_t  vslot_used;                                   /* bit i = 槽 i 被占用 */
     uint8_t  vslot_still_fid[ZVP_ZOOM_VSLOT_COUNT];
     uint8_t  vslot_movie_fid[ZVP_ZOOM_VSLOT_COUNT];
+    /* 自定义按键/组合键所用原厂功能解析后的重放键码（可分配功能=虚拟槽键码，0=不可用） */
+    uint32_t remap_stock_kc[ZVP_RSF_COUNT];
 } zvp_zoom_slot_plan_t;
 
 /* 按脏位掩码仅还原实际被插件占用改写过的虚拟槽 Backup 值（未改写槽位零写入） */
@@ -378,6 +388,15 @@ int zvp_zoom_sync_slots(const zvp_wifi5g_platform_ops_t *ops,
                         zvp_zoom_before_write_fn before_write_cb,
                         void *cb_user,
                         bool *out_prefs_dirty);
+/* 同时为自定义按键/组合键占用的原厂功能分配虚拟槽并同步 Backup */
+int zvp_zoom_sync_slots_keymap(const zvp_wifi5g_platform_ops_t *ops,
+                               zvp_zoom_func_t w_func,
+                               zvp_zoom_func_t t_func,
+                               const zvp_key_remap_cfg_t *keymap,
+                               zvp_zoom_bk_state_t *bk_state,
+                               zvp_zoom_before_write_fn before_write_cb,
+                               void *cb_user,
+                               bool *out_prefs_dirty);
 
 typedef struct zvp_mode_dial_lever {
     bool down;
@@ -413,7 +432,8 @@ typedef struct zvp_input_state {
     bool zoom_t_is_down;
 
     /* 虚拟模式拨盘输入态（W/T 两侧各自锁存归属，跨上下文变化保持到松开） */
-    bool mode_dial_ready; /* W/T only */
+    bool mode_dial_ready;
+    bool movie_recording;   /* entry 每帧同步的真实录像状态（录制中 W/T 不抢作模式拨盘） */
     bool dial_reverse;
     bool dial_center_enabled;
     bool dial_center_ready;
@@ -483,6 +503,15 @@ typedef struct zvp_input_state {
     volatile uint32_t awb_lock_toggle_seq;
     /* 变焦拨杆快捷启停无线文件共享的原子计数（避免占用已满的 32 位 act_mask） */
     volatile uint32_t share_toggle_seq;
+    volatile uint32_t false_color_toggle_seq; /* same scheme for False Color */
+
+    /* 变焦拨杆手动对焦（纯插件电子对焦步进：W/T 可独立绑定向远/向近与步进档位） */
+    uint8_t           zoom_focus_speed; /* 0=最慢, 1=较慢(默认), 2=标准, 3=更快, 4=极速 */
+    volatile uint32_t zoom_focus_far_req_seq;
+    volatile uint32_t zoom_focus_near_req_seq;
+    volatile uint8_t  zoom_focus_far_held;
+    volatile uint8_t  zoom_focus_near_held;
+    volatile uint32_t zoom_rack_toggle_seq; /* 变焦拨杆一键触发 A<->B 拉焦原子计数 */
 
     /* 零浮窗姿势引导 V2：W/T 无冲突临时顺序切姿 + 调参 15% 淡出触发（零占 act_mask / Backup 槽） */
     bool pose_active;
@@ -499,6 +528,26 @@ typedef struct zvp_input_state {
     volatile uint32_t pose_shutter_s1_seq;
     /* 最近一次拨盘/波轮事件来源：0=顶部拨盘(DIAL_TOP), 1=背部控制波轮(DIAL_WHEEL) */
     volatile uint8_t  last_dial_is_wheel;
+
+    /* 通用按键自定义（独立页「自定义按键」）：配置 + 长短按状态机 + 本次需重放的原厂键码。
+     * remap_replay_keycode 由 zvp_input_process_key 写入，entry 的 dispatch 层读取后
+     * 暂存原始按下包并按目标键码重放 press+release 给原厂回调。
+     * remap_defer_press 表示本次按下被暂扣，dispatch 层需保存该按下包。 */
+    zvp_key_remap_cfg_t   remap_cfg;
+    zvp_key_remap_state_t remap_state;
+    uint32_t              remap_replay_keycode;
+    bool                  remap_defer_press;
+    bool                  remap_replay_use_current; /* 组合键重放：用当前事件而非暂存的 Fn 按下包 */
+    bool                  combo_drop_fn_defer;      /* 组合键已触发：entry 丢弃暂扣的 Fn 按下包 */
+
+    /* 组合键（Fn + 拨杆 W/T、C1、录制键）：Fn 物理按住跟踪 + 各组合键按压周期状态 */
+    bool                  combo_fn_held;
+    bool                  combo_fn_used;
+    uint64_t              combo_fn_press_ms;
+    bool                  combo_key_fired[ZVP_COMBO_COUNT];
+    bool                  combo_key_main_down[ZVP_COMBO_COUNT];
+    bool                  combo_key_aux_down[ZVP_COMBO_COUNT];
+    bool                  mode_dial_open_request;    /* 组合键动作=虚拟模式转盘：请求 UI 线程呼出拨盘 */
 } zvp_input_state_t;
 
 void zvp_input_init(zvp_input_state_t *st, uint32_t c1_keycode);
@@ -524,12 +573,33 @@ void zvp_input_set_safety_hotkey(zvp_input_state_t *st, uint8_t hk);
 void zvp_zoom_build_slot_plan(zvp_zoom_func_t w_func,
                               zvp_zoom_func_t t_func,
                               zvp_zoom_slot_plan_t *out_plan);
+/* 在变焦拨杆用槽基础上，继续为按键自定义/组合键绑定的原厂可分配功能分配虚拟槽 */
+void zvp_zoom_build_slot_plan_keymap(zvp_zoom_func_t w_func,
+                                     zvp_zoom_func_t t_func,
+                                     const zvp_key_remap_cfg_t *keymap,
+                                     zvp_zoom_slot_plan_t *out_plan);
+/* 当前是否还能把该原厂功能绑定到按键（已有槽位/可新占槽/直接物理键） */
+bool zvp_input_keymap_stock_assignable(const zvp_input_state_t *st,
+                                       zvp_remap_stock_func_t func);
 zvp_zoom_func_t zvp_zoom_migrate_v5_func(uint8_t old_v5);
 /* 把已删除的枚举值（虚拟C2=8 / 虚拟C3=9）回退为原厂默认；
  * 其它合法值原样返回。用于读旧 prefs 与输入状态归一。 */
 zvp_zoom_func_t zvp_zoom_migrate_removed_func(zvp_zoom_func_t func);
 /* 该功能是否可在 UI 中选到（排除已删除的 C2/C3 与越界值） */
 bool zvp_zoom_func_selectable(zvp_zoom_func_t func);
+bool zvp_zoom_is_focus_func(zvp_zoom_func_t func);
+uint8_t zvp_input_clamp_zoom_focus_speed(uint8_t speed);
+void zvp_input_set_zoom_focus_speed(zvp_input_state_t *st, uint8_t speed);
+int zvp_zoom_focus_drive_speed_for_preset(uint8_t speed);
+uint32_t zvp_zoom_focus_step_gap_ms(uint8_t speed);
+uint32_t zvp_rack_step_gap_ms(uint8_t speed);
+/* A-B Rack Focus 纯逻辑步进评估：返回 1=已到位, 0=需步进(*out_dir=1远/2近), -1=参数无效 */
+int zvp_rack_eval_step(int32_t target_fd,
+                       int32_t cur_fd,
+                       int32_t start_fd,
+                       uint8_t base_speed,
+                       uint8_t *out_dir,
+                       int *out_drv_spd);
 bool zvp_input_is_zoom_keycode(uint32_t keycode);
 uint32_t zvp_zoom_func_target_keycode(const zvp_input_state_t *st, bool is_w);
 typedef enum {
@@ -543,6 +613,7 @@ typedef enum {
 } zvp_label_lang_t;
 
 const char *zvp_zoom_func_label(zvp_zoom_func_t func, zvp_label_lang_t lang);
+const char *zvp_zoom_focus_speed_label(uint8_t speed, zvp_label_lang_t lang);
 void zvp_input_set_auto_flip(zvp_input_state_t *st, bool enable);
 void zvp_input_update_flip(zvp_input_state_t *st, bool is_flipped);
 bool zvp_input_is_ui_rotated_180(const zvp_input_state_t *st);

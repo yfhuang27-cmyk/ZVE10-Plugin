@@ -22,7 +22,7 @@
 #if ZVP_FEAT_FILM_BRACKET
 #include "zvp_film_bracket.h"
 #endif
-#if ZVP_FEAT_DOUBLE_EXP
+#if ZVP_NEED_IMG_CODEC
 #include "zvp_double_exp.h"
 #endif
 #if ZVP_FEAT_POSE_GUIDE
@@ -39,6 +39,9 @@
 #endif
 #if ZVP_FEAT_VIDEO_META
 #include "zvp_video_meta.h"
+#endif
+#if ZVP_FEAT_LIVE_PHOTO
+#include "zvp_live_photo.h"
 #endif
 #if ZVP_FEAT_FILTER_LOG
 #include "zvp_filter_log.h"
@@ -130,6 +133,24 @@ int zvp_bridge_init_safety_ops(zvp_safety_platform_ops_t *out_ops);
 #endif
 #if ZVP_FEAT_FOCUS_BRACKET
 int zvp_bridge_init_fb_ops(zvp_fb_platform_ops_t *out_ops);
+#endif
+#if ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_ZOOM_LEVER
+bool zvp_bridge_read_lens_focus_state(uint32_t *out_focal_x10,
+                                      bool *out_has_electronic_lens,
+                                      bool *out_focus_mode_valid,
+                                      int32_t *out_focus_mode,
+                                      bool *out_focus_dist_valid,
+                                      int32_t *out_focus_dist,
+                                      bool *out_mf_bar_valid,
+                                      int32_t *out_mf_bar_val);
+int zvp_bridge_focus_drive_step(bool near_to_far, int drive_speed, int *out_native_rc);
+#endif
+#if ZVP_FEAT_ZOOM_LEVER
+typedef struct zvp_runtime zvp_runtime_t;
+void zvp_rack_set_point(zvp_runtime_t *rt, bool is_b);
+void zvp_rack_trigger_pull(zvp_runtime_t *rt, uint8_t target);
+void zvp_rack_stop(zvp_runtime_t *rt, uint8_t reason_state);
+void zvp_rack_cycle_speed(zvp_runtime_t *rt);
 #endif
 #if ZVP_FEAT_FILM_BRACKET
 int zvp_bridge_init_fbracket_ops(zvp_fbrk_platform_ops_t *out_ops);
@@ -282,6 +303,12 @@ void zvp_lvgl_port_push_key(zvp_lvgl_port_t *port, uint32_t lv_key);
 #define ZVP_DEXP_HUD_Y     14
 #define ZVP_DEXP_HUD_W     400
 #define ZVP_DEXP_HUD_H     42
+
+/* A-B 自动拉焦拍摄浮窗（紧凑底部触控条，避让 y=428..479 原厂参数栏，共用 extra_floats[3] 热区） */
+#define ZVP_RACK_HUD_X     100
+#define ZVP_RACK_HUD_Y     336
+#define ZVP_RACK_HUD_W     440
+#define ZVP_RACK_HUD_H     86
 
 /* 姿势引导主拍摄界面上下双浮窗栏（避让 y=428..479 原厂底栏，中间 y=46..381 透传取景触控） */
 #define ZVP_POSE_TOP_BAR_X 0
@@ -515,6 +542,9 @@ typedef struct zvp_runtime {
 #if ZVP_FEAT_VIDEO_META
     zvp_video_meta_ctx_t video_meta;
 #endif
+#if ZVP_FEAT_LIVE_PHOTO
+    zvp_live_photo_ctx_t live_photo;
+#endif
 #if ZVP_FEAT_FILTER_LOG
     zvp_filter_log_ctx_t flog;
 #endif
@@ -537,8 +567,16 @@ typedef struct zvp_runtime {
 #endif
 #if ZVP_FEAT_COLOR_CAL
     zvp_color_cal_ctx_t color_cal;
+    uint32_t           handled_false_color_seq;
     bool                cal_resume_pending;
     char                cal_resume_reason[24];
+    volatile bool       vdf_yuv_ready;
+    volatile bool       vdf_yuv_ever_seen;
+    volatile bool       cal_rearm_pending;
+    bool                cal_boot_lv_done;
+    uint8_t             cal_resume_retries;
+    uint64_t            cal_resume_wait_since_ms;
+    uint64_t            cal_resume_next_ms;
 #endif
 #if ZVP_FEAT_PALETTE
     zvp_palette_ctx_t palette;
@@ -626,6 +664,55 @@ typedef struct zvp_runtime {
     int32_t  mode_dial_leave_from; /* 离开 iAuto 提交时 getter 的读数（iAuto 下为 6） */
     uint8_t  mode_dial_leave_tries;/* 离开 iAuto 后已调用 setter 的次数 */
     uint8_t  mode_dial_leave_category; /* 原厂提交所属的拍摄类别 */
+    /* 变焦拨杆手动对焦驱动状态（仅 worker/UI 主线程读写） */
+    uint32_t handled_zoom_focus_far_seq;
+    uint32_t handled_zoom_focus_near_seq;
+    uint64_t zoom_focus_last_drive_ms;
+    uint8_t  zoom_focus_pending_dir; /* 0=无, 1=向远, 2=向近 */
+    bool     zoom_focus_warned_hold;
+    uint64_t zoom_focus_hud_until_ms;
+    int32_t  zoom_focus_hud_dist;
+    bool     zoom_focus_hud_dist_valid;
+    uint8_t  zoom_focus_hud_state; /* 0=off, 1=far, 2=near, 3=warn_af, 4=warn_nolens, 5=err */
+    int      zoom_focus_hud_err;
+    bool     zoom_focus_post_pending;
+    uint32_t zoom_focus_hold_steps;
+    int32_t  zoom_focus_hold_start_fd;
+    uint64_t zoom_focus_last_hud_sync_ms;
+    /* A-B 可编程自动拉焦状态（仅 worker/UI 主线程读写） */
+    bool     rack_hud_visible;
+    bool     rack_a_valid;
+    bool     rack_b_valid;
+    int32_t  rack_a_fd;
+    int32_t  rack_b_fd;
+    int32_t  rack_a_mb;
+    int32_t  rack_b_mb;
+    bool     rack_running;
+    uint8_t  rack_target;      /* 0=无, 1=拉向 A, 2=拉向 B */
+    uint8_t  rack_last_target; /* 最近一次拉焦的目标（用于一键 A<->B 切换） */
+    uint8_t  rack_last_dir;    /* 0=无, 1=向远, 2=向近 */
+    uint8_t  rack_speed;       /* 0..4 (Slowest..Fastest) */
+    uint8_t  rack_state;       /* 0=idle, 1=running, 2=done, 3=set_mf, 4=no_lens, 5=stall, 6=err, 7=need_ab */
+    int      rack_err;
+    uint8_t  rack_stall_cnt;
+    uint32_t rack_steps;
+    uint32_t rack_handled_toggle_seq;
+    int32_t  rack_start_fd;
+    int32_t  rack_last_fd;
+    int32_t  rack_last_mb;
+    int32_t  rack_live_fd;
+    int32_t  rack_live_fm;
+    int32_t  rack_live_mb;
+    bool     rack_live_elec;
+    bool     rack_live_fm_valid;
+    bool     rack_live_fd_valid;
+    bool     rack_live_mb_valid;
+    bool     rack_post_pending;
+    uint64_t rack_start_ms;
+    uint64_t rack_last_move_ms;
+    uint64_t rack_last_drive_ms;
+    uint64_t rack_last_poll_ms;
+    uint64_t rack_msg_until_ms;
 #endif
     zvp_zoom_bk_state_t zoom_bk;
     zvp_native_bridge_t bridge;

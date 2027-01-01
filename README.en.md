@@ -38,8 +38,10 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
 | **Image** | **4.9K Oversampling & OpenGate 3:2** | ✅ | 4.9K oversampling (1080p `8/10-bit 4:2:2`, 4K 150M) & **3:2 OpenGate** (LCD desqueeze, dual-layer DAR, `10s` fuse), RAM-only (`10-bit` uses 8-bit content in a 10-bit container) |
 | **Image** | **RAW External Rec (HD / 3:2 · USB)** | ✅ | HD & 3:2 OpenGate `cRAW` / uncompressed 12-bit `RAW` at `30fps` zero-drop, USB PC Remote only (SD disabled); `ZVP-Tool.exe` syncs bidirectionally & unpacks CinemaDNG + `.WAV` (`SSD`/`4.9K 30` WIP) |
 | **Image** | **Safety Shutter** | ✅ | Automatic minimum still shutter speed floor scaled by real-time equivalent focal length (isolated from movie mode) |
+| **Image** | **Portrait Beauty** | ✅ | Independent toggles for pre-shot FC skin-softening presets & post-shot auto retouch; slider tuning and retouch workbench with hardware JPEG output to `ZVP/BEAUTY/` (originals kept) |
 | **Image** | **Recording Auto-Lock (AWB/AE)** | ✅ | 4-mode toggle (`Off / AWB / AE / AWB+AE`) locking AWB & AE while recording with auto-release on stop, top-right `AWB-L` indicator, and manual zoom-lever AWB Lock toggle (native model API, zero NVRAM writes) |
-| **Tools** | **Focus / Film Bracket & Double Exposure** | ✅ | Automated multi-step focus bracketing, 2/3-shot RAM film bracketing, and in-camera Double Exposure with ghost preview & EXIF |
+| **Tools** | **Focus / Film Bracket & Double Exposure** | ✅ | Automated multi-step focus bracketing, 2/3-shot RAM film bracketing, and in-camera Double Exposure with ghost preview, EXIF & result gallery |
+| **Tools** | **Live Photo (Motion Photo)** | ✅ | Auto-stops at `1.5s / 2.0s / 3.0s / 5.0s` and switches to stock HD to pack Motion Photos into `ZVP/LIVE/`; keeps source clips playable in-camera with static cover preview |
 | **Tools** | **Custom Shutter Sound & File Share** | ✅ | Left: built-in sounds + SD `.WAV` import & top-left switcher widget; Right: wireless File Share (HTTP album with `All/JPG/ARW/MP4`, native Sony `THMBNL` MP4 cover thumbnails, **SD card root browser**, isolated selection, **dual-buffer async read-ahead** for HTTP/FTP, plus FTP auto-push & 5GHz AP/STA) |
 | **Control** | **Mode Dial / Lever / Skip S&Q / Touch** | ✅ | 25 zoom-lever actions (incl. manual AWB Lock), Virtual Mode Dial (P/A/S/M & PP), **Skip S&Q Mode (direct Still/Movie toggle without stopping Timecode)**, edge-swipe toggles, and native MENU/Fn/Playback touch |
 | **System** | **Auto Flip / 5GHz Wi-Fi / Temp Overlay / Reset** | ✅ | 180° flip-screen adaptation, on-demand China-standard 5GHz Wi-Fi (armed without NVRAM writes until Wi-Fi starts), full-width temp overlay, and two-tap Safe Reset |
@@ -116,6 +118,10 @@ If this project helps your research in Sony camera reverse engineering or cross-
 | WeChat Pay | Alipay |
 | :---: | :---: |
 | <img src="docs/assets/sponsor-wechat.jpg" width="220" alt="WeChat Sponsor"> | <img src="docs/assets/sponsor-alipay.jpg" width="220" alt="Alipay Sponsor"> |
+
+You can also directly sponsor an **AI Subscription (ChatGPT / Gemini) redemption code or gift card** (send codes, activation links, or gift cards to the email below):
+
+- **Receiving Email**: 📮 [nolan262825@gmail.com](mailto:nolan262825@gmail.com)
 
 ---
 

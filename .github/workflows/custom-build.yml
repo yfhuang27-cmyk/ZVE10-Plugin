@@ -109,6 +109,26 @@ on:
         description: "[影像] HD / 3:2 OpenGate 硬件 cRAW 与无压 12-bit RAW USB 外录 (仅限 USB 电脑遥控，禁用 SD 卡)"
         type: boolean
         default: false
+      feat_beauty_probe:
+        description: "[影像] 人像美颜 (FC 拍前美肤预设 + 拍后修图工作台)"
+        type: boolean
+        default: false
+      feat_live_photo:
+        description: "[工具] 实况照片封装 (HD 自动停录 + 静态封面预览)"
+        type: boolean
+        default: false
+      feat_rack_focus:
+        description: "[工具] A-B 自动拉焦浮窗与工具页入口 (依赖变焦拨杆)"
+        type: boolean
+        default: false
+      enable_raw14_patch:
+        description: "[影像] RAW 位深运行期补丁 (12/14-bit)"
+        type: boolean
+        default: false
+      enable_awb_patch:
+        description: "[影像] 白平衡优化运行期补丁 (AWB 氛围/白色优先)"
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -160,6 +180,11 @@ jobs:
           F_FILTER_LOG: ${{ inputs.feat_filter_log }}
           F_REC_LOCK: ${{ inputs.feat_rec_lock }}
           F_CRAW: ${{ inputs.feat_craw }}
+          F_BEAUTY_PROBE: ${{ inputs.feat_beauty_probe }}
+          F_LIVE_PHOTO: ${{ inputs.feat_live_photo }}
+          F_RACK_FOCUS: ${{ inputs.feat_rack_focus }}
+          E_RAW14: ${{ inputs.enable_raw14_patch }}
+          E_AWB: ${{ inputs.enable_awb_patch }}
         run: |
           to_onoff() { [ "$1" = "true" ] && echo "ON" || echo "OFF"; }
 
@@ -202,6 +227,11 @@ jobs:
           -DZVP_FEAT_FILTER_LOG=$(to_onoff "$F_FILTER_LOG")
           -DZVP_FEAT_REC_LOCK=$(to_onoff "$F_REC_LOCK")
           -DZVP_FEAT_CRAW=$(to_onoff "$F_CRAW")
+          -DZVP_FEAT_BEAUTY_PROBE=$(to_onoff "$F_BEAUTY_PROBE")
+          -DZVP_FEAT_LIVE_PHOTO=$(to_onoff "$F_LIVE_PHOTO")
+          -DZVP_FEAT_RACK_FOCUS=$(to_onoff "$F_RACK_FOCUS")
+          -DZVP_ENABLE_RAW14_PATCH=$(to_onoff "$E_RAW14")
+          -DZVP_ENABLE_AWB_PATCH=$(to_onoff "$E_AWB")
           EOF
           )"
             FEAT_ARGS="$(echo "$FEAT_ARGS" | tr '\n' ' ')"

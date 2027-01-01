@@ -108,6 +108,8 @@ void zvp_sound_reset(zvp_sound_mgr_t *mgr);
 /* 休眠/暖启动/电源开关复位唤醒后，清理失效 adf 缓存并可选重新准备当前音效 */
 void zvp_sound_invalidate_for_resume(zvp_sound_mgr_t *mgr, bool reprepare, const char *reason);
 void zvp_sound_hook_reset(void);
+/* 唤醒期同步 hook 状态：清除瞬态标志，同时按存活 adfTable 条目保留 g_zvp_adf_mask 以确保 0x0204 解除静音有效 */
+void zvp_sound_hook_sync_resume(uint32_t alive_adf_mask);
 uint32_t zvp_sound_hook_get_resume_seq(void);
 uint32_t zvp_sound_hook_take_resume_reasons(void);
 bool zvp_sound_hook_unregist_adf(uint8_t adf_id);
@@ -118,7 +120,8 @@ bool zvp_sound_hook_unregist_adf(uint8_t adf_id);
 #define ZVP_OSAL_NOTIFY_FLAG_EXPOSURE 0x0000F000u
 
 #define ZVP_SHUTTER_BURST_MIN_GAP_MS       45u
-#define ZVP_SHUTTER_FIRST_EXP_SUPPRESS_MS  75u
+/* S2 全按抢先发声后，核销首张 0x1001 曝光通知的超时窗口（覆盖暗光/AF 100-500ms 快门延迟，Issue #131） */
+#define ZVP_SHUTTER_FIRST_EXP_SUPPRESS_MS  600u
 
 typedef struct {
     uint16_t cmd;
@@ -136,6 +139,7 @@ typedef struct {
     uint32_t last_member;
     uint32_t last_ordinal;
     bool     has_last_pkt;
+    bool     awaiting_first_exp;
     uint32_t key_trig_count;
     uint32_t exp_trig_count;
     uint32_t exp_dup_count;

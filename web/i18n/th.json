@@ -10,6 +10,9 @@
   "stat.media": "{n} ไฟล์ ({j} JPG / {a} ARW / {v} MP4)",
 
   "filter.all": "ทั้งหมด",
+  "filter.double": "ภาพซ้อน",
+  "filter.live": "Live",
+  "filter.beauty": "หน้าสวย",
   "filter.sd": "การ์ด SD",
   "bar.refresh": "รีเฟรช",
   "bar.selectAll": "เลือกทั้งหมด",
@@ -49,6 +52,7 @@
   "fs.download": "ดาวน์โหลด",
 
   "cfg.wifi.title": "โหมด Wi-Fi ฮอตสปอตและเราเตอร์",
+  "cfg.autoStart": "เปิดแชร์ไฟล์อัตโนมัติเมื่อเปิดกล้อง",
   "cfg.wifi.mode": "โหมดทำงาน",
   "cfg.wifi.ap": "5G AP — กล้องปล่อยฮอตสปอตเอง",
   "cfg.wifi.sta": "STA — เข้าเราเตอร์ที่มีอยู่ (DHCP)",
