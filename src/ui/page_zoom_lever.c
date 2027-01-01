@@ -30,6 +30,11 @@ typedef enum {
     ZVP_CTRL_ROW_ZOOM_W = 0,
     ZVP_CTRL_ROW_ZOOM_T,
     ZVP_CTRL_ROW_DIAL_DIR,
+    ZVP_CTRL_ROW_DIAL_CENTER,
+    ZVP_CTRL_ROW_C1,
+    ZVP_CTRL_ROW_FN_LONG,
+    ZVP_CTRL_ROW_SKIP_SQ,
+    ZVP_CTRL_ROW_DEL_KEY,
 } zvp_ctrl_row_kind_t;
 
 typedef struct zvp_ctrl_ui_ctx {
@@ -80,27 +85,28 @@ typedef struct zvp_ctrl_ui_ctx {
     lv_obj_t *lbl_skip_sq_badge;
     lv_obj_t *lbl_skip_sq_desc;
 
-    /* 二级子页：变焦拨杆与转盘设置 */
+    /* 二级子页：变焦拨杆与快捷键（2 列 × 4 行，找回全部经典快捷键） */
     lv_obj_t           *sub_lever;
     lv_obj_t           *btn_lever_back;
     lv_obj_t           *lbl_lever_hint;
-    lv_obj_t           *row_btns[3];
-    lv_obj_t           *row_vals[3];
-    zvp_ctrl_row_kind_t row_kinds[3];
+    lv_obj_t           *row_btns[8];
+    lv_obj_t           *row_vals[8];
+    zvp_ctrl_row_kind_t row_kinds[8];
     int                 row_cnt;
 
 #if ZVP_FEAT_ZOOM_LEVER
-    /* 三级子页：变焦拨杆功能选择器 */
+    /* 三级子页：多功能选择器（W/T 拨杆、Fn 长按、模式键 S&Q、DEL 删除键） */
     lv_obj_t *sub_picker;
     lv_obj_t *btn_pk_back;
     lv_obj_t *lbl_pk_title;
     lv_obj_t *lbl_pk_info;
+    lv_obj_t *pk_grid;
     lv_obj_t *btn_pk_focus_speed;
     lv_obj_t *lbl_pk_focus_speed;
     lv_obj_t *pk_btns[ZVP_ZOOM_FUNC_COUNT];
     uint8_t   pk_order[ZVP_ZOOM_FUNC_COUNT];
     uint8_t   pk_order_cnt;
-    uint8_t   pk_target; /* 0: W 端, 1: T 端 */
+    uint8_t   pk_target; /* 0: W 端, 1: T 端, 2: Fn 长按, 3: 模式键 S&Q, 4: DEL 删除键 */
 #endif
 } zvp_ctrl_ui_ctx_t;
 
@@ -139,7 +145,48 @@ static const char *zoom_focus_speed_ui_label(uint8_t speed)
 {
     return zvp_zoom_focus_speed_label(speed, ZVP_TR(ZVP_LABEL_ZH, ZVP_LABEL_EN, ZVP_LABEL_VI, ZVP_LABEL_JA, ZVP_LABEL_TH, ZVP_LABEL_ID, ZVP_LABEL_TW));
 }
+static void picker_rebuild_for_target(uint8_t target);
 #endif
+
+static const char *fn_long_ui_label(zvp_fn_long_mode_t m)
+{
+    switch (m) {
+    case ZVP_FN_LONG_LUT:        return ZVP_TR("滤镜抽屉", "Filters", "Bộ lọc", "フィルタ", "ฟิลเตอร์", "Filter", "濾鏡抽屜");
+    case ZVP_FN_LONG_PALETTE:    return ZVP_TR("调色盘", "Color Pad", "Bảng màu", "パレット", "พาเลตต์", "Palet", "調色盤");
+    case ZVP_FN_LONG_FILE_SHARE: return ZVP_TR("文件共享", "File Share", "Chia sẻ Wi-Fi", "ファイル共有", "แชร์ไฟล์", "Berbagi File", "檔案共享");
+    case ZVP_FN_LONG_POSE_GUIDE: return ZVP_TR("姿势引导", "Pose Guide", "Dáng", "ポーズ", "ท่าโพส", "Pose", "姿勢引導");
+    case ZVP_FN_LONG_SAFETY:     return ZVP_TR("安全快门", "Safety Shutter", "Chớp an toàn", "安全シャッター", "ชัตเตอร์ปลอดภัย", "Rana Aman", "安全快門");
+    case ZVP_FN_LONG_AWB_LOCK:   return ZVP_TR("AWB 锁定", "AWB Lock", "Khóa AWB", "AWBロック", "ล็อก AWB", "Kunci AWB", "AWB 鎖定");
+    default:                     return ZVP_TR("原厂 Fn", "Stock Fn", "Fn gốc", "純正 Fn", "Fn เดิม", "Fn Asli", "原廠 Fn");
+    }
+}
+
+static const char *sq_action_ui_label(zvp_sq_action_t a)
+{
+    switch (a) {
+    case ZVP_SQ_ACTION_SKIP:       return ZVP_TR("跳过 S&Q (拍↔录)", "Skip S&Q (S↔M)", "Bỏ S&Q", "S&Qスキップ", "ข้าม S&Q", "Lewati S&Q", "跳過 S&Q");
+    case ZVP_SQ_ACTION_FILE_SHARE: return ZVP_TR("长按 -> 文件共享", "Hold -> File Share", "Giữ -> Chia sẻ", "長押 -> 共有", "ค้าง -> แชร์ไฟล์", "Tahan -> Share", "長按 -> 檔案共享");
+    case ZVP_SQ_ACTION_LUT_DRAWER: return ZVP_TR("长按 -> 滤镜抽屉", "Hold -> Filters", "Giữ -> Bộ lọc", "長押 -> フィルタ", "ค้าง -> ฟิลเตอร์", "Tahan -> Filter", "長按 -> 濾鏡抽屜");
+    case ZVP_SQ_ACTION_PALETTE:    return ZVP_TR("长按 -> 调色盘", "Hold -> Color Pad", "Giữ -> Bảng màu", "長押 -> パレット", "ค้าง -> พาเลตต์", "Tahan -> Palet", "長按 -> 調色盤");
+    case ZVP_SQ_ACTION_POSE_GUIDE: return ZVP_TR("长按 -> 姿势引导", "Hold -> Pose Guide", "Giữ -> Dáng", "長押 -> ポーズ", "ค้าง -> ท่าโพส", "Tahan -> Pose", "長按 -> 姿勢引導");
+    case ZVP_SQ_ACTION_SAFETY:     return ZVP_TR("长按 -> 安全快门", "Hold -> Safety", "Giữ -> An toàn", "長押 -> 安全", "ค้าง -> ปลอดภัย", "Tahan -> Aman", "長按 -> 安全快門");
+    case ZVP_SQ_ACTION_AWB_LOCK:   return ZVP_TR("长按 -> AWB锁定", "Hold -> AWB Lock", "Giữ -> AWB", "長押 -> AWB", "ค้าง -> AWB", "Tahan -> AWB", "長按 -> AWB鎖定");
+    default:                       return ZVP_TR("原厂三档 (含S&Q)", "Stock 3-Way (S&Q)", "Gốc 3 chế độ", "純正3モード", "3 โหมดเดิม", "3-Mode Asli", "原廠三檔");
+    }
+}
+
+static const char *del_action_ui_label(zvp_sq_action_t a)
+{
+    switch (a) {
+    case ZVP_SQ_ACTION_FILE_SHARE: return ZVP_TR("短按 -> 文件共享", "Tap -> File Share", "Nhấn -> Chia sẻ", "短押 -> 共有", "กด -> แชร์ไฟล์", "Tekan -> Share", "短按 -> 檔案共享");
+    case ZVP_SQ_ACTION_LUT_DRAWER: return ZVP_TR("短按 -> 滤镜抽屉", "Tap -> Filters", "Nhấn -> Bộ lọc", "短押 -> フィルタ", "กด -> ฟิลเตอร์", "Tekan -> Filter", "短按 -> 濾鏡抽屜");
+    case ZVP_SQ_ACTION_PALETTE:    return ZVP_TR("短按 -> 调色盘", "Tap -> Color Pad", "Nhấn -> Bảng màu", "短押 -> パレット", "กด -> พาเลตต์", "Tekan -> Palet", "短按 -> 調色盤");
+    case ZVP_SQ_ACTION_POSE_GUIDE: return ZVP_TR("短按 -> 姿势引导", "Tap -> Pose Guide", "Nhấn -> Dáng", "短押 -> ポーズ", "กด -> ท่าโพส", "Tekan -> Pose", "短按 -> 姿勢引導");
+    case ZVP_SQ_ACTION_SAFETY:     return ZVP_TR("短按 -> 安全快门", "Tap -> Safety", "Nhấn -> An toàn", "短押 -> 安全", "กด -> ปลอดภัย", "Tekan -> Aman", "短按 -> 安全快門");
+    case ZVP_SQ_ACTION_AWB_LOCK:   return ZVP_TR("短按 -> AWB锁定", "Tap -> AWB Lock", "Nhấn -> AWB", "短押 -> AWB", "กด -> AWB", "Tekan -> AWB", "短按 -> AWB鎖定");
+    default:                       return ZVP_TR("原厂默认", "Stock Default", "Mặc định gốc", "純正標準", "ค่าเดิมกล้อง", "Bawaan Asli", "原廠預設");
+    }
+}
 
 /* ---- 子页切换 ---- */
 static void ctrl_return_home(zvp_ui_t *ui, lv_obj_t *focus_target)
@@ -206,24 +253,44 @@ static void ctrl_enter_picker(zvp_ui_t *ui, uint8_t target)
     if (s_ctrl.sub_picker) lv_obj_clear_flag(s_ctrl.sub_picker, LV_OBJ_FLAG_HIDDEN);
 
     if (s_ctrl.lbl_pk_title) {
-        zvp_ui_set_label_if_changed(
-            s_ctrl.lbl_pk_title,
-            (target == 0u)
-                ? ZVP_TR("变焦拨杆 W 端", "Zoom Lever W", "Cần zoom W", "ズームレバー W側", "ก้านซูมฝั่ง W", "Tuas Zoom W", "變焦撥杆 W 端")
-                : ZVP_TR("变焦拨杆 T 端", "Zoom Lever T", "Cần zoom T", "ズームレバー T側", "ก้านซูมฝั่ง T", "Tuas Zoom T", "變焦撥杆 T 端"));
+        const char *ttl = (target == 0u) ? ZVP_TR("变焦拨杆 W 端", "Zoom Lever W", "Cần zoom W", "ズームレバー W側", "ก้านซูมฝั่ง W", "Tuas Zoom W", "變焦撥杆 W 端")
+                        : (target == 1u) ? ZVP_TR("变焦拨杆 T 端", "Zoom Lever T", "Cần zoom T", "ズームレバー T側", "ก้านซูมฝั่ง T", "Tuas Zoom T", "變焦撥杆 T 端")
+                        : (target == 2u) ? ZVP_TR("Fn 键长按自定义", "Fn Long Press", "Giữ phím Fn", "Fn 長押し割当", "กด Fn ค้าง", "Tahan Tombol Fn", "Fn 鍵長按自訂")
+                        : (target == 3u) ? ZVP_TR("模式键 / S&Q 自定义", "Mode / S&Q Key", "Phím Mode / S&Q", "モード/S&Q 割当", "ปุ่ม Mode / S&Q", "Tombol Mode / S&Q", "模式鍵 / S&Q 自訂")
+                                         : ZVP_TR("删除键 (DEL) 自定义", "Delete (DEL) Key", "Phím Xóa (DEL)", "削除キー (DEL)", "ปุ่มลบ (DEL)", "Tombol Hapus (DEL)", "刪除鍵 (DEL) 自訂");
+        zvp_ui_set_label_if_changed(s_ctrl.lbl_pk_title, ttl);
+    }
+
+    picker_rebuild_for_target(target);
+    if (s_ctrl.btn_pk_focus_speed) {
+        zvp_ui_set_hidden_if_changed(s_ctrl.btn_pk_focus_speed, target >= 2u);
+    }
+    if (s_ctrl.pk_grid) {
+        lv_obj_set_size(s_ctrl.pk_grid, 608, (target >= 2u) ? 330 : 284);
     }
 
     zvp_ui_shell_set_submode(ui, true);
     zvp_ui_refresh(ui);
 
     zvp_runtime_t *rt = zvp_runtime_get();
-    zvp_zoom_func_t cur_f = ZVP_ZOOM_FUNC_STOCK;
+    uint32_t fidx = 0u;
     if (rt) {
-        cur_f = (target == 0u) ? rt->input.zoom_w_func : rt->input.zoom_t_func;
+        if (target == 0u) {
+            fidx = zoom_func_visible(rt->input.zoom_w_func) ? (uint32_t)rt->input.zoom_w_func : 0u;
+        } else if (target == 1u) {
+            fidx = zoom_func_visible(rt->input.zoom_t_func) ? (uint32_t)rt->input.zoom_t_func : 0u;
+        } else if (target == 2u) {
+            fidx = (uint32_t)rt->input.fn_long_mode;
+        } else if (target == 3u) {
+            fidx = (uint32_t)rt->input.sq_action;
+        } else {
+            fidx = (uint32_t)rt->input.del_action;
+        }
     }
-    uint32_t fidx = zoom_func_visible(cur_f) ? (uint32_t)cur_f : 0u;
-    if (s_ctrl.pk_btns[fidx]) {
+    if (fidx < ZVP_ZOOM_FUNC_COUNT && s_ctrl.pk_btns[fidx]) {
         zvp_ui_set_focus_obj(ui, s_ctrl.pk_btns[fidx]);
+    } else if (s_ctrl.pk_order_cnt > 0u && s_ctrl.pk_btns[s_ctrl.pk_order[0]]) {
+        zvp_ui_set_focus_obj(ui, s_ctrl.pk_btns[s_ctrl.pk_order[0]]);
     } else if (s_ctrl.btn_pk_back) {
         zvp_ui_set_focus_obj(ui, s_ctrl.btn_pk_back);
     }
@@ -237,7 +304,11 @@ static void ctrl_exit_picker(zvp_ui_t *ui)
     if (s_ctrl.sub_lever) lv_obj_clear_flag(s_ctrl.sub_lever, LV_OBJ_FLAG_HIDDEN);
     zvp_ui_shell_set_submode(ui, true);
     zvp_ui_refresh(ui);
-    zvp_ctrl_row_kind_t want = (tgt == 0u) ? ZVP_CTRL_ROW_ZOOM_W : ZVP_CTRL_ROW_ZOOM_T;
+    zvp_ctrl_row_kind_t want = (tgt == 0u) ? ZVP_CTRL_ROW_ZOOM_W
+                             : (tgt == 1u) ? ZVP_CTRL_ROW_ZOOM_T
+                             : (tgt == 2u) ? ZVP_CTRL_ROW_FN_LONG
+                             : (tgt == 3u) ? ZVP_CTRL_ROW_SKIP_SQ
+                                           : ZVP_CTRL_ROW_DEL_KEY;
     for (int i = 0; i < s_ctrl.row_cnt; ++i) {
         if (s_ctrl.row_kinds[i] == want) {
             zvp_ui_set_focus_obj(ui, s_ctrl.row_btns[i]);
@@ -306,19 +377,38 @@ static void trigger_native_touch_toggle(zvp_runtime_t *rt, const char *src)
 }
 #endif
 
-#if ZVP_FEAT_ZOOM_LEVER
-static void toggle_dial_reverse(zvp_runtime_t *rt)
+static void toggle_dial_option(zvp_runtime_t *rt, int which)
 {
     if (!rt) return;
-    rt->input.dial_reverse = !rt->input.dial_reverse;
+    if (which == 0) {
+        rt->input.dial_reverse = !rt->input.dial_reverse;
+    } else if (rt->input.dial_center_enabled || zvp_bridge_center_replay_available()) {
+        rt->input.dial_center_enabled = !rt->input.dial_center_enabled;
+    } else {
+        return;
+    }
     zvp_runtime_save_prefs();
     zvp_ui_refresh(&rt->ui);
 }
 #endif
 
+static void trigger_c1_mode_toggle(zvp_runtime_t *rt, const char *src)
+{
+    if (!rt) return;
+    bool cur_long = zvp_key_remap_slot_is_menu_hotkey(&rt->input.remap_cfg, ZVP_RK_C1, true) ||
+                    (rt->input.c1_mode == ZVP_C1_MODE_LONG_PRESS &&
+                     !zvp_key_remap_slot_is_menu_hotkey(&rt->input.remap_cfg, ZVP_RK_C1, false));
+    bool next_long = !cur_long;
+    zvp_c1_mode_t next = next_long ? ZVP_C1_MODE_LONG_PRESS : ZVP_C1_MODE_SHORT_EXCLUSIVE;
+    zvp_input_set_c1_mode(&rt->input, next);
+    zvp_key_remap_set_menu_hotkey(&rt->input.remap_cfg, ZVP_RK_C1, next_long);
+    zvp_runtime_save_prefs();
+    zvp_logf("ui c1_mode(%s) -> %d (long=%d)", src ? src : "?", (int)next, next_long ? 1 : 0);
+    zvp_ui_refresh(&rt->ui);
+}
+
 static void trigger_row_kind(zvp_ui_t *ui, zvp_runtime_t *rt, zvp_ctrl_row_kind_t kind, const char *src)
 {
-    (void)src;
     if (!rt) return;
     switch (kind) {
 #if ZVP_FEAT_ZOOM_LEVER
@@ -329,10 +419,26 @@ static void trigger_row_kind(zvp_ui_t *ui, zvp_runtime_t *rt, zvp_ctrl_row_kind_
         ctrl_enter_picker(ui, 1u);
         break;
     case ZVP_CTRL_ROW_DIAL_DIR:
-        toggle_dial_reverse(rt);
+        toggle_dial_option(rt, 0);
+        break;
+    case ZVP_CTRL_ROW_DIAL_CENTER:
+        toggle_dial_option(rt, 1);
+        break;
+    case ZVP_CTRL_ROW_C1:
+        trigger_c1_mode_toggle(rt, src);
+        break;
+    case ZVP_CTRL_ROW_FN_LONG:
+        ctrl_enter_picker(ui, 2u);
+        break;
+    case ZVP_CTRL_ROW_SKIP_SQ:
+        ctrl_enter_picker(ui, 3u);
+        break;
+    case ZVP_CTRL_ROW_DEL_KEY:
+        ctrl_enter_picker(ui, 4u);
         break;
 #else
     (void)ui;
+    (void)src;
 #endif
     default:
         break;
@@ -444,6 +550,27 @@ static void on_pk_back_clicked(lv_event_t *e)
 static void select_pk_item(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t fidx)
 {
     if (!rt || fidx >= ZVP_ZOOM_FUNC_COUNT) return;
+    if (s_ctrl.pk_target == 2u) {
+        zvp_input_set_fn_long_mode(&rt->input, (zvp_fn_long_mode_t)fidx);
+        zvp_runtime_save_prefs();
+        zvp_logf("ui fn_long(picker) -> %d", (int)rt->input.fn_long_mode);
+        ctrl_exit_picker(ui);
+        return;
+    }
+    if (s_ctrl.pk_target == 3u) {
+        zvp_input_set_sq_action(&rt->input, (zvp_sq_action_t)fidx);
+        zvp_runtime_save_prefs();
+        zvp_logf("ui sq_action(picker) -> %d", (int)rt->input.sq_action);
+        ctrl_exit_picker(ui);
+        return;
+    }
+    if (s_ctrl.pk_target == 4u) {
+        zvp_input_set_del_action(&rt->input, (zvp_sq_action_t)fidx);
+        zvp_runtime_save_prefs();
+        zvp_logf("ui del_action(picker) -> %d", (int)rt->input.del_action);
+        ctrl_exit_picker(ui);
+        return;
+    }
     zvp_input_select_zoom_func(&rt->input, s_ctrl.pk_target == 0u, (zvp_zoom_func_t)fidx);
     (void)zvp_runtime_sync_zoom_backup();
     zvp_runtime_save_prefs();
@@ -477,24 +604,29 @@ static void on_pk_focus_speed_clicked(lv_event_t *e)
 #endif
 
 #if ZVP_FEAT_ZOOM_LEVER
-static void add_lever_row(zvp_ctrl_row_kind_t kind, const char *title, int32_t y)
+static void add_lever_tile(zvp_ctrl_row_kind_t kind, const char *title)
 {
     int idx = s_ctrl.row_cnt;
-    if (idx >= 3) return;
+    if (idx >= 8) return;
+    int col = idx % 2;
+    int row = idx / 2;
+    int32_t x = (col == 0) ? 16 : 325;
+    int32_t y = 66 + row * 78;
 
     lv_obj_t *r = lv_button_create(s_ctrl.sub_lever);
-    lv_obj_set_pos(r, 16, y);
-    lv_obj_set_size(r, 608, 56);
-    zvp_ui_style_m1_row(r);
+    lv_obj_set_pos(r, x, y);
+    lv_obj_set_size(r, 299, 68);
+    zvp_ui_style_m1_card(r, false);
     lv_obj_add_event_cb(r, on_ctrl_row_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)idx);
 
-    lv_obj_t *lt = zvp_ui_make_label(r, title, &zvp_font_zh20, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lt, 16, 15);
+    lv_obj_t *lt = zvp_ui_make_label(r, title, &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    lv_obj_set_pos(lt, 14, 9);
+    lv_obj_set_width(lt, 271);
+    lv_label_set_long_mode(lt, LV_LABEL_LONG_CLIP);
 
     lv_obj_t *lv = zvp_ui_make_label(r, "", &zvp_font_zh20, ZVP_COLOR_FOCUS_AMBER);
-    lv_obj_set_pos(lv, 240, 15);
-    lv_obj_set_width(lv, 350);
-    lv_obj_set_style_text_align(lv, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(lv, 14, 34);
+    lv_obj_set_width(lv, 271);
     lv_label_set_long_mode(lv, LV_LABEL_LONG_CLIP);
 
     s_ctrl.row_btns[idx] = r;
@@ -606,7 +738,7 @@ static void control_build(zvp_ui_t *ui, lv_obj_t *page)
 
     lv_obj_t *lt_l = zvp_ui_make_label(
         s_ctrl.card_lever,
-        ZVP_TR("变焦拨杆", "Zoom Lever", "Cần zoom", "ズームレバー", "ก้านซูม", "Tuas Zoom", "變焦撥杆"),
+        ZVP_TR("拨杆与快捷键", "Lever & Keys", "Cần & Phím tắt", "レバー・割当", "ก้านและปุ่มลัด", "Tuas & Pintas", "撥杆與快速鍵"),
         &zvp_font_zh20, ZVP_COLOR_WHITE);
     lv_obj_set_pos(lt_l, 12, 14);
     lv_obj_set_width(lt_l, top_w - 24);
@@ -629,7 +761,7 @@ static void control_build(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_add_event_cb(s_ctrl.btn_lever_cfg, on_lever_cfg_clicked, LV_EVENT_CLICKED, NULL);
     lv_obj_t *ll_btn = zvp_ui_make_label(
         s_ctrl.btn_lever_cfg,
-        ZVP_TR("拨杆设置 >", "Lever Setup >", "Cài đặt >", "レバー設定 >", "ตั้งค่า >", "Atur Tuas >", "撥杆設定 >"),
+        ZVP_TR("设置快捷键 >", "Shortcuts >", "Phím tắt >", "設定 >", "ตั้งค่า >", "Pintasan >", "設定快速鍵 >"),
         &zvp_font_zh18, ZVP_COLOR_WHITE);
     lv_obj_center(ll_btn);
 #endif
@@ -782,31 +914,26 @@ static void control_build(zvp_ui_t *ui, lv_obj_t *page)
 
     (void)zvp_ui_make_m1_subhead(
         s_ctrl.sub_lever,
-        ZVP_TR("变焦拨杆与转盘", "Lever & Dial", "Cần & Dial", "レバー・ダイヤル", "ก้านและแป้น", "Tuas & Dial", "變焦撥杆與轉盤"),
+        ZVP_TR("拨杆与快捷键", "Lever & Shortcuts", "Cần & Phím tắt", "レバー・ショートカット", "ก้านและปุ่มลัด", "Tuas & Pintasan", "撥杆與快速鍵"),
         on_lever_back_clicked, NULL,
         &s_ctrl.btn_lever_back, &s_ctrl.lbl_lever_hint);
 
-    int32_t ry = 76;
 #if ZVP_FEAT_ZOOM_LEVER
-    add_lever_row(ZVP_CTRL_ROW_ZOOM_W,
-                  ZVP_TR("变焦拨杆 W 端", "Zoom Lever W", "Cần zoom W", "ズームレバー W側", "ก้านซูมฝั่ง W", "Tuas Zoom W", "變焦撥杆 W 端"),
-                  ry);
-    ry += 66;
-    add_lever_row(ZVP_CTRL_ROW_ZOOM_T,
-                  ZVP_TR("变焦拨杆 T 端", "Zoom Lever T", "Cần zoom T", "ズームレバー T側", "ก้านซูมฝั่ง T", "Tuas Zoom T", "變焦撥杆 T 端"),
-                  ry);
-    ry += 66;
-    add_lever_row(ZVP_CTRL_ROW_DIAL_DIR,
-                  ZVP_TR("拨盘转向", "Dial Direction", "Chiều xoay", "ダイヤル回転方向", "ทิศทางวงแหวน", "Arah Dial", "撥盤轉向"),
-                  ry);
+    add_lever_tile(ZVP_CTRL_ROW_ZOOM_W, ZVP_TR("变焦拨杆 W 端", "Zoom Lever W", "Cần zoom W", "ズームレバー W側", "ก้านซูมฝั่ง W", "Tuas Zoom W", "變焦撥杆 W 端"));
+    add_lever_tile(ZVP_CTRL_ROW_ZOOM_T, ZVP_TR("变焦拨杆 T 端", "Zoom Lever T", "Cần zoom T", "ズームレバー T側", "ก้านซูมฝั่ง T", "Tuas Zoom T", "變焦撥杆 T 端"));
+    add_lever_tile(ZVP_CTRL_ROW_DIAL_DIR, ZVP_TR("拨盘转向", "Dial Direction", "Chiều xoay", "ダイヤル回転方向", "ทิศทางวงแหวน", "Arah Dial", "撥盤轉向"));
+    add_lever_tile(ZVP_CTRL_ROW_DIAL_CENTER, ZVP_TR("长按中央键", "Hold Center", "Giữ nút giữa", "中央ボタン長押し", "กดปุ่มกลางค้าง", "Tahan Tengah", "長按中央鍵"));
+    add_lever_tile(ZVP_CTRL_ROW_C1, ZVP_TR("C1 按键唤醒", "C1 Hotkey", "Phím C1", "C1 キー起動", "ปุ่มลัด C1", "Tombol C1", "C1 按鍵喚醒"));
+    add_lever_tile(ZVP_CTRL_ROW_FN_LONG, ZVP_TR("Fn 键长按", "Fn Long Press", "Giữ Fn", "Fn キー長押し", "กด Fn ค้าง", "Tahan Tombol Fn", "Fn 鍵長按"));
+    add_lever_tile(ZVP_CTRL_ROW_SKIP_SQ, ZVP_TR("模式键 S&Q", "Mode S&Q Action", "Nút S&Q", "モード S&Q 割当", "กำหนดปุ่ม S&Q", "Aksi Mode S&Q", "模式鍵 S&Q"));
+    add_lever_tile(ZVP_CTRL_ROW_DEL_KEY, ZVP_TR("删除键 · 长按原功能", "DEL · Hold: Native", "DEL · Giữ: Gốc", "削除 · 長押し純正", "DEL · กดค้างเดิม", "DEL · Tahan: Asli", "刪除鍵 · 長按原功能"));
 #endif
-    (void)ry;
 
     /* 3. 二级/三级子页：实体按键 & Fn 组合键（由 page_keymap.c 管理） */
     zvp_ui_keymap_subpage_build(ui, page, on_keymap_exit);
 
 #if ZVP_FEAT_ZOOM_LEVER
-    /* 4. 三级子页：变焦拨杆功能选择器 */
+    /* 4. 三级子页：多功能选择器（拨杆 W/T、Fn长按、模式键S&Q、DEL键） */
     s_ctrl.sub_picker = lv_obj_create(page);
     lv_obj_set_pos(s_ctrl.sub_picker, 0, 0);
     lv_obj_set_size(s_ctrl.sub_picker, LV_PCT(100), LV_PCT(100));
@@ -825,7 +952,7 @@ static void control_build(zvp_ui_t *ui, lv_obj_t *page)
 
     lv_obj_t *grid = lv_obj_create(s_ctrl.sub_picker);
     lv_obj_set_pos(grid, 16, 62);
-    lv_obj_set_size(grid, 608, 290);
+    lv_obj_set_size(grid, 608, 284);
     lv_obj_set_style_bg_opa(grid, 0, 0);
     lv_obj_set_style_border_width(grid, 0, 0);
     lv_obj_set_style_pad_all(grid, 0, 0);
@@ -834,6 +961,134 @@ static void control_build(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
     zvp_ui_style_scrollbar_3px(grid);
     lv_obj_add_flag(grid, LV_OBJ_FLAG_SCROLLABLE);
+    s_ctrl.pk_grid = grid;
+
+    picker_rebuild_for_target(0u);
+
+    s_ctrl.btn_pk_focus_speed = lv_button_create(s_ctrl.sub_picker);
+    lv_obj_set_pos(s_ctrl.btn_pk_focus_speed, 16, 356);
+    lv_obj_set_size(s_ctrl.btn_pk_focus_speed, 608, 44);
+    zvp_ui_style_m1_row(s_ctrl.btn_pk_focus_speed);
+    lv_obj_add_event_cb(s_ctrl.btn_pk_focus_speed, on_pk_focus_speed_clicked, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *lt_spd = zvp_ui_make_label(
+        s_ctrl.btn_pk_focus_speed,
+        ZVP_TR("MF 拨杆对焦速度", "MF Zoom Focus Speed", "Tốc độ MF cần zoom",
+               "MF ズームフォーカス速度", "ความเร็วโฟกัส MF", "Kecepatan MF Zoom", "MF 撥桿對焦速度"),
+        &zvp_font_zh20, ZVP_COLOR_WHITE);
+    lv_obj_align(lt_spd, LV_ALIGN_LEFT_MID, 14, 0);
+
+    s_ctrl.lbl_pk_focus_speed = zvp_ui_make_label(s_ctrl.btn_pk_focus_speed, "", &zvp_font_zh20, ZVP_COLOR_FOCUS_AMBER);
+    lv_obj_align(s_ctrl.lbl_pk_focus_speed, LV_ALIGN_RIGHT_MID, -14, 0);
+#endif
+}
+
+#if ZVP_FEAT_ZOOM_LEVER
+static void pk_add_btn(uint32_t idx, const char *label)
+{
+    if (!s_ctrl.pk_grid || idx >= ZVP_ZOOM_FUNC_COUNT) return;
+    lv_obj_t *zb = lv_button_create(s_ctrl.pk_grid);
+    lv_obj_set_size(zb, 294, 44);
+    zvp_ui_style_m1_row(zb);
+    lv_obj_add_event_cb(zb, on_pk_item_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)idx);
+
+    lv_obj_t *zl = zvp_ui_make_label(zb, label, &zvp_font_zh20, ZVP_COLOR_WHITE);
+    lv_obj_align(zl, LV_ALIGN_LEFT_MID, 14, 0);
+    s_ctrl.pk_btns[idx] = zb;
+    if (s_ctrl.pk_order_cnt < ZVP_ZOOM_FUNC_COUNT) {
+        s_ctrl.pk_order[s_ctrl.pk_order_cnt++] = (uint8_t)idx;
+    }
+}
+
+static void picker_rebuild_for_target(uint8_t target)
+{
+    if (!s_ctrl.pk_grid) return;
+    lv_obj_clean(s_ctrl.pk_grid);
+    memset(s_ctrl.pk_btns, 0, sizeof(s_ctrl.pk_btns));
+    s_ctrl.pk_order_cnt = 0u;
+
+    if (target == 2u) {
+        static const zvp_fn_long_mode_t k_fn_items[] = {
+            ZVP_FN_LONG_OFF,
+#if ZVP_FEAT_FILE_SHARE
+            ZVP_FN_LONG_FILE_SHARE,
+#endif
+#if ZVP_FEAT_LUT
+            ZVP_FN_LONG_LUT,
+#endif
+#if ZVP_FEAT_PALETTE
+            ZVP_FN_LONG_PALETTE,
+#endif
+#if ZVP_FEAT_POSE_GUIDE
+            ZVP_FN_LONG_POSE_GUIDE,
+#endif
+#if ZVP_FEAT_SAFETY_SHUTTER
+            ZVP_FN_LONG_SAFETY,
+#endif
+#if ZVP_FEAT_REC_LOCK
+            ZVP_FN_LONG_AWB_LOCK,
+#endif
+        };
+        for (uint32_t k = 0u; k < (uint32_t)(sizeof(k_fn_items) / sizeof(k_fn_items[0])); ++k) {
+            pk_add_btn((uint32_t)k_fn_items[k], fn_long_ui_label(k_fn_items[k]));
+        }
+        return;
+    }
+    if (target == 3u) {
+        static const zvp_sq_action_t k_sq_items[] = {
+            ZVP_SQ_ACTION_OFF,
+            ZVP_SQ_ACTION_SKIP,
+#if ZVP_FEAT_FILE_SHARE
+            ZVP_SQ_ACTION_FILE_SHARE,
+#endif
+#if ZVP_FEAT_LUT
+            ZVP_SQ_ACTION_LUT_DRAWER,
+#endif
+#if ZVP_FEAT_PALETTE
+            ZVP_SQ_ACTION_PALETTE,
+#endif
+#if ZVP_FEAT_POSE_GUIDE
+            ZVP_SQ_ACTION_POSE_GUIDE,
+#endif
+#if ZVP_FEAT_SAFETY_SHUTTER
+            ZVP_SQ_ACTION_SAFETY,
+#endif
+#if ZVP_FEAT_REC_LOCK
+            ZVP_SQ_ACTION_AWB_LOCK,
+#endif
+        };
+        for (uint32_t k = 0u; k < (uint32_t)(sizeof(k_sq_items) / sizeof(k_sq_items[0])); ++k) {
+            pk_add_btn((uint32_t)k_sq_items[k], sq_action_ui_label(k_sq_items[k]));
+        }
+        return;
+    }
+    if (target == 4u) {
+        static const zvp_sq_action_t k_del_items[] = {
+            ZVP_SQ_ACTION_OFF,
+#if ZVP_FEAT_FILE_SHARE
+            ZVP_SQ_ACTION_FILE_SHARE,
+#endif
+#if ZVP_FEAT_LUT
+            ZVP_SQ_ACTION_LUT_DRAWER,
+#endif
+#if ZVP_FEAT_PALETTE
+            ZVP_SQ_ACTION_PALETTE,
+#endif
+#if ZVP_FEAT_POSE_GUIDE
+            ZVP_SQ_ACTION_POSE_GUIDE,
+#endif
+#if ZVP_FEAT_SAFETY_SHUTTER
+            ZVP_SQ_ACTION_SAFETY,
+#endif
+#if ZVP_FEAT_REC_LOCK
+            ZVP_SQ_ACTION_AWB_LOCK,
+#endif
+        };
+        for (uint32_t k = 0u; k < (uint32_t)(sizeof(k_del_items) / sizeof(k_del_items[0])); ++k) {
+            pk_add_btn((uint32_t)k_del_items[k], del_action_ui_label(k_del_items[k]));
+        }
+        return;
+    }
 
     static const zvp_zoom_func_t k_pk_display_order[] = {
         ZVP_ZOOM_FUNC_STOCK,
@@ -867,42 +1122,13 @@ static void control_build(zvp_ui_t *ui, lv_obj_t *page)
         ZVP_ZOOM_FUNC_PORTRAIT_FRAME,
         ZVP_ZOOM_FUNC_LOCK_ON_AF,
     };
-    memset(s_ctrl.pk_btns, 0, sizeof(s_ctrl.pk_btns));
-    s_ctrl.pk_order_cnt = 0u;
     for (uint32_t k = 0u; k < (uint32_t)(sizeof(k_pk_display_order) / sizeof(k_pk_display_order[0])); ++k) {
         zvp_zoom_func_t fn = k_pk_display_order[k];
         if (!zoom_func_visible(fn)) continue;
-        lv_obj_t *zb = lv_button_create(grid);
-        lv_obj_set_size(zb, 294, 44);
-        zvp_ui_style_m1_row(zb);
-        lv_obj_add_event_cb(zb, on_pk_item_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)fn);
-
-        lv_obj_t *zl = zvp_ui_make_label(zb, zoom_func_ui_label(fn),
-                                         &zvp_font_zh20, ZVP_COLOR_WHITE);
-        lv_obj_align(zl, LV_ALIGN_LEFT_MID, 14, 0);
-        s_ctrl.pk_btns[(uint32_t)fn] = zb;
-        if (s_ctrl.pk_order_cnt < ZVP_ZOOM_FUNC_COUNT) {
-            s_ctrl.pk_order[s_ctrl.pk_order_cnt++] = (uint8_t)fn;
-        }
+        pk_add_btn((uint32_t)fn, zoom_func_ui_label(fn));
     }
-
-    s_ctrl.btn_pk_focus_speed = lv_button_create(s_ctrl.sub_picker);
-    lv_obj_set_pos(s_ctrl.btn_pk_focus_speed, 16, 360);
-    lv_obj_set_size(s_ctrl.btn_pk_focus_speed, 608, 44);
-    zvp_ui_style_m1_row(s_ctrl.btn_pk_focus_speed);
-    lv_obj_add_event_cb(s_ctrl.btn_pk_focus_speed, on_pk_focus_speed_clicked, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t *lt_spd = zvp_ui_make_label(
-        s_ctrl.btn_pk_focus_speed,
-        ZVP_TR("MF 拨杆对焦速度", "MF Zoom Focus Speed", "Tốc độ MF cần zoom",
-               "MF ズームフォーカス速度", "ความเร็วโฟกัส MF", "Kecepatan MF Zoom", "MF 撥桿對焦速度"),
-        &zvp_font_zh20, ZVP_COLOR_WHITE);
-    lv_obj_align(lt_spd, LV_ALIGN_LEFT_MID, 14, 0);
-
-    s_ctrl.lbl_pk_focus_speed = zvp_ui_make_label(s_ctrl.btn_pk_focus_speed, "", &zvp_font_zh20, ZVP_COLOR_FOCUS_AMBER);
-    lv_obj_align(s_ctrl.lbl_pk_focus_speed, LV_ALIGN_RIGHT_MID, -14, 0);
-#endif
 }
+#endif
 
 static void control_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 {
@@ -1054,6 +1280,53 @@ static void control_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
                     : ZVP_TR("W 左转 / T 右转", "W left / T right", "W trái / T phải", "W 左 / T 右", "W ซ้าย / T ขวา", "W kiri / T kanan", "W 左轉 / T 右轉"));
             lv_obj_set_style_text_color(lv, ZVP_COLOR_WHITE, 0);
             break;
+        case ZVP_CTRL_ROW_DIAL_CENTER: {
+            bool center_ok = zvp_bridge_center_replay_available();
+            zvp_ui_set_label_if_changed(
+                lv,
+                !center_ok
+                    ? ZVP_TR("不可用", "Unavailable", "Không có", "利用不可", "ไม่พร้อมใช้", "Tak tersedia", "不可用")
+                    : (rt->input.dial_center_enabled
+                           ? zoom_func_ui_label(ZVP_ZOOM_FUNC_MODE_DIAL)
+                           : ZVP_TR("原厂功能", "Camera default", "Mặc định", "カメラ標準", "ค่าเดิมกล้อง", "Bawaan kamera", "原廠功能")));
+            lv_obj_set_style_text_color(lv,
+                                        !center_ok ? ZVP_COLOR_TEXT_SUB
+                                                   : (rt->input.dial_center_enabled ? ZVP_COLOR_FOCUS_AMBER : ZVP_COLOR_WHITE),
+                                        0);
+            break;
+        }
+        case ZVP_CTRL_ROW_C1: {
+            bool c1_long = zvp_key_remap_slot_is_menu_hotkey(&rt->input.remap_cfg, ZVP_RK_C1, true) ||
+                           (rt->input.c1_mode == ZVP_C1_MODE_LONG_PRESS &&
+                            !zvp_key_remap_slot_is_menu_hotkey(&rt->input.remap_cfg, ZVP_RK_C1, false));
+            zvp_ui_set_label_if_changed(
+                lv,
+                c1_long ? ZVP_TR("长按1s菜单 (短按原厂)", "Hold 1s (Tap: Stock)", "Giữ 1s (Gốc)", "長押1秒 (短押純正)", "ค้าง1วิ (กดเดิม)", "Tahan 1d (Asli)", "長按1s選單 (短按原廠)")
+                        : ZVP_TR("短按独占开关", "Short Tap Menu", "Nhấn ngắn Menu", "短押し専有", "กดสั้นเมนู", "Tekan Singkat", "短按獨佔開關"));
+            lv_obj_set_style_text_color(lv, c1_long ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_FOCUS_AMBER, 0);
+            break;
+        }
+        case ZVP_CTRL_ROW_FN_LONG: {
+            char fnbuf[64];
+            snprintf(fnbuf, sizeof(fnbuf), "%s >", fn_long_ui_label(rt->input.fn_long_mode));
+            zvp_ui_set_label_if_changed(lv, fnbuf);
+            lv_obj_set_style_text_color(lv, (rt->input.fn_long_mode != ZVP_FN_LONG_OFF) ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_TEXT_SUB, 0);
+            break;
+        }
+        case ZVP_CTRL_ROW_SKIP_SQ: {
+            char sqbuf[64];
+            snprintf(sqbuf, sizeof(sqbuf), "%s >", sq_action_ui_label(rt->input.sq_action));
+            zvp_ui_set_label_if_changed(lv, sqbuf);
+            lv_obj_set_style_text_color(lv, (rt->input.sq_action != ZVP_SQ_ACTION_OFF) ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_TEXT_SUB, 0);
+            break;
+        }
+        case ZVP_CTRL_ROW_DEL_KEY: {
+            char dbuf[64];
+            snprintf(dbuf, sizeof(dbuf), "%s >", del_action_ui_label(rt->input.del_action));
+            zvp_ui_set_label_if_changed(lv, dbuf);
+            lv_obj_set_style_text_color(lv, (rt->input.del_action != ZVP_SQ_ACTION_OFF) ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_TEXT_SUB, 0);
+            break;
+        }
 #endif
         default:
             break;
@@ -1066,9 +1339,24 @@ static void control_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 
 #if ZVP_FEAT_ZOOM_LEVER
     if (s_ctrl.submode == ZVP_CTRL_SUB_PICKER) {
-        zvp_zoom_func_t cur_f = (s_ctrl.pk_target == 0u) ? wf : tf;
+        uint32_t cur_idx = 0u;
+        const char *info_txt = "";
+        if (s_ctrl.pk_target == 2u) {
+            cur_idx = (uint32_t)rt->input.fn_long_mode;
+            info_txt = fn_long_ui_label(rt->input.fn_long_mode);
+        } else if (s_ctrl.pk_target == 3u) {
+            cur_idx = (uint32_t)rt->input.sq_action;
+            info_txt = sq_action_ui_label(rt->input.sq_action);
+        } else if (s_ctrl.pk_target == 4u) {
+            cur_idx = (uint32_t)rt->input.del_action;
+            info_txt = del_action_ui_label(rt->input.del_action);
+        } else {
+            zvp_zoom_func_t cur_f = (s_ctrl.pk_target == 0u) ? wf : tf;
+            cur_idx = (uint32_t)cur_f;
+            info_txt = zoom_func_ui_label(cur_f);
+        }
         if (s_ctrl.lbl_pk_info) {
-            zvp_ui_set_label_if_changed(s_ctrl.lbl_pk_info, zoom_func_ui_label(cur_f));
+            zvp_ui_set_label_if_changed(s_ctrl.lbl_pk_info, info_txt);
         }
         if (s_ctrl.lbl_pk_focus_speed) {
             zvp_ui_set_label_if_changed(s_ctrl.lbl_pk_focus_speed,
@@ -1077,7 +1365,7 @@ static void control_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         for (uint32_t i = 0u; i < ZVP_ZOOM_FUNC_COUNT; ++i) {
             lv_obj_t *zb = s_ctrl.pk_btns[i];
             if (!zb) continue;
-            bool act = ((zvp_zoom_func_t)i == cur_f);
+            bool act = (i == cur_idx);
             zvp_ui_set_m1_card_active(zb, act);
             lv_obj_t *zl = lv_obj_get_child(zb, 0);
             if (zl) lv_obj_set_style_text_color(zl, act ? ZVP_COLOR_FOCUS_AMBER : ZVP_COLOR_WHITE, 0);
@@ -1117,14 +1405,23 @@ static bool control_handle_modal_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t a
         }
         for (int i = 0; i < s_ctrl.row_cnt; ++i) {
             if (cur != s_ctrl.row_btns[i]) continue;
-            if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) {
+            int col = i % 2;
+            if (act_mask & ZVP_ACT_NAV_UP) {
+                if (i < 2) zvp_ui_set_focus_obj(ui, s_ctrl.btn_lever_back);
+                else zvp_ui_set_focus_obj(ui, s_ctrl.row_btns[i - 2]);
+            } else if (act_mask & ZVP_ACT_NAV_DOWN) {
+                if (i + 2 < s_ctrl.row_cnt) zvp_ui_set_focus_obj(ui, s_ctrl.row_btns[i + 2]);
+            } else if (act_mask & ZVP_ACT_NAV_LEFT) {
+                if (col == 1) zvp_ui_set_focus_obj(ui, s_ctrl.row_btns[i - 1]);
+                else ctrl_return_home(ui, s_ctrl.btn_lever_cfg);
+            } else if (act_mask & ZVP_ACT_NAV_RIGHT) {
+                if (col == 0 && i + 1 < s_ctrl.row_cnt) zvp_ui_set_focus_obj(ui, s_ctrl.row_btns[i + 1]);
+            } else if (act_mask & ZVP_ACT_DIAL_PREV) {
                 if (i == 0) zvp_ui_set_focus_obj(ui, s_ctrl.btn_lever_back);
                 else zvp_ui_set_focus_obj(ui, s_ctrl.row_btns[i - 1]);
-            } else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) {
+            } else if (act_mask & ZVP_ACT_DIAL_NEXT) {
                 if (i + 1 < s_ctrl.row_cnt) zvp_ui_set_focus_obj(ui, s_ctrl.row_btns[i + 1]);
-            } else if (act_mask & ZVP_ACT_NAV_LEFT) {
-                ctrl_return_home(ui, s_ctrl.btn_lever_cfg);
-            } else if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_RIGHT)) {
+            } else if (act_mask & ZVP_ACT_NAV_ENTER) {
                 trigger_row_kind(ui, rt, s_ctrl.row_kinds[i], "key");
             }
             return true;
@@ -1190,7 +1487,7 @@ static bool control_handle_modal_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t a
     }
     if (act_mask & ZVP_ACT_DIAL_NEXT) {
         if (cur_vis + 1 < vis_cnt) zvp_ui_set_focus_obj(ui, s_ctrl.pk_btns[vis_idx[cur_vis + 1]]);
-        else if (s_ctrl.btn_pk_focus_speed) zvp_ui_set_focus_obj(ui, s_ctrl.btn_pk_focus_speed);
+        else if (s_ctrl.pk_target < 2u && s_ctrl.btn_pk_focus_speed) zvp_ui_set_focus_obj(ui, s_ctrl.btn_pk_focus_speed);
         return true;
     }
     if (act_mask & ZVP_ACT_NAV_LEFT) {
@@ -1214,7 +1511,7 @@ static bool control_handle_modal_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t a
     }
     if (act_mask & ZVP_ACT_NAV_DOWN) {
         if (cur_vis + 2 < vis_cnt) zvp_ui_set_focus_obj(ui, s_ctrl.pk_btns[vis_idx[cur_vis + 2]]);
-        else if (s_ctrl.btn_pk_focus_speed) zvp_ui_set_focus_obj(ui, s_ctrl.btn_pk_focus_speed);
+        else if (s_ctrl.pk_target < 2u && s_ctrl.btn_pk_focus_speed) zvp_ui_set_focus_obj(ui, s_ctrl.btn_pk_focus_speed);
         return true;
     }
 #endif

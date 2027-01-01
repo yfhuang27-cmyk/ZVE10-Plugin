@@ -383,7 +383,7 @@ static void pick_sd_target(const char *photo_path, char *out_dir, size_t dcap,
 /* ============================================================================
  * 5. 回放滤镜名查找缓存（FNV-1a 文件名哈希 -> short_name，零堆常驻）
  * ========================================================================== */
-#define ZVP_FLOG_CACHE_CAP 1024u
+#define ZVP_FLOG_CACHE_CAP 2048u
 #define ZVP_FLOG_CSV_CAP   65536u
 
 typedef struct {
@@ -415,7 +415,7 @@ static void flog_cache_put(const char *filename, const char *look)
     if (!base[0]) return;
     uint32_t h = flog_name_hash(base);
     uint32_t idx = h % ZVP_FLOG_CACHE_CAP;
-    for (uint32_t step = 0u; step < 16u; ++step) {
+    for (uint32_t step = 0u; step < 32u; ++step) {
         uint32_t pos = (idx + step) % ZVP_FLOG_CACHE_CAP;
         if (s_flog_cache[pos].hash == 0u || s_flog_cache[pos].hash == h) {
             if (s_flog_cache[pos].hash == 0u) s_flog_cache_count++;
@@ -468,11 +468,16 @@ static const char *flog_csv_next_field(const char *p, char *out, size_t cap)
     return (*p == ',') ? (p + 1) : NULL;
 }
 
-static void flog_parse_csv_buf(const char *buf, size_t len)
+static void flog_parse_csv_buf(const char *buf, size_t len, bool is_tail_truncated)
 {
     size_t off = 0u;
     if (len >= 3u && (uint8_t)buf[0] == 0xEFu && (uint8_t)buf[1] == 0xBBu && (uint8_t)buf[2] == 0xBFu) {
         off = 3u;
+    }
+    if (is_tail_truncated) {
+        /* tail 截断读入时首行可能只剩半行，跳过到首个换行符 */
+        while (off < len && buf[off] != '\n') off++;
+        if (off < len && buf[off] == '\n') off++;
     }
     bool first_line = true;
     while (off < len) {
@@ -520,17 +525,20 @@ static void flog_ensure_cache_loaded(void)
         return;
     }
 
-    static const char *const k_csv_paths[4] = {
+    /* 先读旧版根路径，再读 v1.1.6 新路径 /ZVP/LOGS/FLOG.CSV，确保新记录覆盖旧记录 */
+    static const char *const k_csv_paths[6] = {
         "A:/ZVP/filter_log.csv",
         "A:/ZVP/FLOG.CSV",
         "B:/ZVP/filter_log.csv",
         "B:/ZVP/FLOG.CSV",
+        "A:/ZVP/LOGS/FLOG.CSV",
+        "B:/ZVP/LOGS/FLOG.CSV",
     };
     char *buf = (char *)malloc(ZVP_FLOG_CSV_CAP + 1u);
     if (!buf) return;
     int files_hit = 0;
     size_t total_bytes = 0u;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 6; ++i) {
         size_t got = 0u;
         int rc = s_flog_read_sd_tail
                      ? s_flog_read_sd_tail(k_csv_paths[i], buf, ZVP_FLOG_CSV_CAP, &got)
@@ -539,7 +547,7 @@ static void flog_ensure_cache_loaded(void)
             files_hit++;
             total_bytes += got;
             buf[got] = '\0';
-            flog_parse_csv_buf(buf, got);
+            flog_parse_csv_buf(buf, got, s_flog_read_sd_tail && got >= ZVP_FLOG_CSV_CAP);
         }
     }
     free(buf);
@@ -571,7 +579,7 @@ bool zvp_filter_log_lookup_name(const char *photo_path, char *out_name, size_t c
     flog_ensure_cache_loaded();
     uint32_t h = flog_name_hash(base);
     uint32_t idx = h % ZVP_FLOG_CACHE_CAP;
-    for (uint32_t step = 0u; step < 16u; ++step) {
+    for (uint32_t step = 0u; step < 32u; ++step) {
         uint32_t pos = (idx + step) % ZVP_FLOG_CACHE_CAP;
         if (s_flog_cache[pos].hash == 0u) return false;
         if (s_flog_cache[pos].hash == h) {

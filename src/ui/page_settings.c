@@ -15,6 +15,11 @@ enum {
 };
 
 typedef struct zvp_sys_ui_ctx {
+    lv_obj_t *card_flip;
+    lv_obj_t *badge_flip;
+    lv_obj_t *lbl_flip_badge;
+    lv_obj_t *lbl_flip_desc;
+
     lv_obj_t *card_temp;
     lv_obj_t *badge_temp;
     lv_obj_t *lbl_temp_badge;
@@ -47,6 +52,25 @@ typedef struct zvp_sys_ui_ctx {
 } zvp_sys_ui_ctx_t;
 
 static zvp_sys_ui_ctx_t s_sys;
+
+static void trigger_auto_flip_toggle(zvp_runtime_t *rt, const char *src)
+{
+    if (!rt) return;
+    zvp_input_set_auto_flip(&rt->input, !rt->input.auto_flip);
+    zvp_runtime_save_prefs();
+    zvp_logf("ui auto_flip(%s) -> %d", src ? src : "?", rt->input.auto_flip ? 1 : 0);
+    zvp_ui_refresh(&rt->ui);
+}
+
+static void on_flip_clicked(lv_event_t *e)
+{
+    (void)e;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (rt) {
+        zvp_ui_set_focus_obj(&rt->ui, s_sys.card_flip);
+        trigger_auto_flip_toggle(rt, "touch");
+    }
+}
 
 #if ZVP_FEAT_WIFI5G
 static void trigger_wifi5g_toggle(zvp_runtime_t *rt, const char *src)
@@ -211,32 +235,50 @@ static void system_build(zvp_ui_t *ui, lv_obj_t *page)
 
     lv_obj_t *root = page;
 
+    /* 1. 上排左：屏幕翻转自适应（与 5GHz Wi-Fi 并排，无 Wi-Fi 模块时占满通栏） */
+    const int32_t flip_w = ZVP_FEAT_WIFI5G ? 299 : 608;
+    s_sys.card_flip = lv_button_create(root);
+    lv_obj_set_pos(s_sys.card_flip, 16, 8);
+    lv_obj_set_size(s_sys.card_flip, flip_w, 92);
+    zvp_ui_style_m1_card(s_sys.card_flip, false);
+    lv_obj_add_event_cb(s_sys.card_flip, on_flip_clicked, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *lt_fl = zvp_ui_make_label(s_sys.card_flip,
+                                        ZVP_TR("屏幕翻转自适应", "Auto Flip 180°", "Tự xoay 180°", "180°反転自動追従", "กลับจอ 180° อัตโนมัติ", "Putar Layar 180°", "螢幕翻轉自適應"),
+                                        &zvp_font_zh20, ZVP_COLOR_WHITE);
+    lv_obj_set_pos(lt_fl, 14, 10);
+    s_sys.badge_flip = zvp_ui_make_m1_badge(s_sys.card_flip, &s_sys.lbl_flip_badge);
+    lv_obj_set_pos(s_sys.badge_flip, 14, 38);
+
+    s_sys.lbl_flip_desc = zvp_ui_make_label(s_sys.card_flip, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    lv_obj_set_pos(s_sys.lbl_flip_desc, 14, 66);
+    lv_obj_set_width(s_sys.lbl_flip_desc, flip_w - 28);
+    lv_label_set_long_mode(s_sys.lbl_flip_desc, LV_LABEL_LONG_CLIP);
+
 #if ZVP_FEAT_WIFI5G
-    /* 1. 上排通栏：5GHz Wi-Fi (中国区) */
+    /* 1.2 上排右：5GHz Wi-Fi (中国区) */
     s_sys.card_wifi = lv_button_create(root);
-    lv_obj_set_pos(s_sys.card_wifi, 16, 8);
-    lv_obj_set_size(s_sys.card_wifi, 608, 92);
+    lv_obj_set_pos(s_sys.card_wifi, 325, 8);
+    lv_obj_set_size(s_sys.card_wifi, 299, 92);
     zvp_ui_style_m1_card(s_sys.card_wifi, false);
     lv_obj_add_event_cb(s_sys.card_wifi, on_wifi_clicked, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *lt_wf = zvp_ui_make_label(s_sys.card_wifi,
                                         ZVP_TR("5GHz Wi-Fi (中国区)", "5GHz Wi-Fi (CN)", "Wi-Fi 5GHz (CN)", "5GHz Wi-Fi (中国)", "5GHz Wi-Fi (จีน)", "5GHz Wi-Fi (CN)", "5GHz Wi-Fi (中國區)"),
                                         &zvp_font_zh20, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lt_wf, 16, 12);
+    lv_obj_set_pos(lt_wf, 14, 10);
     s_sys.badge_wifi = zvp_ui_make_m1_badge(s_sys.card_wifi, &s_sys.lbl_wifi_badge);
-    lv_obj_set_pos(s_sys.badge_wifi, 520, 14);
+    lv_obj_set_pos(s_sys.badge_wifi, 14, 38);
 
     s_sys.lbl_wifi_desc = zvp_ui_make_label(s_sys.card_wifi, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(s_sys.lbl_wifi_desc, 16, 52);
-    lv_obj_set_width(s_sys.lbl_wifi_desc, 576);
+    lv_obj_set_pos(s_sys.lbl_wifi_desc, 14, 66);
+    lv_obj_set_width(s_sys.lbl_wifi_desc, 271);
     lv_label_set_long_mode(s_sys.lbl_wifi_desc, LV_LABEL_LONG_CLIP);
-    const int32_t temp_y = 108;
-#else
-    const int32_t temp_y = 8;
 #endif
+    const int32_t temp_y = 108;
 
     /* 2. 角标与浮窗显示入口（点击进入 6 项独立开关子页） */
-    const int32_t temp_h = ZVP_FEAT_WIFI5G ? 46 : 56;
+    const int32_t temp_h = 46;
     s_sys.card_temp = lv_button_create(root);
     lv_obj_set_pos(s_sys.card_temp, 16, temp_y);
     lv_obj_set_size(s_sys.card_temp, 608, temp_h);
@@ -316,10 +358,10 @@ static void system_build(zvp_ui_t *ui, lv_obj_t *page)
                                           &zvp_font_zh18, ZVP_COLOR_WHITE);
     lv_obj_set_pos(lbl_oss, 16, ZVP_FEAT_WIFI5G ? 38 : 48);
 
-    /* 5. 角标与浮窗独立开关子页 */
+    /* 5. 角标与浮窗独立开关子页（6 项全部适配 372px 视口无裁切） */
     s_sys.sub_badges = lv_obj_create(root);
     lv_obj_set_pos(s_sys.sub_badges, 0, 0);
-    lv_obj_set_size(s_sys.sub_badges, ZVP_SCREEN_WIDTH, 428);
+    lv_obj_set_size(s_sys.sub_badges, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_color(s_sys.sub_badges, ZVP_COLOR_M1_CANVAS, 0);
     lv_obj_set_style_bg_opa(s_sys.sub_badges, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_sys.sub_badges, 0, 0);
@@ -330,8 +372,8 @@ static void system_build(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_add_flag(s_sys.sub_badges, LV_OBJ_FLAG_HIDDEN);
 
     s_sys.bd_btn_back = lv_button_create(s_sys.sub_badges);
-    lv_obj_set_pos(s_sys.bd_btn_back, 16, 10);
-    lv_obj_set_size(s_sys.bd_btn_back, 96, 40);
+    lv_obj_set_pos(s_sys.bd_btn_back, 16, 6);
+    lv_obj_set_size(s_sys.bd_btn_back, 96, 38);
     zvp_ui_style_m1_mini_btn(s_sys.bd_btn_back, ZVP_UI_TONE_NEUTRAL);
     lv_obj_add_event_cb(s_sys.bd_btn_back, on_badges_back_clicked, LV_EVENT_CLICKED, NULL);
     lv_obj_t *lbk = zvp_ui_make_label(s_sys.bd_btn_back,
@@ -342,7 +384,7 @@ static void system_build(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_t *lht = zvp_ui_make_label(s_sys.sub_badges,
                                       ZVP_TR("角标与浮窗显示", "Badges & Overlays", "Biểu tượng & Lớp phủ", "表示バッジ設定", "ป้ายแสดงผล", "Lencana & Hamparan", "角標與浮窗顯示"),
                                       &zvp_font_zh20, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lht, 128, 17);
+    lv_obj_set_pos(lht, 128, 12);
 
     static const char *const k_bd_titles[SYS_BADGE_CNT] = {
         ZVP_TR("机身 / 电源温度", "Body / Battery Temp", "Nhiệt độ thân / pin", "本体/電源温度", "อุณหภูมิตัว/แบต", "Suhu Bodi/Baterai", "機身 / 電源溫度"),
@@ -354,15 +396,15 @@ static void system_build(zvp_ui_t *ui, lv_obj_t *page)
     };
     for (int i = 0; i < SYS_BADGE_CNT; ++i) {
         lv_obj_t *row = lv_button_create(s_sys.sub_badges);
-        lv_obj_set_pos(row, 16, 62 + i * 58);
-        lv_obj_set_size(row, 608, 50);
+        lv_obj_set_pos(row, 16, 52 + i * 51);
+        lv_obj_set_size(row, 608, 45);
         zvp_ui_style_m1_card(row, false);
         lv_obj_add_event_cb(row, on_badge_row_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
 
         lv_obj_t *lt = zvp_ui_make_label(row, k_bd_titles[i], &zvp_font_zh20, ZVP_COLOR_WHITE);
-        lv_obj_set_pos(lt, 18, 12);
+        lv_obj_set_pos(lt, 18, 10);
         s_sys.bd_pills[i] = zvp_ui_make_m1_badge(row, &s_sys.bd_lbls[i]);
-        lv_obj_set_pos(s_sys.bd_pills[i], 512, 13);
+        lv_obj_set_pos(s_sys.bd_pills[i], 512, 11);
         s_sys.bd_rows[i] = row;
     }
 }
@@ -384,6 +426,19 @@ static void system_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
                                 on ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL);
         }
     }
+    if (s_sys.card_flip) {
+        zvp_ui_set_m1_card_active(s_sys.card_flip, rt->input.auto_flip);
+        zvp_ui_set_m1_badge(s_sys.badge_flip, s_sys.lbl_flip_badge,
+                            rt->input.auto_flip ? ZVP_TR("已开启", "ON", "Bật", "有効", "เปิด", "ON", "已開啟")
+                                                : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉"),
+                            rt->input.auto_flip ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL);
+        zvp_ui_set_label_if_changed(s_sys.lbl_flip_desc,
+                                    rt->input.auto_flip
+                                        ? (rt->input.hw_flipped ? ZVP_TR("已自动翻转 180°", "Flipped 180°", "Đã xoay 180°", "180°反転中", "กลับจอ 180° อยู่", "Terputar 180°", "已自動翻轉 180°")
+                                                                : ZVP_TR("正向监测中", "Normal (Auto)", "Bình thường", "通常向き監視中", "ปกติ (อัตโนมัติ)", "Normal (Oto)", "正向監測中"))
+                                        : ZVP_TR("已停用翻转自适应", "Auto-flip off", "Đã tắt tự xoay", "反転追従停止", "ปิดกลับจอ", "Auto-putar mati", "已停用翻轉自適應"));
+    }
+
     char bd_sum[24];
     snprintf(bd_sum, sizeof(bd_sum), "%d/%d", bd_on, (int)SYS_BADGE_CNT);
     zvp_ui_set_m1_card_active(s_sys.card_temp, bd_on > 0);
@@ -470,11 +525,7 @@ static void system_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 
 static lv_obj_t *system_initial_focus(void)
 {
-#if ZVP_FEAT_WIFI5G
-    return s_sys.card_wifi;
-#else
-    return s_sys.card_temp;
-#endif
+    return s_sys.card_flip;
 }
 
 static bool system_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
@@ -508,9 +559,22 @@ static bool system_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
         if (act_mask & ZVP_ACT_NAV_LEFT) close_badges_sub(ui);
         return true;
     }
+
+    if (cur == s_sys.card_flip) {
+        if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) zvp_ui_shell_focus_active_tab(ui);
+#if ZVP_FEAT_WIFI5G
+        else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sys.card_wifi);
+#else
+        else if (act_mask & ZVP_ACT_DIAL_NEXT) zvp_ui_set_focus_obj(ui, s_sys.card_temp);
+#endif
+        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sys.card_temp);
+        else if (act_mask & ZVP_ACT_NAV_ENTER) trigger_auto_flip_toggle(rt, "key");
+        return true;
+    }
 #if ZVP_FEAT_WIFI5G
     if (cur == s_sys.card_wifi) {
-        if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) zvp_ui_shell_focus_active_tab(ui);
+        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_shell_focus_active_tab(ui);
+        else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sys.card_flip);
         else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sys.card_temp);
         else if (act_mask & ZVP_ACT_NAV_ENTER) trigger_wifi5g_toggle(rt, "key");
         return true;
@@ -518,9 +582,10 @@ static bool system_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
 #endif
     if (cur == s_sys.card_temp) {
 #if ZVP_FEAT_WIFI5G
-        if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sys.card_wifi);
+        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sys.card_flip);
+        else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sys.card_wifi);
 #else
-        if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) zvp_ui_shell_focus_active_tab(ui);
+        if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sys.card_flip);
 #endif
 #if ZVP_FEAT_WIFI_SHELL
         else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sys.card_wshell);

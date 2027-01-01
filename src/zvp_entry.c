@@ -4736,6 +4736,15 @@ static int dispatch_key_entry_impl(const char *cb_tag, bool is_snd, void *fn_ptr
         }
         uint32_t kact = dispatch_event_fast(ev, native_slide, is_snd);
         bool consumed = (kact & ZVP_ACT_CONSUME_SYS) != 0u;
+        if (ev && ev->w0 == ZVP_KEY_C1_DEFOCUS_AUX &&
+            (kact & ZVP_ACT_CONSUME_SYS) != 0u &&
+            g_rt.input.remap_state.down[ZVP_RK_C1] &&
+            !g_rt.input.remap_state.long_fired[ZVP_RK_C1] &&
+            !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
+            !g_rt.input.native_ui_open && !g_rt.input.playback_active) {
+            /* C1 长按呼出菜单模式下：暂存伴生背景散焦码，待短按回放原厂 C1 时一并补发 */
+            record_deferred_pkt(ZVP_DEFER_CHAN_C1, is_snd, fn_ptr, dev, ev);
+        }
         if (kact & ZVP_ACT_DEFER_C1) {
             record_deferred_pkt(ZVP_DEFER_CHAN_C1, is_snd, fn_ptr, dev, ev);
         }
@@ -4799,8 +4808,20 @@ static int dispatch_key_entry_impl(const char *cb_tag, bool is_snd, void *fn_ptr
                     ret = ((fn_cb_panel_t)fn_ptr)(dev, &rel_ev);
                 }
             }
+            if (kc == g_rt.input.c1_keycode && s_defer_cnt[ZVP_DEFER_CHAN_C1] > 0u) {
+                /* 短按 C1 回放原厂功能时，一并补发伴生背景散焦事件（ZVP_KEY_C1_DEFOCUS_AUX） */
+                zvp_logf("[keymap] replay C1 aux pkts=%u", (unsigned)s_defer_cnt[ZVP_DEFER_CHAN_C1]);
+                replay_deferred_pkts(ZVP_DEFER_CHAN_C1);
+            } else if (kc != g_rt.input.c1_keycode) {
+                s_defer_cnt[ZVP_DEFER_CHAN_C1] = 0u;
+            }
             __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
             return ret;
+        }
+        if ((kact & ZVP_ACT_TOGGLE_MENU) != 0u ||
+            (ev && ev->w0 == g_rt.input.c1_keycode && !ev->w2 && s_defer_cnt[ZVP_DEFER_CHAN_C1] > 0u &&
+             g_rt.input.remap_state.long_fired[ZVP_RK_C1])) {
+            s_defer_cnt[ZVP_DEFER_CHAN_C1] = 0u;
         }
         bool has_remap = (remap_kc != 0u);
         bool suppress = consumed && !has_remap;
