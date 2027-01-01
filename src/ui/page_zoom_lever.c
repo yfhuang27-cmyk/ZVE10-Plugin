@@ -377,6 +377,7 @@ static void trigger_native_touch_toggle(zvp_runtime_t *rt, const char *src)
 }
 #endif
 
+#if ZVP_FEAT_ZOOM_LEVER
 static void toggle_dial_option(zvp_runtime_t *rt, int which)
 {
     if (!rt) return;
