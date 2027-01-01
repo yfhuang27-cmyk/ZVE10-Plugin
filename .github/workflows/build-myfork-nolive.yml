@@ -1,6 +1,11 @@
 name: MyFork Build (Full No-Live)
 
 on:
+  push:
+    branches:
+      - feat/zoom-file-share
+    paths-ignore:
+      - "**.md"
   workflow_dispatch:
     inputs:
       language:
@@ -24,7 +29,7 @@ on:
 
 jobs:
   build:
-    name: Build (CUSTOM no-live / ${{ inputs.language }})
+    name: Build (CUSTOM no-live / ${{ inputs.language || 'zh' }})
     runs-on: ubuntu-24.04
 
     steps:
@@ -49,8 +54,8 @@ jobs:
       - name: Prepare CMake flags
         id: flags
         env:
-          LANG_CODE: ${{ inputs.language }}
-          F_LIVE_PHOTO: ${{ inputs.feat_live_photo }}
+          LANG_CODE: ${{ inputs.language || 'zh' }}
+          F_LIVE_PHOTO: ${{ inputs.feat_live_photo || 'false' }}
         run: |
           LIVE_ONOFF="OFF"
           if [ "$F_LIVE_PHOTO" = "true" ]; then
@@ -97,7 +102,7 @@ jobs:
 
       - name: Package artifact & manifest
         env:
-          LANG_CODE: ${{ inputs.language }}
+          LANG_CODE: ${{ inputs.language || 'zh' }}
           SHORT_SHA: ${{ steps.flags.outputs.short_sha }}
         run: |
           mkdir -p dist
@@ -127,7 +132,7 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zve10-plugin-v116-nolive-${{ inputs.language }}-${{ steps.flags.outputs.short_sha }}
+          name: zve10-plugin-v116-nolive-${{ inputs.language || 'zh' }}-${{ steps.flags.outputs.short_sha }}
           path: |
             dist/libzve10plugin.so
             dist/build_manifest.txt
