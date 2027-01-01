@@ -1,0 +1,135 @@
+name: MyFork Build (Full No-Live)
+
+on:
+  workflow_dispatch:
+    inputs:
+      language:
+        description: "UI language"
+        type: choice
+        required: true
+        default: "zh"
+        options:
+          - zh
+          - tw
+          - en
+          - vi
+          - ja
+          - th
+          - id
+      feat_live_photo:
+        description: "Enable in-camera Live Photo (keep false to exclude)"
+        type: boolean
+        required: true
+        default: false
+
+jobs:
+  build:
+    name: Build (CUSTOM no-live / ${{ inputs.language }})
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Init LVGL submodule
+        run: git submodule update --init --depth 1 third_party/lvgl
+
+      - name: Install ARM soft-float toolchain & tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-arm-linux-gnueabi \
+            g++-arm-linux-gnueabi \
+            cmake \
+            ninja-build \
+            python3-pyelftools
+
+      - name: Prepare CMake flags
+        id: flags
+        env:
+          LANG_CODE: ${{ inputs.language }}
+          F_LIVE_PHOTO: ${{ inputs.feat_live_photo }}
+        run: |
+          LIVE_ONOFF="OFF"
+          if [ "$F_LIVE_PHOTO" = "true" ]; then
+            LIVE_ONOFF="ON"
+          fi
+          LANG_ARGS="-DZVP_LANG_EN=OFF -DZVP_LANG_VI=OFF -DZVP_LANG_JA=OFF -DZVP_LANG_TH=OFF -DZVP_LANG_ID=OFF -DZVP_LANG_TW=OFF"
+          case "$LANG_CODE" in
+            en) LANG_ARGS="-DZVP_LANG_EN=ON -DZVP_LANG_VI=OFF -DZVP_LANG_JA=OFF -DZVP_LANG_TH=OFF -DZVP_LANG_ID=OFF -DZVP_LANG_TW=OFF" ;;
+            vi) LANG_ARGS="-DZVP_LANG_EN=OFF -DZVP_LANG_VI=ON -DZVP_LANG_JA=OFF -DZVP_LANG_TH=OFF -DZVP_LANG_ID=OFF -DZVP_LANG_TW=OFF" ;;
+            ja) LANG_ARGS="-DZVP_LANG_EN=OFF -DZVP_LANG_VI=OFF -DZVP_LANG_JA=ON -DZVP_LANG_TH=OFF -DZVP_LANG_ID=OFF -DZVP_LANG_TW=OFF" ;;
+            th) LANG_ARGS="-DZVP_LANG_EN=OFF -DZVP_LANG_VI=OFF -DZVP_LANG_JA=OFF -DZVP_LANG_TH=ON -DZVP_LANG_ID=OFF -DZVP_LANG_TW=OFF" ;;
+            id) LANG_ARGS="-DZVP_LANG_EN=OFF -DZVP_LANG_VI=OFF -DZVP_LANG_JA=OFF -DZVP_LANG_TH=OFF -DZVP_LANG_ID=ON -DZVP_LANG_TW=OFF" ;;
+            tw) LANG_ARGS="-DZVP_LANG_EN=OFF -DZVP_LANG_VI=OFF -DZVP_LANG_JA=OFF -DZVP_LANG_TH=OFF -DZVP_LANG_ID=OFF -DZVP_LANG_TW=ON" ;;
+          esac
+          COMMON_ARGS="-DZVP_PROFILE=CUSTOM -DZVP_FEAT_LIVE_PHOTO=${LIVE_ONOFF} -DZVP_ENABLE_RAW14_PATCH=ON -DZVP_ENABLE_AWB_PATCH=ON"
+          ARM_ARGS="${COMMON_ARGS} ${LANG_ARGS}"
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          echo "common_args=${COMMON_ARGS}" >> "$GITHUB_OUTPUT"
+          echo "arm_args=${ARM_ARGS}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Run host unit tests (ctest)
+        run: |
+          cmake -G Ninja -B build-host -DZVP_BUILD_HOST_TESTS=ON ${{ steps.flags.outputs.common_args }}
+          cmake --build build-host -j"$(nproc)"
+          ctest --test-dir build-host --output-on-failure
+
+      - name: Cross-compile ARM soft-float libzve10plugin.so
+        run: |
+          rc=0
+          cmake -G Ninja -B build-arm \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/zve10_arm_soft.cmake \
+            ${{ steps.flags.outputs.arm_args }} > cmake-arm-config.log 2>&1 || rc=$?
+          cat cmake-arm-config.log
+          [ "$rc" -eq 0 ] || exit "$rc"
+          cmake --build build-arm --target zve10plugin -j"$(nproc)"
+
+      - name: Verify ELF / ARMv7 soft-float / GLIBC <= 2.11.2 ABI
+        run: |
+          rc=0
+          python3 tools/verify_elf_abi.py build-arm/libzve10plugin.so > abi-verify.log 2>&1 || rc=$?
+          cat abi-verify.log
+          [ "$rc" -eq 0 ] || exit "$rc"
+
+      - name: Package artifact & manifest
+        env:
+          LANG_CODE: ${{ inputs.language }}
+          SHORT_SHA: ${{ steps.flags.outputs.short_sha }}
+        run: |
+          mkdir -p dist
+          cp build-arm/libzve10plugin.so dist/libzve10plugin.so
+          (cd dist && sha256sum libzve10plugin.so > SHA256SUMS.txt)
+          SO_BYTES="$(stat -c '%s' dist/libzve10plugin.so)"
+          SO_SHA256="$(awk '{print $1}' dist/SHA256SUMS.txt)"
+          FEAT_LINE="$(grep '\[ZVP\] Profile=' cmake-arm-config.log | tail -n1 || true)"
+          cat > dist/build_manifest.txt <<EOF
+          ZVE10-Plugin MyFork Build Manifest
+          ==================================
+          Commit:      $(git rev-parse HEAD)
+          Build Time:  $(date -u '+%Y-%m-%d %H:%M:%S UTC')
+          Profile:     CUSTOM (all ON except LIVE_PHOTO=OFF)
+          Language:    ${LANG_CODE}
+          Output File: libzve10plugin.so
+          File Size:   ${SO_BYTES} bytes
+          SHA256:      ${SO_SHA256}
+
+          Resolved Features:
+          ${FEAT_LINE}
+
+          ABI Verification:
+          $(cat abi-verify.log)
+          EOF
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zve10-plugin-v116-nolive-${{ inputs.language }}-${{ steps.flags.outputs.short_sha }}
+          path: |
+            dist/libzve10plugin.so
+            dist/build_manifest.txt
+            dist/SHA256SUMS.txt
+          retention-days: 30
