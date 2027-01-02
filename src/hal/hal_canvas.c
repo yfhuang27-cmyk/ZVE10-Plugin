@@ -6,6 +6,30 @@
 #include <string.h>
 #include <unistd.h>
 
+static unsigned long parse_u32_simple(const char *s)
+{
+    unsigned long val = 0;
+    while (*s == ' ' || *s == '\t') s++;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+        s += 2;
+        while (*s) {
+            unsigned d;
+            if (*s >= '0' && *s <= '9') d = (unsigned)(*s - '0');
+            else if (*s >= 'a' && *s <= 'f') d = (unsigned)(*s - 'a' + 10);
+            else if (*s >= 'A' && *s <= 'F') d = (unsigned)(*s - 'A' + 10);
+            else break;
+            val = (val << 4) | d;
+            s++;
+        }
+    } else {
+        while (*s >= '0' && *s <= '9') {
+            val = val * 10u + (unsigned)(*s - '0');
+            s++;
+        }
+    }
+    return val;
+}
+
 typedef void    *(*fn_ws_get_instance_t)(void);
 typedef void    *(*fn_ws_layer_op_t)(void *ws, const uint32_t *core_id);
 typedef void     (*fn_layer_bool_t)(void *layer, bool val);
@@ -505,7 +529,7 @@ int zvp_bridge_ensure_canvas(zvp_native_bridge_t *br)
         if (fp) {
             char buf[32] = { 0 };
             if (fgets(buf, sizeof(buf), fp)) {
-                unsigned long v = strtoul(buf, NULL, 0);
+                unsigned long v = parse_u32_simple(buf);
                 if (v <= 0x1000u) chosen_fmt = (int)v;
             }
             fclose(fp);
@@ -514,7 +538,7 @@ int zvp_bridge_ensure_canvas(zvp_native_bridge_t *br)
         if (fp) {
             char buf[32] = { 0 };
             if (fgets(buf, sizeof(buf), fp)) {
-                s_rgba_order = (int)strtol(buf, NULL, 0);
+                s_rgba_order = (int)parse_u32_simple(buf);
             }
             fclose(fp);
         }
@@ -561,7 +585,7 @@ int zvp_bridge_ensure_canvas(zvp_native_bridge_t *br)
         if (fp_pref) {
             char buf[32] = { 0 };
             if (fgets(buf, sizeof(buf), fp_pref)) {
-                int pref = (int)strtol(buf, NULL, 0);
+                int pref = (int)parse_u32_simple(buf);
                 if (pref >= 1 && pref <= 4) {
                     int prc = s_obj.fbrm_set_pref(pref);
                     zvp_logf("[rgba_probe] fbrmSetScreenPreference(%d) rc=%d", pref, prc);
@@ -865,7 +889,7 @@ void zvp_bridge_blit_argb8888(zvp_native_bridge_t *br,
                 FILE *fpo = fopen("/setting/zvp/rgba_order", "r");
                 if (fpo) {
                     char ob[16] = { 0 };
-                    if (fgets(ob, sizeof(ob), fpo)) s_ord_val = (int)strtol(ob, NULL, 0);
+                    if (fgets(ob, sizeof(ob), fpo)) s_ord_val = (int)parse_u32_simple(ob);
                     fclose(fpo);
                 }
             }
