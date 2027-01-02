@@ -1391,11 +1391,7 @@ static void tools_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
                                : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉"),
                         snd_on ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL);
     char snd_card_desc[96];
-    snprintf(snd_card_desc, sizeof(snd_card_desc), "%s\n%s",
-             cur_snd,
-             rt->mini_widget_enabled
-                 ? ZVP_TR("浮窗: 开", "Mini: ON", "Mini: Bật", "ミニ: 入", "มินิ: เปิด", "Mini: ON", "浮窗: 開")
-                 : ZVP_TR("浮窗: 关", "Mini: OFF", "Mini: Tắt", "ミニ: 切", "มินิ: ปิด", "Mini: OFF", "浮窗: 關"));
+    snprintf(snd_card_desc, sizeof(snd_card_desc), "%s", cur_snd);
     zvp_ui_set_label_if_changed(s_tools.lbl_snd_card_desc, snd_card_desc);
     zvp_ui_set_mini_btn_tone(s_tools.btn_snd_card_toggle, snd_on ? ZVP_UI_TONE_RED : ZVP_UI_TONE_AMBER);
     zvp_ui_set_label_if_changed(s_tools.lbl_snd_card_toggle,
