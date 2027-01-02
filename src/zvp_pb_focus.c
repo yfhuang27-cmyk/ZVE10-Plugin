@@ -1185,6 +1185,29 @@ static volatile int32_t  s_last_logged_idx = -1;
 static bool              s_hook_installed = false;
 static uint32_t          s_hook_addr = 0u;
 
+/* viewUnified2.so PAS_IndexFooter 缩放图光标挂钩（零 I/O 纯观测） */
+static const uint8_t k_idx_clip_orig[16] = {
+    0xF0u, 0xB5u, 0x05u, 0x46u, 0x89u, 0xB0u, 0x00u, 0xF5u,
+    0x30u, 0x60u, 0x0Eu, 0x46u, 0x00u, 0xAFu, 0x08u, 0x30u
+};
+static const uint8_t k_idx_dcf_orig[16] = {
+    0x2Du, 0xE9u, 0xF0u, 0x41u, 0x06u, 0x46u, 0x8Cu, 0xB0u,
+    0x00u, 0xF5u, 0x30u, 0x60u, 0x14u, 0x46u, 0x00u, 0xAFu
+};
+extern void     zvp_idx_clip_tramp(void *self, const char *clip_name);
+extern uint32_t zvp_idx_clip_resume;
+extern void     zvp_idx_dcf_tramp(void *self, uint32_t dir_num, uint32_t file_num);
+extern uint32_t zvp_idx_dcf_resume;
+
+static bool              s_grid_hooks_installed = false;
+static uint32_t          s_idx_clip_addr = 0u;
+static uint32_t          s_idx_dcf_addr = 0u;
+static volatile int      s_grid_lock = 0;
+static uint8_t           s_grid_kind = 0u; /* 0=none, 1=dcf photo, 2=clip mp4 */
+static uint32_t          s_grid_dir = 0u;
+static uint32_t          s_grid_file = 0u;
+static char              s_grid_clip[48];
+
 typedef int (*pbf_fn_pb_open_t)(void);
 static pbf_fn_pb_open_t s_fn_pb_open = NULL;
 
@@ -1416,8 +1439,108 @@ static uint32_t zvp_pbf_hook_e49750(uint32_t a, uint32_t rot_deg, uint32_t auto_
     return (uint32_t)idx;
 }
 
+__attribute__((noinline, used))
+static void zvp_idx_clip_hook(void *self, const char *clip_name)
+{
+    if (clip_name && clip_name[0]) {
+        bool changed = false;
+        char snap[48];
+        size_t n = 0u;
+        while (n + 1u < sizeof(snap) && clip_name[n]) {
+            unsigned char c = (unsigned char)clip_name[n];
+            if (c < 0x20u || c > 0x7Eu) break;
+            snap[n++] = (char)c;
+        }
+        snap[n] = '\0';
+        if (n >= 4u) {
+            while (__sync_lock_test_and_set(&s_grid_lock, 1)) {}
+            if (s_grid_kind != 2u || strcmp(s_grid_clip, snap) != 0) {
+                s_grid_kind = 2u;
+                snprintf(s_grid_clip, sizeof(s_grid_clip), "%s", snap);
+                s_grid_dir = 0u;
+                s_grid_file = 0u;
+                changed = true;
+            }
+            __sync_lock_release(&s_grid_lock);
+            if (changed) {
+                zvp_logf("[pbf] grid clip: %s", snap);
+            }
+        }
+    }
+    zvp_idx_clip_tramp(self, clip_name);
+}
+
+__attribute__((noinline, used))
+static void zvp_idx_dcf_hook(void *self, uint32_t dir_num, uint32_t file_num)
+{
+    if (dir_num >= 1u && dir_num <= 999u && file_num >= 1u && file_num <= 9999u) {
+        bool changed = false;
+        while (__sync_lock_test_and_set(&s_grid_lock, 1)) {}
+        if (s_grid_kind != 1u || s_grid_dir != dir_num || s_grid_file != file_num) {
+            s_grid_kind = 1u;
+            s_grid_dir = dir_num;
+            s_grid_file = file_num;
+            s_grid_clip[0] = '\0';
+            changed = true;
+        }
+        __sync_lock_release(&s_grid_lock);
+        if (changed) {
+            zvp_logf("[pbf] grid dcf: %03u-%04u", (unsigned)dir_num, (unsigned)file_num);
+        }
+    }
+    zvp_idx_dcf_tramp(self, dir_num, file_num);
+}
+
+static void pbf_install_grid_hooks(void)
+{
+    if (s_grid_hooks_installed) return;
+    uintptr_t v2_base = zvp_hal_find_module_base("viewUnified2.so");
+    if (!v2_base) {
+        return;
+    }
+    uintptr_t clip_addr = v2_base + 0x008BE3E4u;
+    uintptr_t dcf_addr  = v2_base + 0x008BE6E8u;
+    uint8_t p1[16], p2[16];
+    if (zvp_hal_read_mem(clip_addr, p1, sizeof(p1)) != 0 ||
+        zvp_hal_read_mem(dcf_addr, p2, sizeof(p2)) != 0) {
+        zvp_logf("[pbf] grid hooks skipped: read preamble failed");
+        return;
+    }
+    if (memcmp(p1, k_idx_clip_orig, sizeof(k_idx_clip_orig)) != 0 ||
+        memcmp(p2, k_idx_dcf_orig, sizeof(k_idx_dcf_orig)) != 0) {
+        zvp_logf("[pbf] grid hooks skipped: preamble mismatch");
+        return;
+    }
+    uint32_t r1 = (uint32_t)(clip_addr + 12u) | 1u;
+    uint32_t r2 = (uint32_t)(dcf_addr + 12u) | 1u;
+    if (zvp_hal_write_mem((uintptr_t)&zvp_idx_clip_resume, &r1, sizeof(r1)) != 0 ||
+        zvp_hal_write_mem((uintptr_t)&zvp_idx_dcf_resume, &r2, sizeof(r2)) != 0) {
+        zvp_logf("[pbf] grid hooks skipped: resume write failed");
+        return;
+    }
+    uint8_t b1[12], b2[12];
+    pbf_encode_thumb_abs_branch(b1, (uint32_t)(uintptr_t)&zvp_idx_clip_hook);
+    pbf_encode_thumb_abs_branch(b2, (uint32_t)(uintptr_t)&zvp_idx_dcf_hook);
+    if (zvp_hal_write_mem(clip_addr, b1, sizeof(b1)) != 0) {
+        zvp_logf("[pbf] grid clip hook write failed");
+        return;
+    }
+    if (zvp_hal_write_mem(dcf_addr, b2, sizeof(b2)) != 0) {
+        (void)zvp_hal_write_mem(clip_addr, k_idx_clip_orig, 12u);
+        zvp_logf("[pbf] grid dcf hook write failed");
+        return;
+    }
+    __sync_synchronize();
+    s_idx_clip_addr = (uint32_t)clip_addr;
+    s_idx_dcf_addr  = (uint32_t)dcf_addr;
+    s_grid_hooks_installed = true;
+    zvp_logf("[pbf] grid footer hooks installed: v2=0x%x clip=0x%x dcf=0x%x",
+             (unsigned)v2_base, (unsigned)clip_addr, (unsigned)dcf_addr);
+}
+
 int zvp_pb_focus_install_hook(void)
 {
+    pbf_install_grid_hooks();
     if (s_hook_installed) {
         return 0;
     }
@@ -1465,6 +1588,12 @@ int zvp_pb_focus_install_hook(void)
 
 void zvp_pb_focus_uninstall_hook(void)
 {
+    if (s_grid_hooks_installed) {
+        s_grid_hooks_installed = false;
+        __sync_synchronize();
+        if (s_idx_clip_addr) (void)zvp_hal_write_mem((uintptr_t)s_idx_clip_addr, k_idx_clip_orig, 12u);
+        if (s_idx_dcf_addr)  (void)zvp_hal_write_mem((uintptr_t)s_idx_dcf_addr, k_idx_dcf_orig, 12u);
+    }
     if (!s_hook_installed || !s_hook_addr) {
         return;
     }
@@ -1551,6 +1680,7 @@ bool zvp_pb_focus_tick(uint64_t now_ms)
                 s_open_logs = 0u;
                 s_last_parse_ms = 0u;
                 s_preview_logs = 0u;
+                pbf_install_grid_hooks();
                 zvp_logf("[pbf] playback open");
             }
         }
@@ -1733,6 +1863,25 @@ void zvp_pb_focus_set_internal_open_tid(unsigned long tid)
     __atomic_store_n(&s_pb_internal_open_tid, tid, __ATOMIC_RELEASE);
 }
 
+int zvp_pb_focus_get_grid_cursor(uint32_t *out_dir, uint32_t *out_file,
+                                 char *out_clip, size_t clip_cap)
+{
+    if (out_dir) *out_dir = 0u;
+    if (out_file) *out_file = 0u;
+    if (out_clip && clip_cap > 0u) out_clip[0] = '\0';
+    int kind = 0;
+    while (__sync_lock_test_and_set(&s_grid_lock, 1)) {}
+    kind = (int)s_grid_kind;
+    if (kind == 1) {
+        if (out_dir) *out_dir = s_grid_dir;
+        if (out_file) *out_file = s_grid_file;
+    } else if (kind == 2 && out_clip && clip_cap > 0u) {
+        snprintf(out_clip, clip_cap, "%s", s_grid_clip);
+    }
+    __sync_lock_release(&s_grid_lock);
+    return kind;
+}
+
 bool zvp_pb_focus_is_playback_open(void)
 {
     return __atomic_load_n(&s_pb_open_atomic, __ATOMIC_ACQUIRE) != 0;
@@ -1830,6 +1979,14 @@ bool zvp_pb_focus_is_single_preview(void)
 void zvp_pb_focus_set_internal_open_tid(unsigned long tid)
 {
     (void)tid;
+}
+
+int zvp_pb_focus_get_grid_cursor(uint32_t *out_dir, uint32_t *out_file,
+                                 char *out_clip, size_t clip_cap)
+{
+    (void)out_dir; (void)out_file;
+    if (out_clip && clip_cap > 0u) out_clip[0] = '\0';
+    return 0;
 }
 
 bool zvp_pb_focus_is_playback_open(void)

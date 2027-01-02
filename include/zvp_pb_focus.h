@@ -189,6 +189,10 @@ const char *zvp_pb_focus_current_media_path(void);
 bool zvp_pb_focus_is_single_preview(void);
 /* 标记当前正在执行插件内部只读 Fsys_Open 的线程（避免 FTP 上传读卡污染回放当前路径与对焦框）。 */
 void zvp_pb_focus_set_internal_open_tid(unsigned long tid);
+/* 读取原厂 30 格缩放图页面 (PAS_IndexFooter) 当前橙色光标指向的媒体：
+ * 返回 2=视频 clip (写入 out_clip)，1=DCF 照片 (写入 out_dir/out_file)，0=未捕获。 */
+int  zvp_pb_focus_get_grid_cursor(uint32_t *out_dir, uint32_t *out_file,
+                                  char *out_clip, size_t clip_cap);
 
 /* 平台侧：当前是否处于回放模式（同步自 WrapperSettingUtil::isPlaybackOpen）。 */
 bool zvp_pb_focus_is_playback_open(void);

@@ -314,6 +314,10 @@ const char *zvp_share_ftp_wm_style_slug(uint8_t style);
 int    zvp_share_toggle_auto_start(zvp_share_ctx_t *ctx);
 int    zvp_share_trigger_ftp_push(zvp_share_ctx_t *ctx);
 bool   zvp_share_ftp_is_running(void);
+int    zvp_share_resolve_dcf_path(uint32_t dir_num, uint32_t file_num,
+                                  char *out_path, size_t cap);
+int    zvp_share_resolve_clip_path(const char *clip_name,
+                                   char *out_path, size_t cap);
 
 /* 传输优化辅助：ETag 指纹与综合状态 JSON */
 size_t zvp_share_build_etag(const char *path, uint64_t size_bytes, char *out_buf, size_t cap);

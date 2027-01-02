@@ -2485,3 +2485,108 @@ int zvp_bridge_init_share_ops(zvp_share_platform_ops_t *out_ops)
     out_ops->log_msg       = share_plat_log;
     return 0;
 }
+
+int zvp_share_resolve_clip_path(const char *clip_name, char *out_path, size_t cap)
+{
+    if (!clip_name || !clip_name[0] || !out_path || cap == 0u) return -EINVAL;
+    out_path[0] = '\0';
+    char cand[128];
+    for (int d = 0; d < 2; ++d) {
+        snprintf(cand, sizeof(cand), "%c:/PRIVATE/M4ROOT/CLIP/%s.MP4", (char)('A' + d), clip_name);
+        uint64_t sz = 0u;
+        if (share_plat_stat_path(cand, &sz, NULL) == 0 && sz > 0u) {
+            snprintf(out_path, cap, "%s", cand);
+            return 0;
+        }
+    }
+    return -ENOENT;
+}
+
+int zvp_share_resolve_dcf_path(uint32_t dir_num, uint32_t file_num, char *out_path, size_t cap)
+{
+    if (dir_num < 1u || dir_num > 999u || file_num < 1u || file_num > 9999u ||
+        !out_path || cap == 0u) {
+        return -EINVAL;
+    }
+    out_path[0] = '\0';
+    static const char *const k_pats[4] = {
+        "%c:/DCIM/%03uMSDCF/_DSC%04u.JPG",
+        "%c:/DCIM/%03uMSDCF/DSC0%04u.JPG",
+        "%c:/DCIM/%03uMSDCF/_DSC%04u.HIF",
+        "%c:/DCIM/%03uMSDCF/_DSC%04u.ARW",
+    };
+    char cand[128];
+    for (int d = 0; d < 2; ++d) {
+        char drv = (char)('A' + d);
+        for (int p = 0; p < 4; ++p) {
+            snprintf(cand, sizeof(cand), k_pats[p], drv, (unsigned)dir_num, (unsigned)file_num);
+            uint64_t sz = 0u;
+            if (share_plat_stat_path(cand, &sz, NULL) == 0 && sz > 0u) {
+                snprintf(out_path, cap, "%s", cand);
+                return 0;
+            }
+        }
+    }
+    /* 回退：扫描非标准前缀目录（如 107_FUJI）并匹配文件名末尾 4 位编号 */
+    char dir_pfx[8];
+    char num_sfx[8];
+    snprintf(dir_pfx, sizeof(dir_pfx), "%03u", (unsigned)dir_num);
+    snprintf(num_sfx, sizeof(num_sfx), "%04u", (unsigned)file_num);
+    zvp_hal_fsys_io_lock();
+    resolve_fsys();
+    if (!s_fs_first || !s_fs_next) {
+        zvp_hal_fsys_io_unlock();
+        return -ENOSYS;
+    }
+    uint8_t fi_dir[128];
+    uint8_t fi_file[128];
+    char best_arw[128] = { 0 };
+    for (int d = 0; d < 2; ++d) {
+        char dcim_root[24];
+        snprintf(dcim_root, sizeof(dcim_root), "%c:/DCIM", (char)('A' + d));
+        char matched_dirs[8][32];
+        uint32_t mcnt = 0u;
+        char used_pat[96] = { 0 };
+        if (fsys_find_first_any(dcim_root, fi_dir, used_pat, sizeof(used_pat)) == 0) {
+            do {
+                const char *sn = NULL;
+                memcpy(&sn, fi_dir, sizeof(sn));
+                uint8_t attr = fi_dir[38u];
+                if (!sn || !(attr & 0x10u)) continue;
+                if (strncmp(sn, dir_pfx, 3u) == 0 && mcnt < 8u) {
+                    snprintf(matched_dirs[mcnt++], sizeof(matched_dirs[0]), "%s", sn);
+                }
+            } while (s_fs_next(fi_dir) == 0);
+        }
+        for (uint32_t s = 0u; s < mcnt; ++s) {
+            char folder[64];
+            snprintf(folder, sizeof(folder), "%s/%s", dcim_root, matched_dirs[s]);
+            char up2[96] = { 0 };
+            if (fsys_find_first_any(folder, fi_file, up2, sizeof(up2)) != 0) continue;
+            do {
+                const char *fn = NULL;
+                memcpy(&fn, fi_file, sizeof(fn));
+                uint8_t attr = fi_file[38u];
+                if (!fn || (attr & 0x10u)) continue;
+                const char *dot = strrchr(fn, '.');
+                if (!dot || (size_t)(dot - fn) < 4u) continue;
+                if (strncmp(dot - 4, num_sfx, 4u) != 0) continue;
+                if (strcasecmp(dot, ".JPG") == 0 || strcasecmp(dot, ".JPEG") == 0 ||
+                    strcasecmp(dot, ".HIF") == 0 || strcasecmp(dot, ".HEIF") == 0) {
+                    snprintf(out_path, cap, "%s/%s", folder, fn);
+                    zvp_hal_fsys_io_unlock();
+                    return 0;
+                }
+                if (strcasecmp(dot, ".ARW") == 0 && !best_arw[0]) {
+                    snprintf(best_arw, sizeof(best_arw), "%s/%s", folder, fn);
+                }
+            } while (s_fs_next(fi_file) == 0);
+        }
+    }
+    zvp_hal_fsys_io_unlock();
+    if (best_arw[0]) {
+        snprintf(out_path, cap, "%s", best_arw);
+        return 0;
+    }
+    return -ENOENT;
+}

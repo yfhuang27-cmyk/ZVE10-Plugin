@@ -49,3 +49,69 @@ zvp_pbf_e49750_tramp:
 .hidden zvp_pbf_e49750_resume
 zvp_pbf_e49750_resume:
     .word 0
+
+/* ============================================================================
+ * viewUnified2.so + 0x008be3e4 (PAS_IndexFooter::setClipName) Thumb 蹦床
+ *
+ * 原函数入口前 12 字节（FW 2.02 / 2.03 实测）：
+ *   8be3e4: f0 b5        push  {r4, r5, r6, r7, lr}
+ *   8be3e6: 05 46        mov   r5, r0
+ *   8be3e8: 89 b0        sub   sp, #0x24
+ *   8be3ea: 00 f5 30 60  add.w r0, r0, #0xb00
+ *   8be3ee: 0e 46        mov   r6, r1
+ * 零 PC 相对指令，恰好 12 字节指令边界。
+ */
+.balign 4
+.global zvp_idx_clip_tramp
+.hidden zvp_idx_clip_tramp
+.type zvp_idx_clip_tramp, %function
+.thumb_func
+zvp_idx_clip_tramp:
+    push    {r4, r5, r6, r7, lr}
+    mov     r5, r0
+    sub     sp, #0x24
+    add.w   r0, r0, #0xb00
+    mov     r6, r1
+    ldr     r12, 1f
+    ldr     r12, [r12]
+    bx      r12
+.balign 4
+1:  .word   zvp_idx_clip_resume
+
+.balign 4
+.global zvp_idx_clip_resume
+.hidden zvp_idx_clip_resume
+zvp_idx_clip_resume:
+    .word 0
+
+/* ============================================================================
+ * viewUnified2.so + 0x008be6e8 (PAS_IndexFooter::setDcfDirFile) Thumb 蹦床
+ *
+ * 原函数入口前 12 字节（FW 2.02 / 2.03 实测）：
+ *   8be6e8: 2d e9 f0 41  push.w {r4, r5, r6, r7, r8, lr}
+ *   8be6ec: 06 46        mov    r6, r0
+ *   8be6ee: 8c b0        sub    sp, #0x30
+ *   8be6f0: 00 f5 30 60  add.w  r0, r0, #0xb00
+ * 零 PC 相对指令，恰好 12 字节指令边界。
+ */
+.balign 4
+.global zvp_idx_dcf_tramp
+.hidden zvp_idx_dcf_tramp
+.type zvp_idx_dcf_tramp, %function
+.thumb_func
+zvp_idx_dcf_tramp:
+    push.w  {r4, r5, r6, r7, r8, lr}
+    mov     r6, r0
+    sub     sp, #0x30
+    add.w   r0, r0, #0xb00
+    ldr     r12, 1f
+    ldr     r12, [r12]
+    bx      r12
+.balign 4
+1:  .word   zvp_idx_dcf_resume
+
+.balign 4
+.global zvp_idx_dcf_resume
+.hidden zvp_idx_dcf_resume
+zvp_idx_dcf_resume:
+    .word 0

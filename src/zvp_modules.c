@@ -960,6 +960,43 @@ static void pb_dispatch_one(zvp_runtime_t *rt, const zvp_share_media_item_t *it,
     }
 }
 
+static const char *pb_resolve_current_path(zvp_runtime_t *rt, char *buf, size_t cap,
+                                           bool *out_in_grid)
+{
+    if (out_in_grid) *out_in_grid = false;
+    if (!buf || cap == 0u) return "";
+    buf[0] = '\0';
+#if !defined(ZVP_HOST_TEST) && ZVP_FEAT_PB_FOCUS
+    if (zvp_pb_focus_is_single_preview()) {
+        const char *sp = zvp_pb_focus_current_media_path();
+        if (sp && sp[0]) {
+            snprintf(buf, cap, "%s", sp);
+            return buf;
+        }
+        return "";
+    }
+    if (out_in_grid) *out_in_grid = true;
+    uint32_t dir_num = 0u, file_num = 0u;
+    char clip[48] = { 0 };
+    int gk = zvp_pb_focus_get_grid_cursor(&dir_num, &file_num, clip, sizeof(clip));
+    if (gk == 2 && clip[0]) {
+        if (zvp_share_resolve_clip_path(clip, buf, cap) == 0 && buf[0]) {
+            return buf;
+        }
+        zvp_logf("[share] grid clip resolve fail: %s", clip);
+    } else if (gk == 1 && dir_num > 0u && file_num > 0u) {
+        if (zvp_share_resolve_dcf_path(dir_num, file_num, buf, cap) == 0 && buf[0]) {
+            return buf;
+        }
+        zvp_logf("[share] grid dcf resolve fail: %03u-%04u", (unsigned)dir_num, (unsigned)file_num);
+    }
+    (void)rt;
+#else
+    (void)rt;
+#endif
+    return "";
+}
+
 static void pb_send_batch_or_current(zvp_runtime_t *rt, uint8_t dest_ov, uint64_t now_ms,
                                      bool only_batch, bool *out_need_overlay_sync)
 {
@@ -991,22 +1028,13 @@ static void pb_send_batch_or_current(zvp_runtime_t *rt, uint8_t dest_ov, uint64_
         zvp_logf("[share] pb_send batch total=%u sent=%u wait=%u over=%u dest=%u",
                  (unsigned)total, (unsigned)sent, (unsigned)wait_wifi, (unsigned)oversize, (unsigned)eff_dest);
     } else if (!only_batch) {
-#if !defined(ZVP_HOST_TEST) && ZVP_FEAT_PB_FOCUS
-        if (!zvp_pb_focus_is_single_preview()) {
-            zvp_share_set_pb_toast(&rt->share, "请点开单张后再选/发", 1u, now_ms, 2800u);
-            zvp_logf("[share] pb_send blocked in grid view (not single preview)");
-            if (out_need_overlay_sync) *out_need_overlay_sync = true;
-            return;
-        }
-#endif
-        const char *cur_pb = "";
-#if !defined(ZVP_HOST_TEST) && ZVP_FEAT_PB_FOCUS
-        cur_pb = zvp_pb_focus_current_media_path();
-#endif
+        char cur_buf[96];
+        bool in_grid = false;
+        const char *cur_pb = pb_resolve_current_path(rt, cur_buf, sizeof(cur_buf), &in_grid);
         zvp_share_media_item_t it;
         if (!pb_build_media_item(cur_pb, dest_ov, &rt->share.cfg, &it)) {
-            zvp_share_set_pb_toast(&rt->share, "未检测到照片/视频", 3u, now_ms, 2600u);
-            zvp_logf("[share] pb_send skipped: invalid path '%s'", cur_pb ? cur_pb : "");
+            zvp_share_set_pb_toast(&rt->share, in_grid ? "未定位光标文件" : "未检测到照片/视频", 3u, now_ms, 2600u);
+            zvp_logf("[share] pb_send skipped (grid=%d): '%s'", in_grid ? 1 : 0, cur_pb ? cur_pb : "");
             if (out_need_overlay_sync) *out_need_overlay_sync = true;
             return;
         }
@@ -1210,21 +1238,12 @@ static bool mod_share_tick(zvp_runtime_t *rt, uint64_t now_ms,
             }
             if (out_need_ui_refresh) *out_need_ui_refresh = true;
         } else {
-#if !defined(ZVP_HOST_TEST) && ZVP_FEAT_PB_FOCUS
-            if (!zvp_pb_focus_is_single_preview()) {
-                zvp_share_set_pb_toast(&rt->share, "请点开单张后再选/发", 1u, now_ms, 2800u);
-                zvp_logf("[share] pb_batch toggle blocked in grid view");
-                if (out_need_overlay_sync) *out_need_overlay_sync = true;
-                return false;
-            }
-#endif
-            const char *cur_pb = "";
-#if !defined(ZVP_HOST_TEST) && ZVP_FEAT_PB_FOCUS
-            cur_pb = zvp_pb_focus_current_media_path();
-#endif
+            char cur_buf[96];
+            bool in_grid = false;
+            const char *cur_pb = pb_resolve_current_path(rt, cur_buf, sizeof(cur_buf), &in_grid);
             zvp_share_media_item_t it;
             if (!pb_build_media_item(cur_pb, 0u, &rt->share.cfg, &it)) {
-                zvp_share_set_pb_toast(&rt->share, "未检测到照片/视频", 3u, now_ms, 2200u);
+                zvp_share_set_pb_toast(&rt->share, in_grid ? "未定位光标文件" : "未检测到照片/视频", 3u, now_ms, 2200u);
             } else {
                 int pos = pb_sel_find(it.path);
                 char tmsg[64];
