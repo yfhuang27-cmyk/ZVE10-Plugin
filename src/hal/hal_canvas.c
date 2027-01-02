@@ -1,8 +1,10 @@
 #define _GNU_SOURCE
 #include "zvp_hal.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef void    *(*fn_ws_get_instance_t)(void);
 typedef void    *(*fn_ws_layer_op_t)(void *ws, const uint32_t *core_id);
@@ -29,7 +31,13 @@ typedef void     (*fn_create_param_arena_t)(void *param, uint8_t arena_id);
 
 typedef void    *(*fn_img_sys_get_t)(void *img_data);
 typedef uint32_t (*fn_img_get_resid_t)(const void *img_data);
+typedef int      (*fn_img_get_fmt_t)(const void *img_data);
+typedef void     (*fn_img_ctor_t)(void *img_data);
+typedef void     (*fn_img_dtor_t)(void *img_data);
+typedef void     (*fn_img_detach_t)(void *img_data);
 typedef void    *(*fn_gfx_get_internal_t)(void *gfx_img);
+typedef void     (*fn_widget_set_rgba8888_t)(void *w);
+typedef int      (*fn_fbrm_set_pref_t)(int pref);
 
 typedef int      (*fn_grm_lock_bits_t)(void *bmp, int plane, void **out_bits);
 typedef int      (*fn_grm_unlock_bits_t)(void *bmp);
@@ -71,7 +79,13 @@ typedef struct zvp_libobj_api {
 
     fn_img_sys_get_t        img_sys_get;
     fn_img_get_resid_t      img_get_resid;
+    fn_img_get_fmt_t        img_get_fmt;
+    fn_img_ctor_t           img_ctor;
+    fn_img_dtor_t           img_dtor;
+    fn_img_detach_t         img_detach;
     fn_gfx_get_internal_t   gfx_get_internal;
+    fn_widget_set_rgba8888_t widget_set_rgba8888;
+    fn_fbrm_set_pref_t      fbrm_set_pref;
 
     fn_grm_lock_bits_t      grm_lock_bits;
     fn_grm_unlock_bits_t    grm_unlock_bits;
@@ -149,7 +163,13 @@ static int resolve_libobj_symbols(zvp_native_bridge_t *br)
 
     RESOLVE_REQ(img_sys_get, fn_img_sys_get_t, "_ZN5libra9ImageData16sys_getImageDataEv");
     RESOLVE_REQ(img_get_resid, fn_img_get_resid_t, "_ZNK5libra9ImageData8getResIDEv");
+    RESOLVE_OPT(img_get_fmt, fn_img_get_fmt_t, "_ZNK5libra9ImageData14getPixelFormatEv");
+    RESOLVE_OPT(img_ctor, fn_img_ctor_t, "_ZN5libra9ImageDataC1Ev");
+    RESOLVE_OPT(img_dtor, fn_img_dtor_t, "_ZN5libra9ImageDataD1Ev");
+    RESOLVE_OPT(img_detach, fn_img_detach_t, "_ZN5libra9ImageData6detachEv");
     RESOLVE_REQ(gfx_get_internal, fn_gfx_get_internal_t, "_ZN2ux4core13GraphicsImage21sys_getInternalObjectEPv");
+    RESOLVE_OPT(widget_set_rgba8888, fn_widget_set_rgba8888_t, "_ZN20LayoutableWidgetBase11setRGBA8888Ev");
+    RESOLVE_OPT(fbrm_set_pref, fn_fbrm_set_pref_t, "GRM_fbrmSetScreenPreference");
 
     RESOLVE_REQ(grm_lock_bits, fn_grm_lock_bits_t, "GRM_bitmapWriteLockBits");
     RESOLVE_REQ(grm_unlock_bits, fn_grm_unlock_bits_t, "GRM_bitmapWriteUnlockBits");
@@ -436,20 +456,121 @@ int zvp_bridge_ensure_canvas(zvp_native_bridge_t *br)
     s_obj.cacheimg_set_size(cw, (float)ZVP_SCREEN_WIDTH, (float)ZVP_SCREEN_HEIGHT);
     *((uint8_t *)cw + ZVP_CACHEIMG_OFF_INIT_FLAG1) = 1u;
 
-    uint32_t param[16];
-    memset(param, 0, sizeof(param));
-    s_obj.create_param_ctor(param, ZVP_SCREEN_WIDTH, ZVP_SCREEN_HEIGHT, ZVP_PIXEL_FMT_RGBA4444);
-    if (s_obj.create_param_arena && s_obj.widget_get_arena) {
-        s_obj.create_param_arena(param, s_obj.widget_get_arena(cw));
+    static int s_rgba_order = 0; /* 0: ARGB/BGRA memcpy, 1: RGBA ([R,G,B,A] LE), 2: ABGR/BGRA swap */
+    int chosen_fmt = ZVP_PIXEL_FMT_RGBA4444;
+    bool try_probe = (access("/setting/zvp/try_rgba8888", F_OK) == 0);
+    uint8_t cw_arena = s_obj.widget_get_arena ? s_obj.widget_get_arena(cw) : 0u;
+    if (try_probe && s_obj.img_ctor && s_obj.img_dtor) {
+        static const int k_fmts[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x300, 0x301, 0x302, 0x303 };
+        zvp_logf("[rgba_probe] start arena=%u img_get_fmt=%p setRGBA8888=%p fbrm_pref=%p",
+                 (unsigned)cw_arena, (void *)s_obj.img_get_fmt,
+                 (void *)s_obj.widget_set_rgba8888, (void *)s_obj.fbrm_set_pref);
+        for (size_t i = 0; i < sizeof(k_fmts) / sizeof(k_fmts[0]); ++i) {
+            uint32_t tp[16];
+            memset(tp, 0, sizeof(tp));
+            s_obj.create_param_ctor(tp, 64, 64, k_fmts[i]);
+            if (s_obj.create_param_arena) {
+                s_obj.create_param_arena(tp, cw_arena);
+            }
+            uint8_t tid[64];
+            memset(tid, 0, sizeof(tid));
+            s_obj.img_ctor(tid);
+            int ok = s_obj.resmgr_create_img(tp, tid);
+            int16_t pitch = -1;
+            int gfmt = -1;
+            uint16_t rowpx = 0;
+            if (ok) {
+                void *gi = s_obj.img_sys_get(tid);
+                void *bm = gi ? s_obj.gfx_get_internal(gi) : NULL;
+                if (bm) {
+                    uintptr_t *vt = *(uintptr_t **)bm;
+                    if (vt && vt[0x20u / sizeof(uintptr_t)]) {
+                        typedef int (*fn_rb_t)(void *, int16_t *);
+                        ((fn_rb_t)vt[0x20u / sizeof(uintptr_t)])(bm, &pitch);
+                    }
+                    if (s_obj.grm_row_pixels) {
+                        s_obj.grm_row_pixels(bm, &rowpx);
+                    }
+                }
+                if (s_obj.img_get_fmt) gfmt = s_obj.img_get_fmt(tid);
+            }
+            zvp_logf("[rgba_probe] fmt=0x%x ok=%d pitch=%d rowpx=%u gfmt=0x%x",
+                     (unsigned)k_fmts[i], ok, (int)pitch, (unsigned)rowpx, (unsigned)gfmt);
+            if (ok && s_obj.img_detach) s_obj.img_detach(tid);
+            s_obj.img_dtor(tid);
+        }
+    }
+    if (try_probe) {
+        FILE *fp = fopen("/setting/zvp/rgba_fmt", "r");
+        if (fp) {
+            char buf[32] = { 0 };
+            if (fgets(buf, sizeof(buf), fp)) {
+                unsigned long v = strtoul(buf, NULL, 0);
+                if (v <= 0x1000u) chosen_fmt = (int)v;
+            }
+            fclose(fp);
+        }
+        fp = fopen("/setting/zvp/rgba_order", "r");
+        if (fp) {
+            char buf[32] = { 0 };
+            if (fgets(buf, sizeof(buf), fp)) {
+                s_rgba_order = (int)strtol(buf, NULL, 0);
+            }
+            fclose(fp);
+        }
     }
 
+    uint32_t param[16];
     void *img_data = (uint8_t *)cw + ZVP_CACHEIMG_OFF_IMGDATA;
-    int created = s_obj.resmgr_create_img(param, img_data);
-    if (!created && s_obj.create_param_arena) {
+    int created = 0;
+    int active_fmt = chosen_fmt;
+    if (chosen_fmt != ZVP_PIXEL_FMT_RGBA4444) {
+        memset(param, 0, sizeof(param));
+        s_obj.create_param_ctor(param, ZVP_SCREEN_WIDTH, ZVP_SCREEN_HEIGHT, chosen_fmt);
+        if (s_obj.create_param_arena && s_obj.widget_get_arena) {
+            s_obj.create_param_arena(param, cw_arena);
+        }
+        created = s_obj.resmgr_create_img(param, img_data);
+        if (!created && s_obj.create_param_arena) {
+            memset(param, 0, sizeof(param));
+            s_obj.create_param_ctor(param, ZVP_SCREEN_WIDTH, ZVP_SCREEN_HEIGHT, chosen_fmt);
+            created = s_obj.resmgr_create_img(param, img_data);
+        }
+        if (created) {
+            zvp_logf("[rgba_probe] 640x480 fmt=0x%x CREATED! order=%d", (unsigned)chosen_fmt, s_rgba_order);
+        } else {
+            zvp_logf("[rgba_probe] 640x480 fmt=0x%x FAILED -> fallback RGBA4444(7)", (unsigned)chosen_fmt);
+            active_fmt = ZVP_PIXEL_FMT_RGBA4444;
+        }
+    }
+    if (!created) {
         memset(param, 0, sizeof(param));
         s_obj.create_param_ctor(param, ZVP_SCREEN_WIDTH, ZVP_SCREEN_HEIGHT, ZVP_PIXEL_FMT_RGBA4444);
+        if (s_obj.create_param_arena && s_obj.widget_get_arena) {
+            s_obj.create_param_arena(param, cw_arena);
+        }
         created = s_obj.resmgr_create_img(param, img_data);
+        if (!created && s_obj.create_param_arena) {
+            memset(param, 0, sizeof(param));
+            s_obj.create_param_ctor(param, ZVP_SCREEN_WIDTH, ZVP_SCREEN_HEIGHT, ZVP_PIXEL_FMT_RGBA4444);
+            created = s_obj.resmgr_create_img(param, img_data);
+        }
     }
+    if (created && active_fmt != ZVP_PIXEL_FMT_RGBA4444 && s_obj.fbrm_set_pref) {
+        FILE *fp_pref = fopen("/setting/zvp/rgba_pref", "r");
+        if (fp_pref) {
+            char buf[32] = { 0 };
+            if (fgets(buf, sizeof(buf), fp_pref)) {
+                int pref = (int)strtol(buf, NULL, 0);
+                if (pref >= 1 && pref <= 4) {
+                    int prc = s_obj.fbrm_set_pref(pref);
+                    zvp_logf("[rgba_probe] fbrmSetScreenPreference(%d) rc=%d", pref, prc);
+                }
+            }
+            fclose(fp_pref);
+        }
+    }
+    (void)s_rgba_order;
     if (!created) {
         zvp_logf("ResourceManager::createImage(640x480, fmt=7) 失败");
         br->canvas_failed = true;
@@ -487,8 +608,8 @@ int zvp_bridge_ensure_canvas(zvp_native_bridge_t *br)
         s_obj.sprite_invalidate(sprite);
     }
 
-    zvp_logf("GEN_CacheInsImg 640x480 RGBA4444 画布初始化完成: rid=0x%x bmp=%p",
-             (unsigned)rid, bmp);
+    zvp_logf("GEN_CacheInsImg 640x480 fmt=0x%x 画布初始化完成: rid=0x%x bmp=%p",
+             (unsigned)active_fmt, (unsigned)rid, bmp);
     return 0;
 }
 
@@ -736,19 +857,31 @@ void zvp_bridge_blit_argb8888(zvp_native_bridge_t *br,
 
         if (is32) {
             uint32_t *dst_row32 = (uint32_t *)dst_row_bytes;
-            if (!rot180) {
-                memcpy(dst_row32 + x1, src_row, (size_t)w * sizeof(uint32_t));
-                if (count_nz) {
-                    for (int32_t col = 0; col < w; ++col) {
-                        if ((src_row[col] >> 24) != 0u) non_zero++;
-                    }
+            int order = 0;
+            static int s_ord_init = 0;
+            static int s_ord_val = 0;
+            if (!s_ord_init) {
+                s_ord_init = 1;
+                FILE *fpo = fopen("/setting/zvp/rgba_order", "r");
+                if (fpo) {
+                    char ob[16] = { 0 };
+                    if (fgets(ob, sizeof(ob), fpo)) s_ord_val = (int)strtol(ob, NULL, 0);
+                    fclose(fpo);
                 }
-            } else {
-                for (int32_t col = 0; col < w; ++col) {
-                    uint32_t px = src_row[col];
-                    if (count_nz && (px >> 24) != 0u) non_zero++;
-                    dst_row32[ZVP_SCREEN_WIDTH - 1 - (x1 + col)] = px;
+            }
+            order = s_ord_val;
+            for (int32_t col = 0; col < w; ++col) {
+                uint32_t px = src_row[col];
+                if (count_nz && (px >> 24) != 0u) non_zero++;
+                if (order == 1) {
+                    /* [R, G, B, A] little-endian = 0xAABBGGRR (GL_RGBA / Sony RGBA8888) */
+                    px = (px & 0xFF00FF00u) | ((px & 0x00FF0000u) >> 16) | ((px & 0x000000FFu) << 16);
+                } else if (order == 2) {
+                    /* [A, B, G, R] */
+                    px = ((px & 0xFFu) << 24) | ((px & 0xFF00u) << 8) | ((px & 0xFF0000u) >> 8) | ((px >> 24) & 0xFFu);
                 }
+                int32_t dx = rot180 ? (ZVP_SCREEN_WIDTH - 1 - (x1 + col)) : (x1 + col);
+                dst_row32[dx] = px;
             }
         } else {
             uint16_t line_rgba[ZVP_SCREEN_WIDTH];
