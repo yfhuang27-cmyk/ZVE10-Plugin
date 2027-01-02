@@ -871,6 +871,12 @@ static bool pb_build_media_item(const char *raw_path, uint8_t dest_override,
         out->path[n++] = (*p == '\\') ? '/' : *p;
     }
     out->path[n] = '\0';
+    /* 仅允许 SD 卡路径（A:/ 或 B:/），阻断系统内部资源误入发送队列 */
+    if (!((out->path[0] == 'A' || out->path[0] == 'a' ||
+           out->path[0] == 'B' || out->path[0] == 'b') &&
+          out->path[1] == ':' && out->path[2] == '/')) {
+        return false;
+    }
     const char *sl = strrchr(out->path, '/');
     const char *fn = sl ? (sl + 1) : out->path;
     if (!fn[0]) return false;

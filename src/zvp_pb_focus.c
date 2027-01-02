@@ -1215,7 +1215,19 @@ void zvp_pb_focus_set_enabled(bool enabled)
 static bool pbf_is_sendable_media_path(const char *path)
 {
     if (!path || !path[0]) return false;
+    /* 必须来自 SD 卡盘符（A:/ 或 B:/），防止 /usr/share/aveffect/film_bg2.jpg 等系统资源覆盖当前视频路径 */
+    if (!((path[0] == 'A' || path[0] == 'a' || path[0] == 'B' || path[0] == 'b') &&
+          path[1] == ':' && (path[2] == '/' || path[2] == '\\'))) {
+        return false;
+    }
     if (pbf_has_dir_segment(path, "THMBNL")) return false;
+    if (!pbf_has_dir_segment(path, "DCIM") &&
+        !pbf_has_dir_segment(path, "CLIP") &&
+        !pbf_has_dir_segment(path, "DOUBLE") &&
+        !pbf_has_dir_segment(path, "LIVE") &&
+        !pbf_has_dir_segment(path, "BEAUTY")) {
+        return false;
+    }
     return pbf_ext_is(path, "jpg") || pbf_ext_is(path, "jpeg") ||
            pbf_ext_is(path, "jpe") || pbf_ext_is(path, "arw") ||
            pbf_ext_is(path, "mp4") || pbf_ext_is(path, "hif") ||
@@ -1225,9 +1237,16 @@ static bool pbf_is_sendable_media_path(const char *path)
 static void pbf_note_media_path(const char *path)
 {
     if (!pbf_is_sendable_media_path(path)) return;
+    bool changed = false;
     while (__sync_lock_test_and_set(&s_pb_media_lock, 1)) {}
-    snprintf(s_pb_media_path, sizeof(s_pb_media_path), "%s", path);
+    if (strcmp(s_pb_media_path, path) != 0) {
+        snprintf(s_pb_media_path, sizeof(s_pb_media_path), "%s", path);
+        changed = true;
+    }
     __sync_lock_release(&s_pb_media_lock);
+    if (changed && pbf_ext_is(path, "mp4")) {
+        zvp_logf("[pbf] track mp4: %s", path);
+    }
 }
 
 static void pbf_clear_media_path(void)

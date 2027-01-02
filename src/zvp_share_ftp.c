@@ -1290,6 +1290,9 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
         usleep(k_open_backoff[retry]);
     }
     if (orc != 0 || fh < 0) {
+        char omsg[64];
+        snprintf(omsg, sizeof(omsg), "打开失败 %s", item->name);
+        zvp_share_set_pb_toast(ctx, omsg, 3u, zvp_monotonic_ms(), 3500u);
         return orc ? orc : -ENOENT;
     }
 
@@ -2046,7 +2049,8 @@ int zvp_share_ftp_push_pending(zvp_share_ctx_t *ctx)
         const zvp_share_media_item_t *it = &snap.items[i];
         if (!zvp_share_ftp_should_push_kind(&cfg, (zvp_share_media_kind_t)it->kind)) continue;
         if (it->kind == (uint8_t)ZVP_MEDIA_MP4 &&
-            (cfg.ftp_dest == ZVP_FTP_DEST_NETDISK || it->size_bytes > (uint64_t)ZVP_FTP_LIVE_VIDEO_MAX_BYTES)) {
+            cfg.ftp_dest != ZVP_FTP_DEST_NETDISK &&
+            it->size_bytes > (uint64_t)ZVP_FTP_LIVE_VIDEO_MAX_BYTES) {
             continue;
         }
         if (!list_contains_path(s_seen_paths, s_seen_count, it->path) &&
