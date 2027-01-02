@@ -876,7 +876,7 @@ static bool pb_build_media_item(const char *raw_path, uint8_t dest_override,
     } else if (strcasecmp(dot, ".ARW") == 0) {
         out->kind = (uint8_t)ZVP_MEDIA_ARW;
     } else if (strcasecmp(dot, ".HIF") == 0 || strcasecmp(dot, ".HEIF") == 0) {
-        out->kind = (uint8_t)ZVP_MEDIA_HIF;
+        out->kind = (uint8_t)ZVP_MEDIA_JPG;
     } else if (strcasecmp(dot, ".MP4") == 0) {
         out->kind = (uint8_t)ZVP_MEDIA_MP4;
     } else {
