@@ -485,18 +485,30 @@ int zvp_bridge_ensure_canvas(zvp_native_bridge_t *br)
     bool try_probe = (access("/setting/zvp/try_rgba8888", F_OK) == 0);
     uint8_t cw_arena = s_obj.widget_get_arena ? s_obj.widget_get_arena(cw) : 0u;
     if (try_probe && s_obj.img_ctor && s_obj.img_dtor) {
-        static const int k_fmts[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x300, 0x301, 0x302, 0x303 };
+        /* One-shot safety: delete flag BEFORE probing so an unexpected Sony BMP_Create assert
+         * can NEVER repeat or trip the boot watchdog / drop preload! */
+        (void)unlink("/setting/zvp/try_rgba8888");
+        static const int k_fmts[] = { 7, 0x302, 0x300, 0x301, 0x303, 8, 9, 10, 11, 12, 6, 5, 4, 3, 2, 1 };
         zvp_logf("[rgba_probe] start arena=%u img_get_fmt=%p setRGBA8888=%p fbrm_pref=%p",
                  (unsigned)cw_arena, (void *)s_obj.img_get_fmt,
                  (void *)s_obj.widget_set_rgba8888, (void *)s_obj.fbrm_set_pref);
         for (size_t i = 0; i < sizeof(k_fmts) / sizeof(k_fmts[0]); ++i) {
+            {
+                FILE *lf = fopen("/log/rgba_probe.txt", "a");
+                if (lf) {
+                    fprintf(lf, "TRY fmt=0x%x\n", (unsigned)k_fmts[i]);
+                    fflush(lf);
+                    fsync(fileno(lf));
+                    fclose(lf);
+                }
+            }
             uint32_t tp[16];
             memset(tp, 0, sizeof(tp));
             s_obj.create_param_ctor(tp, 64, 64, k_fmts[i]);
             if (s_obj.create_param_arena) {
                 s_obj.create_param_arena(tp, cw_arena);
             }
-            uint8_t tid[64];
+            uint8_t tid[128];
             memset(tid, 0, sizeof(tid));
             s_obj.img_ctor(tid);
             int ok = s_obj.resmgr_create_img(tp, tid);
@@ -518,19 +530,29 @@ int zvp_bridge_ensure_canvas(zvp_native_bridge_t *br)
                 }
                 if (s_obj.img_get_fmt) gfmt = s_obj.img_get_fmt(tid);
             }
+            {
+                FILE *lf = fopen("/log/rgba_probe.txt", "a");
+                if (lf) {
+                    fprintf(lf, "RES fmt=0x%x ok=%d pitch=%d rowpx=%u gfmt=0x%x\n",
+                            (unsigned)k_fmts[i], ok, (int)pitch, (unsigned)rowpx, (unsigned)gfmt);
+                    fflush(lf);
+                    fsync(fileno(lf));
+                    fclose(lf);
+                }
+            }
             zvp_logf("[rgba_probe] fmt=0x%x ok=%d pitch=%d rowpx=%u gfmt=0x%x",
                      (unsigned)k_fmts[i], ok, (int)pitch, (unsigned)rowpx, (unsigned)gfmt);
             if (ok && s_obj.img_detach) s_obj.img_detach(tid);
             s_obj.img_dtor(tid);
         }
     }
-    if (try_probe) {
+    if (access("/setting/zvp/rgba_fmt", F_OK) == 0) {
         FILE *fp = fopen("/setting/zvp/rgba_fmt", "r");
         if (fp) {
             char buf[32] = { 0 };
             if (fgets(buf, sizeof(buf), fp)) {
                 unsigned long v = parse_u32_simple(buf);
-                if (v <= 0x1000u) chosen_fmt = (int)v;
+                if (v > 0u && v <= 0x1000u) chosen_fmt = (int)v;
             }
             fclose(fp);
         }
