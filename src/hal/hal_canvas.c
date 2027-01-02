@@ -494,7 +494,7 @@ int zvp_bridge_ensure_canvas(zvp_native_bridge_t *br)
         /* One-shot safety: delete flag BEFORE probing so an unexpected Sony BMP_Create assert
          * can NEVER repeat or trip the boot watchdog / drop preload! */
         (void)unlink("/setting/zvp/try_rgba8888");
-        static const int k_fmts[] = { 7, 0x302, 0x300, 0x301, 0x303, 8, 9, 10, 11, 12, 6, 5, 4, 3, 2, 1 };
+        static const int k_fmts[] = { 7, 2, 1, 3, 5, 6, 4, 8 };
         zvp_logf("[rgba_probe] start arena=%u img_get_fmt=%p setRGBA8888=%p fbrm_pref=%p",
                  (unsigned)cw_arena, (void *)s_obj.img_get_fmt,
                  (void *)s_obj.widget_set_rgba8888, (void *)s_obj.fbrm_set_pref);
