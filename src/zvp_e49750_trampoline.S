@@ -115,3 +115,37 @@ zvp_idx_dcf_tramp:
 .hidden zvp_idx_dcf_resume
 zvp_idx_dcf_resume:
     .word 0
+
+/* ============================================================================
+ * viewUnified2.so + 0x008be490 (PAS_IndexFooter::setRawClipName, XAVC S/4K) Thumb 蹦床
+ *
+ * 原函数入口前 14 字节（FW 2.02 / 2.03 实测）：
+ *   8be490: 2d e9 f0 41  push.w {r4, r5, r6, r7, r8, lr}
+ *   8be494: 9e b0        sub    sp, #0x78
+ *   8be496: 00 af        add    r7, sp, #0
+ *   8be498: 04 46        mov    r4, r0
+ *   8be49a: 07 f1 54 00  add.w  r0, r7, #0x54
+ * 零 PC 相对指令，恰好 14 字节指令边界（前 12 字节覆写分支 + 2 字节 nop）。
+ */
+.balign 4
+.global zvp_idx_raw_tramp
+.hidden zvp_idx_raw_tramp
+.type zvp_idx_raw_tramp, %function
+.thumb_func
+zvp_idx_raw_tramp:
+    push.w  {r4, r5, r6, r7, r8, lr}
+    sub     sp, #0x78
+    add     r7, sp, #0
+    mov     r4, r0
+    add.w   r0, r7, #0x54
+    ldr     r12, 1f
+    ldr     r12, [r12]
+    bx      r12
+.balign 4
+1:  .word   zvp_idx_raw_resume
+
+.balign 4
+.global zvp_idx_raw_resume
+.hidden zvp_idx_raw_resume
+zvp_idx_raw_resume:
+    .word 0

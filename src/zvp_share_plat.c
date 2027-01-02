@@ -2490,9 +2490,15 @@ int zvp_share_resolve_clip_path(const char *clip_name, char *out_path, size_t ca
 {
     if (!clip_name || !clip_name[0] || !out_path || cap == 0u) return -EINVAL;
     out_path[0] = '\0';
+    char base[64];
+    snprintf(base, sizeof(base), "%s", clip_name);
+    char *dot = strrchr(base, '.');
+    if (dot && (strcasecmp(dot, ".MP4") == 0 || strcasecmp(dot, ".XML") == 0)) {
+        *dot = '\0';
+    }
     char cand[128];
     for (int d = 0; d < 2; ++d) {
-        snprintf(cand, sizeof(cand), "%c:/PRIVATE/M4ROOT/CLIP/%s.MP4", (char)('A' + d), clip_name);
+        snprintf(cand, sizeof(cand), "%c:/PRIVATE/M4ROOT/CLIP/%s.MP4", (char)('A' + d), base);
         uint64_t sz = 0u;
         if (share_plat_stat_path(cand, &sz, NULL) == 0 && sz > 0u) {
             snprintf(out_path, cap, "%s", cand);
