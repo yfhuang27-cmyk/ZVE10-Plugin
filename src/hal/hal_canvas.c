@@ -124,6 +124,7 @@ typedef struct zvp_libobj_api {
 } zvp_libobj_api_t;
 
 static zvp_libobj_api_t s_obj;
+static int s_zvp_pix_mode = 0; /* 0: RGBA4444, 3: RGB565, 4: BGR565, 5: ARGB1555 */
 
 static void zvp_ticker_on_animate_trampoline(void *self)
 {
@@ -480,8 +481,13 @@ int zvp_bridge_ensure_canvas(zvp_native_bridge_t *br)
     s_obj.cacheimg_set_size(cw, (float)ZVP_SCREEN_WIDTH, (float)ZVP_SCREEN_HEIGHT);
     *((uint8_t *)cw + ZVP_CACHEIMG_OFF_INIT_FLAG1) = 1u;
 
-    static int s_rgba_order = 0; /* 0: ARGB/BGRA memcpy, 1: RGBA ([R,G,B,A] LE), 2: ABGR/BGRA swap */
+    static int s_rgba_order = 0; /* 0: ARGB/BGRA, 1: RGBA, 2: ABGR, 3: RGB565, 4: BGR565, 5: ARGB1555 */
     int chosen_fmt = ZVP_PIXEL_FMT_RGBA4444;
+    s_zvp_pix_mode = 0;
+    bool oneshot_rgba = (access("/setting/zvp/rgba_oneshot", F_OK) == 0);
+    if (oneshot_rgba) {
+        (void)unlink("/setting/zvp/rgba_oneshot");
+    }
     bool try_probe = (access("/setting/zvp/try_rgba8888", F_OK) == 0);
     uint8_t cw_arena = s_obj.widget_get_arena ? s_obj.widget_get_arena(cw) : 0u;
     if (try_probe && s_obj.img_ctor && s_obj.img_dtor) {
@@ -561,8 +567,15 @@ int zvp_bridge_ensure_canvas(zvp_native_bridge_t *br)
             char buf[32] = { 0 };
             if (fgets(buf, sizeof(buf), fp)) {
                 s_rgba_order = (int)parse_u32_simple(buf);
+                if (s_rgba_order >= 3 && s_rgba_order <= 5) {
+                    s_zvp_pix_mode = s_rgba_order;
+                }
             }
             fclose(fp);
+        }
+        if (oneshot_rgba) {
+            (void)unlink("/setting/zvp/rgba_fmt");
+            (void)unlink("/setting/zvp/rgba_order");
         }
     }
 
@@ -614,7 +627,15 @@ int zvp_bridge_ensure_canvas(zvp_native_bridge_t *br)
                 }
             }
             fclose(fp_pref);
+            if (oneshot_rgba) {
+                (void)unlink("/setting/zvp/rgba_pref");
+            }
         }
+    } else if (oneshot_rgba && access("/setting/zvp/rgba_pref", F_OK) == 0) {
+        (void)unlink("/setting/zvp/rgba_pref");
+    }
+    if (active_fmt == ZVP_PIXEL_FMT_RGBA4444) {
+        s_zvp_pix_mode = 0;
     }
     (void)s_rgba_order;
     if (!created) {
@@ -830,6 +851,32 @@ static inline uint16_t argb8888_to_rgba4444_dither(uint32_t px, uint32_t x, uint
     return (uint16_t)(((uint32_t)r << 12) | ((uint32_t)g << 8) | ((uint32_t)b << 4) | qa);
 }
 
+static inline uint16_t argb8888_to_16bit(uint32_t px, uint32_t x, uint32_t y)
+{
+    uint32_t a = (px >> 24) & 0xFFu;
+    if (a == 0u) return 0u;
+    if (s_zvp_pix_mode == 3) {
+        uint32_t r = (px >> 16) & 0xFFu;
+        uint32_t g = (px >>  8) & 0xFFu;
+        uint32_t b =  px        & 0xFFu;
+        return (uint16_t)(((r & 0xF8u) << 8) | ((g & 0xFCu) << 3) | (b >> 3));
+    }
+    if (s_zvp_pix_mode == 4) {
+        uint32_t r = (px >> 16) & 0xFFu;
+        uint32_t g = (px >>  8) & 0xFFu;
+        uint32_t b =  px        & 0xFFu;
+        return (uint16_t)(((b & 0xF8u) << 8) | ((g & 0xFCu) << 3) | (r >> 3));
+    }
+    if (s_zvp_pix_mode == 5) {
+        uint32_t r = (px >> 16) & 0xFFu;
+        uint32_t g = (px >>  8) & 0xFFu;
+        uint32_t b =  px        & 0xFFu;
+        uint32_t qa = (a >= 128u) ? 0x8000u : 0u;
+        return (uint16_t)(qa | ((r & 0xF8u) << 7) | ((g & 0xF8u) << 2) | (b >> 3));
+    }
+    return argb8888_to_rgba4444_dither(px, x, y);
+}
+
 static void write_rgba4444_span_fast(uint16_t *dst_ptr, const uint16_t *src_rgba, int32_t w)
 {
     int32_t col = 0;
@@ -935,7 +982,7 @@ void zvp_bridge_blit_argb8888(zvp_native_bridge_t *br,
             if (!rot180) {
                 for (int32_t col = 0; col < w; ++col) {
                     uint32_t px = src_row[col];
-                    uint16_t c = px ? argb8888_to_rgba4444_dither(px, (uint32_t)(dst_x + col), (uint32_t)dst_y) : 0u;
+                    uint16_t c = px ? argb8888_to_16bit(px, (uint32_t)(dst_x + col), (uint32_t)dst_y) : 0u;
                     line_rgba[col] = c;
                     if (count_nz && c != 0u) non_zero++;
                 }
@@ -943,7 +990,7 @@ void zvp_bridge_blit_argb8888(zvp_native_bridge_t *br,
                 for (int32_t col = 0; col < w; ++col) {
                     uint32_t px = src_row[col];
                     int32_t out_c = w - 1 - col;
-                    uint16_t c = px ? argb8888_to_rgba4444_dither(px, (uint32_t)(dst_x + out_c), (uint32_t)dst_y) : 0u;
+                    uint16_t c = px ? argb8888_to_16bit(px, (uint32_t)(dst_x + out_c), (uint32_t)dst_y) : 0u;
                     line_rgba[out_c] = c;
                     if (count_nz && c != 0u) non_zero++;
                 }
