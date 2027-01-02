@@ -33,6 +33,82 @@ static bool s_submode = false;
 static zvp_ui_page_t s_vis_pages[ZVP_PAGE_COUNT];
 static int s_vis_page_cnt = 0;
 
+#define ZVP_MENU_WP_PATH "/setting/zvp/wallpaper.bin"
+#define ZVP_MENU_WP_W    640u
+#define ZVP_MENU_WP_H    480u
+#define ZVP_MENU_WP_BYTES (ZVP_MENU_WP_W * ZVP_MENU_WP_H * 2u)
+
+static int s_wp_state = 0; /* 0=unloaded, 1=loaded, -1=absent/invalid */
+#if !defined(ZVP_HOST_TEST)
+static uint8_t *s_wp_buf = NULL;
+static lv_image_dsc_t s_wp_dsc;
+#endif
+
+static bool load_menu_wallpaper(void)
+{
+    if (s_wp_state != 0) {
+        return (s_wp_state > 0);
+    }
+#if defined(ZVP_HOST_TEST)
+    s_wp_state = -1;
+    return false;
+#else
+    FILE *fp = fopen(ZVP_MENU_WP_PATH, "rb");
+    if (!fp) {
+        s_wp_state = -1;
+        return false;
+    }
+    uint8_t hdr[8];
+    if (fread(hdr, 1, sizeof(hdr), fp) != sizeof(hdr) ||
+        memcmp(hdr, "ZVPW", 4) != 0) {
+        fclose(fp);
+        s_wp_state = -1;
+        zvp_logf("[ui] wallpaper invalid header: %s", ZVP_MENU_WP_PATH);
+        return false;
+    }
+    uint32_t w = (uint32_t)hdr[4] | ((uint32_t)hdr[5] << 8);
+    uint32_t h = (uint32_t)hdr[6] | ((uint32_t)hdr[7] << 8);
+    if (w != ZVP_MENU_WP_W || h != ZVP_MENU_WP_H) {
+        fclose(fp);
+        s_wp_state = -1;
+        zvp_logf("[ui] wallpaper bad size %ux%u", (unsigned)w, (unsigned)h);
+        return false;
+    }
+    uint8_t *buf = (uint8_t *)malloc(ZVP_MENU_WP_BYTES);
+    if (!buf) {
+        fclose(fp);
+        s_wp_state = -1;
+        zvp_logf("[ui] wallpaper malloc failed (%uB)", (unsigned)ZVP_MENU_WP_BYTES);
+        return false;
+    }
+    size_t got = fread(buf, 1, ZVP_MENU_WP_BYTES, fp);
+    fclose(fp);
+    if (got != ZVP_MENU_WP_BYTES) {
+        free(buf);
+        s_wp_state = -1;
+        zvp_logf("[ui] wallpaper short read %u/%u", (unsigned)got, (unsigned)ZVP_MENU_WP_BYTES);
+        return false;
+    }
+    s_wp_buf = buf;
+    memset(&s_wp_dsc, 0, sizeof(s_wp_dsc));
+    s_wp_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    s_wp_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+    s_wp_dsc.header.w = w;
+    s_wp_dsc.header.h = h;
+    s_wp_dsc.header.stride = w * 2u;
+    s_wp_dsc.data_size = ZVP_MENU_WP_BYTES;
+    s_wp_dsc.data = s_wp_buf;
+    s_wp_state = 1;
+    zvp_logf("[ui] wallpaper loaded %ux%u (%uB)", (unsigned)w, (unsigned)h, (unsigned)ZVP_MENU_WP_BYTES);
+    return true;
+#endif
+}
+
+bool zvp_ui_has_menu_wallpaper(void)
+{
+    return (s_wp_state > 0);
+}
+
 static void init_vis_pages(void)
 {
     s_vis_page_cnt = 0;
@@ -59,7 +135,7 @@ static void update_tab_visuals(zvp_ui_t *ui)
             zvp_ui_set_bg_color_if_changed(ui->tab_btns[i],
                                            act ? ZVP_COLOR_M1_CARD : ZVP_COLOR_BG_BLACK);
             zvp_ui_set_bg_opa_if_changed(ui->tab_btns[i],
-                                         act ? LV_OPA_COVER : LV_OPA_TRANSP);
+                                         act ? (zvp_ui_has_menu_wallpaper() ? 170u : LV_OPA_COVER) : LV_OPA_TRANSP);
         }
         if (ui->tab_lbls[i]) {
             zvp_ui_set_text_color_if_changed(ui->tab_lbls[i],
@@ -179,11 +255,12 @@ void zvp_ui_build(zvp_ui_t *ui)
     lv_group_set_wrap(ui->input_group, true);
 
     /* M1 主菜单外壳：避让原厂底栏 y=428..479 */
+    bool has_wp = load_menu_wallpaper();
     ui->m1_shell = lv_obj_create(ui->scr);
     lv_obj_set_pos(ui->m1_shell, 0, 0);
     lv_obj_set_size(ui->m1_shell, ZVP_SCREEN_WIDTH, 428);
-    lv_obj_set_style_bg_color(ui->m1_shell, ZVP_COLOR_M1_CANVAS, 0);
-    lv_obj_set_style_bg_opa(ui->m1_shell, ZVP_UI_OPA_M1_CANVAS, 0);
+    lv_obj_set_style_bg_color(ui->m1_shell, has_wp ? ZVP_COLOR_BG_BLACK : ZVP_COLOR_M1_CANVAS, 0);
+    lv_obj_set_style_bg_opa(ui->m1_shell, has_wp ? LV_OPA_COVER : ZVP_UI_OPA_M1_CANVAS, 0);
     lv_obj_set_style_border_width(ui->m1_shell, 0, 0);
     lv_obj_set_style_radius(ui->m1_shell, 0, 0);
     lv_obj_set_style_pad_all(ui->m1_shell, 0, 0);
@@ -192,12 +269,23 @@ void zvp_ui_build(zvp_ui_t *ui)
     lv_obj_clear_flag(ui->m1_shell, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(ui->m1_shell, LV_OBJ_FLAG_HIDDEN);
 
+#if !defined(ZVP_HOST_TEST)
+    if (has_wp) {
+        lv_obj_t *wp_img = lv_image_create(ui->m1_shell);
+        lv_image_set_src(wp_img, &s_wp_dsc);
+        lv_obj_set_pos(wp_img, 0, -26);
+        lv_obj_set_size(wp_img, (int32_t)ZVP_MENU_WP_W, (int32_t)ZVP_MENU_WP_H);
+        lv_obj_clear_flag(wp_img, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_move_background(wp_img);
+    }
+#endif
+
     /* 顶部 5 分类标签栏 (640x56) */
     ui->m1_topbar = lv_obj_create(ui->m1_shell);
     lv_obj_set_pos(ui->m1_topbar, 0, 0);
     lv_obj_set_size(ui->m1_topbar, ZVP_SCREEN_WIDTH, 56);
     lv_obj_set_style_bg_color(ui->m1_topbar, ZVP_COLOR_BG_BLACK, 0);
-    lv_obj_set_style_bg_opa(ui->m1_topbar, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(ui->m1_topbar, has_wp ? 170u : LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(ui->m1_topbar, 0, 0);
     lv_obj_set_style_radius(ui->m1_topbar, 0, 0);
     lv_obj_set_style_pad_all(ui->m1_topbar, 0, 0);

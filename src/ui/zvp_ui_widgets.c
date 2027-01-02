@@ -65,8 +65,9 @@ void zvp_ui_style_mono_panel(lv_obj_t *obj, lv_opa_t bg_opa)
 void zvp_ui_style_m1_card(lv_obj_t *card, bool active)
 {
     lv_obj_set_style_bg_color(card, active ? ZVP_COLOR_M1_CARD_ACT : ZVP_COLOR_M1_CARD, 0);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(card, zvp_ui_has_menu_wallpaper() ? 153u : LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(card, ZVP_COLOR_M1_BTN_BG, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(card, zvp_ui_has_menu_wallpaper() ? 204u : LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_set_style_border_width(card, 1, 0);
     lv_obj_set_style_border_color(card, active ? ZVP_COLOR_FOCUS_AMBER : ZVP_COLOR_M1_BORDER, 0);
     lv_obj_set_style_border_opa(card, LV_OPA_COVER, 0);
@@ -89,8 +90,9 @@ void zvp_ui_set_m1_card_active(lv_obj_t *card, bool active)
 void zvp_ui_style_m1_row(lv_obj_t *row)
 {
     lv_obj_set_style_bg_color(row, ZVP_COLOR_M1_CARD, 0);
-    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(row, zvp_ui_has_menu_wallpaper() ? 153u : LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(row, ZVP_COLOR_M1_BTN_BG, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(row, zvp_ui_has_menu_wallpaper() ? 204u : LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_set_style_border_width(row, 1, 0);
     lv_obj_set_style_border_color(row, ZVP_COLOR_M1_BORDER, 0);
     lv_obj_set_style_border_opa(row, LV_OPA_COVER, 0);

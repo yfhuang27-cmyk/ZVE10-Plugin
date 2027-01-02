@@ -137,6 +137,7 @@ void zvp_ui_style_frameless_item(lv_obj_t *obj);
 void zvp_ui_style_mono_btn(lv_obj_t *obj);
 void zvp_ui_style_mono_panel(lv_obj_t *obj, lv_opa_t bg_opa);
 
+bool zvp_ui_has_menu_wallpaper(void);
 void zvp_ui_style_m1_card(lv_obj_t *card, bool active);
 void zvp_ui_set_m1_card_active(lv_obj_t *card, bool active);
 void zvp_ui_style_m1_row(lv_obj_t *row);

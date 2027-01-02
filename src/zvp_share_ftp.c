@@ -1642,7 +1642,7 @@ static void *ftp_scan_loop(void *arg)
 
         /* Step 2: 整批并行 stat_path 校验落盘 + 自适应连拍写卡避让（单拍零延迟，连拍避开半双工 SD 抢占） */
         if (pend && pend_cnt > 0u && ctx->ops.stat_path) {
-            usleep(45000);
+            usleep(20000);
             if (s_ftp_stop) break;
             zvp_share_media_item_t ready_items[ZVP_FTP_PENDING_MAX];
             uint32_t ready_tries[ZVP_FTP_PENDING_MAX];
@@ -1673,9 +1673,9 @@ static void *ftp_scan_loop(void *arg)
                             if (pend[i].stable_since_ms == 0u) {
                                 pend[i].stable_since_ms = now_chk;
                             }
-                            /* Wait >= 2.5s of zero byte growth so Sony closes MP4 & writes final moov atom! */
+                            /* Wait >= 1.4s of zero byte growth so Sony closes MP4 & writes final moov atom! */
                             if (now_chk >= pend[i].stable_since_ms &&
-                                (now_chk - pend[i].stable_since_ms) >= 2500u) {
+                                (now_chk - pend[i].stable_since_ms) >= 1400u) {
                                 mp4_settled = true;
                             }
                         } else {
@@ -1705,7 +1705,7 @@ static void *ftp_scan_loop(void *arg)
                 uint64_t quiet_ms = (last_hook_ms > 0u && now_chk >= last_hook_ms)
                                         ? (now_chk - last_hook_ms) : 9999u;
                 bool burst_active = (last_hook_ms > pend[i].first_ms + 80u) || (orig_cnt > 1u);
-                if (burst_active && quiet_ms < 500u && age_ms < 4000u) {
+                if (burst_active && quiet_ms < 220u && age_ms < 2500u) {
                     pend[i].deferred = true;
                     if (write_idx != i) pend[write_idx] = pend[i];
                     write_idx++;
