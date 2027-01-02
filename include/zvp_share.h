@@ -87,6 +87,7 @@ typedef struct zvp_share_config {
     char     ftp_remote_dir[96];
     uint8_t  ftp_wm_style;    /* zvp_ftp_wm_style_t: 0=off .. 6=glass */
     uint8_t  ftp_live_video;  /* zvp_ftp_live_mode_t: 0=off, 1=live only, 2=both (live+raw), 3=raw only */
+    uint8_t  pb_send_key;     /* 0=off, 1=REC(default), 2=Fn */
 } zvp_share_config_t;
 
 typedef struct zvp_share_media_item {
@@ -101,6 +102,7 @@ typedef struct zvp_share_media_item {
     uint8_t  min;
     uint8_t  sec;
     uint8_t  kind;            /* zvp_share_media_kind_t */
+    uint8_t  dest_override;   /* 0=follow cfg.ftp_dest, 1=netdisk, 2=phone, 3=both */
 } zvp_share_media_item_t;
 
 typedef struct zvp_share_ap_item {
@@ -215,6 +217,9 @@ struct zvp_share_ctx {
     volatile uint64_t ftp_cur_total_bytes;
     char              ftp_cur_file[36];
     char              ftp_status_text[64];
+    char              pb_toast_text[64];
+    uint64_t          pb_toast_until_ms;
+    uint8_t           pb_toast_tone; /* 0=white, 1=amber, 2=green, 3=red */
 };
 
 void zvp_share_config_set_defaults(zvp_share_config_t *cfg);
@@ -299,10 +304,14 @@ bool   zvp_share_is_ftp_watermark_on(const zvp_share_ctx_t *ctx);
 int    zvp_share_toggle_ftp_watermark(zvp_share_ctx_t *ctx);
 int    zvp_share_cycle_ftp_dest(zvp_share_ctx_t *ctx, int delta);
 int    zvp_share_cycle_ftp_wm_style(zvp_share_ctx_t *ctx, int delta);
+int    zvp_share_cycle_pb_send_key(zvp_share_ctx_t *ctx, int delta);
+void   zvp_share_set_pb_toast(zvp_share_ctx_t *ctx, const char *text, uint8_t tone,
+                              uint64_t now_ms, uint32_t dur_ms);
 const char *zvp_share_ftp_dest_slug(uint8_t dest);
 const char *zvp_share_ftp_wm_style_slug(uint8_t style);
 int    zvp_share_toggle_auto_start(zvp_share_ctx_t *ctx);
 int    zvp_share_trigger_ftp_push(zvp_share_ctx_t *ctx);
+bool   zvp_share_ftp_is_running(void);
 
 /* 传输优化辅助：ETag 指纹与综合状态 JSON */
 size_t zvp_share_build_etag(const char *path, uint64_t size_bytes, char *out_buf, size_t cap);

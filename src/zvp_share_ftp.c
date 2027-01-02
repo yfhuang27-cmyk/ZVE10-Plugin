@@ -1254,6 +1254,9 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     pthread_mutex_lock(&s_ftp_lock);
     cfg = ctx->cfg;
     pthread_mutex_unlock(&s_ftp_lock);
+    if (item->dest_override > 0u && item->dest_override <= (uint8_t)ZVP_FTP_DEST_COUNT) {
+        cfg.ftp_dest = (uint8_t)(item->dest_override - 1u);
+    }
 
     char url[320];
     if (zvp_share_build_ftp_url(&cfg, item->name, url, sizeof(url)) != 0) {
@@ -1985,6 +1988,11 @@ void zvp_share_ftp_stop(void)
         s_ftp_ctx = NULL;
     }
     pthread_mutex_unlock(&s_ftp_lock);
+}
+
+bool zvp_share_ftp_is_running(void)
+{
+    return s_ftp_running;
 }
 
 int zvp_share_ftp_enqueue(const zvp_share_media_item_t *item)

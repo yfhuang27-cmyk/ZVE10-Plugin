@@ -3170,10 +3170,11 @@ static void runtime_on_animate_at(uint64_t now)
 #endif
 #if ZVP_FEAT_FILE_SHARE
     bool share_overlay_active = !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
-                                !g_rt.input.playback_active &&
-                                !(g_rt.badge_hide_mask & ZVP_BADGE_HIDE_SHARE) &&
-                                (g_rt.share.busy ||
-                                 (g_rt.share.desired_enabled && g_rt.share.state != ZVP_SHARE_OFF));
+                                ((g_rt.input.playback_active && g_rt.share.pb_toast_until_ms != 0u) ||
+                                 (!g_rt.input.playback_active &&
+                                  !(g_rt.badge_hide_mask & ZVP_BADGE_HIDE_SHARE) &&
+                                  (g_rt.share.busy ||
+                                   (g_rt.share.desired_enabled && g_rt.share.state != ZVP_SHARE_OFF))));
 #else
     bool share_overlay_active = false;
 #endif
@@ -4077,6 +4078,12 @@ static volatile bool     s_del_btn_down = false;
 static volatile bool     s_del_btn_long_fired = false;
 static volatile bool     s_del_btn_injected_conv = false;
 static volatile uint64_t s_del_btn_press_ms = 0u;
+#if ZVP_FEAT_FILE_SHARE
+static volatile bool     s_pb_send_down = false;
+static volatile bool     s_pb_send_long_fired = false;
+static volatile uint64_t s_pb_send_press_ms = 0u;
+static uint32_t          s_pb_send_keycode = 0u;
+#endif
 
 #define ZVP_SHOT_TRACK_MAX 32u
 static volatile int      s_shot_lock = 0;
@@ -4606,6 +4613,21 @@ void zvp_mode_btn_tick(uint64_t now_ms)
                      (unsigned)(now_ms - t0), (unsigned)rc_cnt, (unsigned)snd_mask, inj_rc);
         }
     }
+#if ZVP_FEAT_FILE_SHARE
+    if (__atomic_load_n(&s_pb_send_down, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&s_pb_send_long_fired, __ATOMIC_ACQUIRE)) {
+        uint64_t t0 = s_pb_send_press_ms;
+        if (now_ms >= t0 && (now_ms - t0) >= 600u) {
+            __atomic_store_n(&s_pb_send_long_fired, true, __ATOMIC_RELEASE);
+            uint8_t alt_dest = (g_rt.share.cfg.ftp_dest == ZVP_FTP_DEST_PHONE)
+                                   ? (uint8_t)(ZVP_FTP_DEST_NETDISK + 1u)
+                                   : (uint8_t)(ZVP_FTP_DEST_PHONE + 1u);
+            __atomic_store_n(&g_rt.input.pb_send_dest, alt_dest, __ATOMIC_RELEASE);
+            __atomic_add_fetch(&g_rt.input.pb_send_seq, 1u, __ATOMIC_RELEASE);
+            zvp_logf("[share] pb_send hotkey long-press -> alt_dest=%u", (unsigned)(alt_dest - 1u));
+        }
+    }
+#endif
 }
 
 static int dispatch_key_entry_impl(const char *cb_tag, bool is_snd, void *fn_ptr, int dev,
@@ -4613,6 +4635,47 @@ static int dispatch_key_entry_impl(const char *cb_tag, bool is_snd, void *fn_ptr
 {
     long tid = zvp_gettid();
     if (__sync_bool_compare_and_swap(&s_key_dispatch_tid, 0L, tid)) {
+#if ZVP_FEAT_FILE_SHARE
+        /* 回放相册内快捷键发送当前照片：短按发当前目标，长按 (>=600ms) 发另一目标（网盘<->手机相册） */
+        if (g_rt.plugin_active && ev && g_rt.share.cfg.pb_send_key != 0u) {
+            uint32_t pb_kc = (g_rt.share.cfg.pb_send_key == 2u) ? ZVP_KEY_FN : ZVP_KEY_MOVIE;
+            bool is_pb_ev = (ev->w0 == pb_kc) ||
+                            (__atomic_load_n(&s_pb_send_down, __ATOMIC_ACQUIRE) && ev->w0 == s_pb_send_keycode);
+            if (is_pb_ev) {
+                bool is_press = (ev->w2 != 0u);
+                uint64_t now = zvp_monotonic_ms();
+                if (!is_press && __atomic_load_n(&s_pb_send_down, __ATOMIC_ACQUIRE)) {
+                    bool was_long = __atomic_load_n(&s_pb_send_long_fired, __ATOMIC_ACQUIRE);
+                    __atomic_store_n(&s_pb_send_down, false, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_pb_send_long_fired, false, __ATOMIC_RELEASE);
+                    if (!was_long) {
+                        __atomic_store_n(&g_rt.input.pb_send_dest, 0u, __ATOMIC_RELEASE);
+                        __atomic_add_fetch(&g_rt.input.pb_send_seq, 1u, __ATOMIC_RELEASE);
+                        zvp_logf("[share] pb_send hotkey short-press -> cur_dest=%u",
+                                 (unsigned)g_rt.share.cfg.ftp_dest);
+                    }
+                    mark_thread_suppress(tid, true, 0u);
+                    __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                    return 0;
+                }
+                if (is_press && __atomic_load_n(&s_pb_send_down, __ATOMIC_ACQUIRE)) {
+                    mark_thread_suppress(tid, true, 0u);
+                    __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                    return 0;
+                }
+                if (is_press && !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
+                    is_playback_open_fast() && !is_native_ui_open_fast()) {
+                    s_pb_send_keycode = ev->w0;
+                    s_pb_send_press_ms = now;
+                    __atomic_store_n(&s_pb_send_long_fired, false, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_pb_send_down, true, __ATOMIC_RELEASE);
+                    mark_thread_suppress(tid, true, 0u);
+                    __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                    return 0;
+                }
+            }
+        }
+#endif
         /* 背部右下角删除键 (ZVP_KEY_DELETE) 拍摄态短按自定义、长按 (>=450ms) 原功能；回放/菜单内 100% 保持原厂 */
         if (g_rt.plugin_active && ev && ev->w0 == ZVP_KEY_DELETE &&
             g_rt.input.del_action >= ZVP_SQ_ACTION_FILE_SHARE) {

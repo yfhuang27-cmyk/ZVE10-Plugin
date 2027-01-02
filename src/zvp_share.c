@@ -333,6 +333,7 @@ void zvp_share_config_set_defaults(zvp_share_config_t *cfg)
     cfg->ftp_dest = ZVP_FTP_DEST_NETDISK;
     cfg->ftp_wm_style = ZVP_FTP_WM_OFF;
     cfg->ftp_live_video = 0u;
+    cfg->pb_send_key = 1u; /* 默认回放界面按 REC 键快传当前照片 */
     cfg->auto_start = 0u;
     cfg->http_port = ZVP_SHARE_DEFAULT_HTTP_PORT;
     cfg->http_pin[0] = '\0';
@@ -429,6 +430,11 @@ int zvp_share_config_parse_ini(zvp_share_config_t *cfg, const char *ini_text, si
             tmp.ftp_live_video = (uint8_t)lm;
         } else if (strcmp(key, "auto_start") == 0) {
             tmp.auto_start = (atoi(val) != 0) ? 1u : 0u;
+        } else if (strcmp(key, "pb_send_key") == 0) {
+            int pk = atoi(val);
+            if (pk < 0) pk = 0;
+            if (pk > 2) pk = 1;
+            tmp.pb_send_key = (uint8_t)pk;
         } else if (strcmp(key, "ftp_url") == 0) {
             copy_sanitized_line(tmp.ftp_url, sizeof(tmp.ftp_url), val);
         } else if (strcmp(key, "ftp_user") == 0) {
@@ -474,6 +480,7 @@ int zvp_share_config_format_ini(const zvp_share_config_t *cfg, char *out_buf, si
         "ftp_dest=%u\n"
         "ftp_wm_style=%u\n"
         "ftp_live_video=%u\n"
+        "pb_send_key=%u\n"
         "auto_start=%u\n"
         "ftp_url=%s\n"
         "ftp_user=%s\n"
@@ -493,6 +500,7 @@ int zvp_share_config_format_ini(const zvp_share_config_t *cfg, char *out_buf, si
         (unsigned)cfg->ftp_dest,
         (unsigned)cfg->ftp_wm_style,
         (unsigned)cfg->ftp_live_video,
+        (unsigned)cfg->pb_send_key,
         (unsigned)cfg->auto_start,
         cfg->ftp_url,
         cfg->ftp_user,
@@ -1881,6 +1889,31 @@ int zvp_share_cycle_ftp_wm_style(zvp_share_ctx_t *ctx, int delta)
     ctx->config_dirty = true;
     (void)zvp_share_save_config(ctx);
     return 0;
+}
+
+int zvp_share_cycle_pb_send_key(zvp_share_ctx_t *ctx, int delta)
+{
+    if (!ctx) return -1;
+    int cur = (int)(ctx->cfg.pb_send_key % 3u);
+    int step = (delta < 0) ? -1 : 1;
+    ctx->cfg.pb_send_key = (uint8_t)((cur + step + 3) % 3);
+    ctx->config_dirty = true;
+    (void)zvp_share_save_config(ctx);
+    return 0;
+}
+
+void zvp_share_set_pb_toast(zvp_share_ctx_t *ctx, const char *text, uint8_t tone,
+                            uint64_t now_ms, uint32_t dur_ms)
+{
+    if (!ctx) return;
+    if (!text || !text[0] || dur_ms == 0u) {
+        ctx->pb_toast_text[0] = '\0';
+        ctx->pb_toast_until_ms = 0u;
+        return;
+    }
+    snprintf(ctx->pb_toast_text, sizeof(ctx->pb_toast_text), "%s", text);
+    ctx->pb_toast_tone = tone;
+    ctx->pb_toast_until_ms = now_ms + (uint64_t)dur_ms;
 }
 
 int zvp_share_trigger_ftp_push(zvp_share_ctx_t *ctx)

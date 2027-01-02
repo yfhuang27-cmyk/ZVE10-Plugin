@@ -503,6 +503,9 @@ typedef struct zvp_input_state {
     volatile uint32_t awb_lock_toggle_seq;
     /* 变焦拨杆快捷启停无线文件共享的原子计数（避免占用已满的 32 位 act_mask） */
     volatile uint32_t share_toggle_seq;
+    /* 回放相册快捷键一键发送当前照片（0=跟随当前目标, 1=网盘, 2=手机相册, 3=双存） */
+    volatile uint32_t pb_send_seq;
+    volatile uint8_t  pb_send_dest;
     volatile uint32_t false_color_toggle_seq; /* same scheme for False Color */
 
     /* 变焦拨杆手动对焦（纯插件电子对焦步进：W/T 可独立绑定向远/向近与步进档位） */

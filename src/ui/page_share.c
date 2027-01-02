@@ -58,6 +58,9 @@ typedef struct zvp_share_ui_ctx {
     lv_obj_t *lbl_ftp_push_title;
     lv_obj_t *lbl_ftp_push_val;
 
+    lv_obj_t *btn_pb_send;
+    lv_obj_t *lbl_pb_send_val;
+
     /* 二维码弹窗（按需创建、关闭即销毁） */
     lv_obj_t *qr_modal;
     lv_obj_t *qr_wifi;
@@ -833,6 +836,18 @@ static void on_ftp_live_clicked(lv_event_t *e)
     (void)e;
     step_ftp_live(zvp_runtime_get(), 1);
 }
+static void on_pb_send_clicked(lv_event_t *e)
+{
+    (void)e;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (!rt) return;
+    zvp_ui_set_focus_obj(&rt->ui, s_sh.btn_pb_send);
+    if (zvp_share_cycle_pb_send_key(&rt->share, 1) == 0) {
+        zvp_logf("[share] pb_send_key -> %u", (unsigned)rt->share.cfg.pb_send_key);
+    }
+    zvp_ui_refresh(&rt->ui);
+}
+
 static void on_ftp_push_clicked(lv_event_t *e)
 {
     (void)e;
@@ -974,26 +989,30 @@ void zvp_ui_share_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
                                    ZVP_TR("短视频转实况", "Clip -> Live", "Video -> Live", "動画→ライブ", "วิดีโอ→Live", "Video -> Live", "短片轉實況"),
                                    on_ftp_live_clicked, &s_sh.lbl_ftp_live_val);
 
-    /* 行 4 (y=309, h=56): 通栏立即推图 */
+    /* 行 4 (y=309, h=56): 立即推图 (402px) + 回放快传快捷键 (196px) */
     s_sh.btn_ftp_push = lv_button_create(win);
     lv_obj_set_pos(s_sh.btn_ftp_push, 16, 309);
-    lv_obj_set_size(s_sh.btn_ftp_push, 608, 56);
+    lv_obj_set_size(s_sh.btn_ftp_push, 402, 56);
     zvp_ui_style_m1_card(s_sh.btn_ftp_push, false);
     lv_obj_add_event_cb(s_sh.btn_ftp_push, on_ftp_push_clicked, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *lf_t = zvp_ui_make_label(s_sh.btn_ftp_push,
-                                       ZVP_TR("立即推送待传照片到 FTP 服务器",
-                                              "Push Pending Photos to FTP Now",
-                                              "Đẩy ngay ảnh chờ lên FTP",
-                                              "未送信写真を今すぐFTPへ送信",
-                                              "ส่งภาพที่รออยู่ไป FTP ทันที", "Kirim Foto Tertunda ke FTP", "立即推送待傳照片到 FTP 伺服器"),
+                                       ZVP_TR("立即推送待传照片到 FTP",
+                                              "Push Pending Photos to FTP",
+                                              "Đẩy ảnh chờ lên FTP",
+                                              "未送信写真をFTPへ送信",
+                                              "ส่งภาพไป FTP ทันที", "Kirim Foto ke FTP", "立即推送待傳照片到 FTP"),
                                        &zvp_font_zh20, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lf_t, 16, 6);
+    lv_obj_set_pos(lf_t, 14, 6);
     s_sh.lbl_ftp_push_title = lf_t;
     s_sh.lbl_ftp_push_val = zvp_ui_make_label(s_sh.btn_ftp_push, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(s_sh.lbl_ftp_push_val, 16, 30);
-    lv_obj_set_width(s_sh.lbl_ftp_push_val, 576);
+    lv_obj_set_pos(s_sh.lbl_ftp_push_val, 14, 30);
+    lv_obj_set_width(s_sh.lbl_ftp_push_val, 374);
     lv_label_set_long_mode(s_sh.lbl_ftp_push_val, LV_LABEL_LONG_CLIP);
+
+    s_sh.btn_pb_send = make_tile(win, 428, 309, 196, 56,
+                                 ZVP_TR("回放快传键 (短/长)", "PB Send (Tap/Hold)", "Phím gửi PB", "再生送信キー", "ปุ่มส่งภาพดู", "Kunci Kirim PB", "回放快傳鍵 (短/長)"),
+                                 on_pb_send_clicked, &s_sh.lbl_pb_send_val);
 }
 
 void zvp_ui_share_subpage_show(zvp_ui_t *ui, zvp_runtime_t *rt, bool show)
@@ -1227,6 +1246,15 @@ void zvp_ui_share_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
                              "Kirim Foto Tertunda ke FTP",
                              "立即推送待傳照片到 FTP 伺服器"));
     }
+    if (s_sh.btn_pb_send && s_sh.lbl_pb_send_val) {
+        uint8_t pk = sh->cfg.pb_send_key;
+        zvp_ui_set_m1_card_active(s_sh.btn_pb_send, pk != 0u);
+        const char *pl = (pk == 1u) ? ZVP_TR("REC 键 (推荐)", "REC Key", "Nút REC", "REC ボタン", "ปุ่ม REC", "Tombol REC", "REC 鍵 (推薦)")
+                       : (pk == 2u) ? ZVP_TR("Fn 键", "Fn Key", "Nút Fn", "Fn ボタン", "ปุ่ม Fn", "Tombol Fn", "Fn 鍵")
+                                    : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉");
+        zvp_ui_set_label_if_changed(s_sh.lbl_pb_send_val, pl);
+    }
+
     zvp_ui_set_label_if_changed(s_sh.lbl_ftp_push_val, sh->ftp_status_text);
 }
 
@@ -1395,10 +1423,17 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
     }
     if (cur == s_sh.btn_ftp_push) {
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_wm);
+        else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_pb_send);
         else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_live);
-        else if (act_mask & ZVP_ACT_DIAL_NEXT) zvp_ui_set_focus_obj(ui, s_sh.btn_back);
         else if (act_mask & ZVP_ACT_NAV_LEFT) { if (s_sh.on_back) s_sh.on_back(ui); }
         else if (act_mask & ZVP_ACT_NAV_ENTER) on_ftp_push_clicked(NULL);
+        return true;
+    }
+    if (cur == s_sh.btn_pb_send) {
+        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_live);
+        else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
+        else if (act_mask & ZVP_ACT_DIAL_NEXT) zvp_ui_set_focus_obj(ui, s_sh.btn_back);
+        else if (act_mask & ZVP_ACT_NAV_ENTER) on_pb_send_clicked(NULL);
         return true;
     }
     return false;

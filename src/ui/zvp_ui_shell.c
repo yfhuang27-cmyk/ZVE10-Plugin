@@ -601,10 +601,12 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
     bool show_awbl = false;
 #endif
 #if ZVP_FEAT_FILE_SHARE
-    bool show_share_ov = (!show_menu && !show_drawer && !pb_open &&
-                          !(rt->badge_hide_mask & ZVP_BADGE_HIDE_SHARE) &&
-                          (rt->share.busy ||
-                           (rt->share.desired_enabled && rt->share.state != ZVP_SHARE_OFF)));
+    bool show_share_ov = (!show_menu && !show_drawer &&
+                          ((pb_open && rt->share.pb_toast_until_ms != 0u) ||
+                           (!pb_open &&
+                            !(rt->badge_hide_mask & ZVP_BADGE_HIDE_SHARE) &&
+                            (rt->share.busy ||
+                             (rt->share.desired_enabled && rt->share.state != ZVP_SHARE_OFF)))));
 #else
     bool show_share_ov = false;
 #endif

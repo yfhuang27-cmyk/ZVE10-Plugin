@@ -569,11 +569,20 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     bool sh_vis = false;
 #if ZVP_FEAT_FILE_SHARE
     const zvp_share_ctx_t *sh = &rt->share;
-    sh_vis = !in_pb &&
-             !(rt->badge_hide_mask & ZVP_BADGE_HIDE_SHARE) &&
-             (sh->busy || (sh->desired_enabled && sh->state != ZVP_SHARE_OFF));
+    bool pb_toast_vis = in_pb && (sh->pb_toast_until_ms != 0u) && (sh->pb_toast_text[0] != '\0');
+    sh_vis = pb_toast_vis ||
+             (!in_pb &&
+              !(rt->badge_hide_mask & ZVP_BADGE_HIDE_SHARE) &&
+              (sh->busy || (sh->desired_enabled && sh->state != ZVP_SHARE_OFF)));
     ov_set_vis(&s_ov.share_it, sh_vis);
-    if (sh_vis) {
+    if (pb_toast_vis) {
+        lv_color_t tcol = (sh->pb_toast_tone == 3u) ? ZVP_COLOR_DANGER_RED
+                        : (sh->pb_toast_tone == 2u) ? ZVP_COLOR_EDIT_GREEN
+                        : (sh->pb_toast_tone == 1u) ? ZVP_COLOR_FOCUS_AMBER
+                                                    : ZVP_COLOR_WHITE;
+        ov_set_text(&s_ov.share_it, sh->pb_toast_text);
+        ov_set_color(&s_ov.share_it, tcol);
+    } else if (sh_vis) {
         char sbuf[16];
         lv_color_t scol = ZVP_COLOR_EDIT_GREEN;
         if (sh->state == ZVP_SHARE_ERR) {
