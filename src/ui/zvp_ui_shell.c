@@ -139,17 +139,22 @@ static zvp_ui_page_t default_vis_page(void)
 
 static void update_tab_visuals(zvp_ui_t *ui)
 {
+    bool has_wp = zvp_ui_has_menu_wallpaper();
     for (int i = 0; i < (int)ZVP_PAGE_COUNT; ++i) {
         bool act = ((int)ui->active_page == i);
         if (ui->tab_btns[i]) {
             zvp_ui_set_bg_color_if_changed(ui->tab_btns[i],
                                            act ? ZVP_COLOR_M1_CARD_ACT : ZVP_COLOR_BG_BLACK);
             zvp_ui_set_bg_opa_if_changed(ui->tab_btns[i],
-                                         act ? (zvp_ui_has_menu_wallpaper() ? 102u : LV_OPA_COVER) : LV_OPA_TRANSP);
+                                         has_wp ? (act ? 85u : 51u) : (act ? LV_OPA_COVER : LV_OPA_TRANSP));
+            zvp_ui_set_border_color_if_changed(ui->tab_btns[i],
+                                               act ? ZVP_COLOR_FOCUS_AMBER : ZVP_COLOR_WHITE);
+            lv_obj_set_style_border_width(ui->tab_btns[i], (has_wp && act) ? 1 : 0, 0);
+            lv_obj_set_style_border_opa(ui->tab_btns[i], act ? 221u : 0u, 0);
         }
         if (ui->tab_lbls[i]) {
             zvp_ui_set_text_color_if_changed(ui->tab_lbls[i],
-                                             act ? ZVP_COLOR_FOCUS_AMBER : ZVP_COLOR_TEXT_SUB);
+                                             act ? ZVP_COLOR_FOCUS_AMBER : ZVP_COLOR_WHITE);
         }
         if (ui->tab_inds[i]) {
             zvp_ui_set_hidden_if_changed(ui->tab_inds[i], !act);
@@ -290,12 +295,12 @@ void zvp_ui_build(zvp_ui_t *ui)
     }
 #endif
 
-    /* 顶部 5 分类标签栏 (640x56) */
+    /* 顶部 5 分类标签栏 (640x56)：有壁纸时完全去掉黑色遮罩，通透悬浮胶囊 */
     ui->m1_topbar = lv_obj_create(ui->m1_shell);
     lv_obj_set_pos(ui->m1_topbar, 0, 0);
     lv_obj_set_size(ui->m1_topbar, ZVP_SCREEN_WIDTH, 56);
     lv_obj_set_style_bg_color(ui->m1_topbar, ZVP_COLOR_BG_BLACK, 0);
-    lv_obj_set_style_bg_opa(ui->m1_topbar, has_wp ? 170u : LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(ui->m1_topbar, has_wp ? 0u : LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(ui->m1_topbar, 0, 0);
     lv_obj_set_style_radius(ui->m1_topbar, 0, 0);
     lv_obj_set_style_pad_all(ui->m1_topbar, 0, 0);
@@ -305,8 +310,8 @@ void zvp_ui_build(zvp_ui_t *ui)
     lv_obj_t *top_sep = lv_obj_create(ui->m1_topbar);
     lv_obj_set_pos(top_sep, 0, 55);
     lv_obj_set_size(top_sep, ZVP_SCREEN_WIDTH, 1);
-    lv_obj_set_style_bg_color(top_sep, ZVP_COLOR_M1_DIVIDER, 0);
-    lv_obj_set_style_bg_opa(top_sep, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(top_sep, has_wp ? ZVP_COLOR_WHITE : ZVP_COLOR_M1_DIVIDER, 0);
+    lv_obj_set_style_bg_opa(top_sep, has_wp ? 34u : LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(top_sep, 0, 0);
     lv_obj_clear_flag(top_sep, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 

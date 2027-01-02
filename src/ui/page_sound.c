@@ -34,11 +34,11 @@ typedef enum {
 #define ZVP_TOOL_CARD_H       146
 #define ZVP_TOOL_BOT_Y        160
 #define ZVP_TOOL_BOT_H        146
-#define ZVP_TOOL_DESC_Y       38
-#define ZVP_TOOL_BTN1_Y       70
+#define ZVP_TOOL_DESC_Y       40
+#define ZVP_TOOL_BTN1_Y       66
 #define ZVP_TOOL_BTN1_H       34
-#define ZVP_TOOL_BTN2_Y       108
-#define ZVP_TOOL_BTN2_H       30
+#define ZVP_TOOL_BTN2_Y       106
+#define ZVP_TOOL_BTN2_H       32
 #define ZVP_TOOL_RACK_Y       312
 #define ZVP_TOOL_RACK_H       52
 #else
@@ -887,8 +887,7 @@ static void build_top_card(lv_obj_t *parent, int col, int total_cols,
     lv_obj_t *desc = zvp_ui_make_label(card, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
     lv_obj_set_pos(desc, 12, ZVP_TOOL_DESC_Y);
     lv_obj_set_width(desc, card_w - 24);
-    lv_obj_set_style_text_line_space(desc, -2, 0);
-    lv_label_set_long_mode(desc, LV_LABEL_LONG_WRAP);
+    lv_label_set_long_mode(desc, LV_LABEL_LONG_CLIP);
 
     lv_obj_t *bp = lv_button_create(card);
     lv_obj_set_pos(bp, 12, ZVP_TOOL_BTN1_Y);
@@ -1010,8 +1009,7 @@ static void tools_build(zvp_ui_t *ui, lv_obj_t *page)
         s_tools.lbl_snd_card_desc = zvp_ui_make_label(s_tools.card_sound, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
         lv_obj_set_pos(s_tools.lbl_snd_card_desc, 12, ZVP_TOOL_DESC_Y);
         lv_obj_set_width(s_tools.lbl_snd_card_desc, bot_w - 24);
-        lv_obj_set_style_text_line_space(s_tools.lbl_snd_card_desc, -2, 0);
-        lv_label_set_long_mode(s_tools.lbl_snd_card_desc, LV_LABEL_LONG_WRAP);
+        lv_label_set_long_mode(s_tools.lbl_snd_card_desc, LV_LABEL_LONG_CLIP);
 
         s_tools.btn_snd_card_toggle = lv_button_create(s_tools.card_sound);
         lv_obj_set_pos(s_tools.btn_snd_card_toggle, 12, ZVP_TOOL_BTN1_Y);
@@ -1139,8 +1137,7 @@ static void tools_build(zvp_ui_t *ui, lv_obj_t *page)
                                                    &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
         lv_obj_set_pos(s_tools.lbl_share_desc, 12, ZVP_TOOL_DESC_Y);
         lv_obj_set_width(s_tools.lbl_share_desc, bot_w - 24);
-        lv_obj_set_style_text_line_space(s_tools.lbl_share_desc, -2, 0);
-        lv_label_set_long_mode(s_tools.lbl_share_desc, LV_LABEL_LONG_WRAP);
+        lv_label_set_long_mode(s_tools.lbl_share_desc, LV_LABEL_LONG_CLIP);
 
         s_tools.btn_share_open = lv_button_create(s_tools.card_share);
         lv_obj_set_pos(s_tools.btn_share_open, 12, ZVP_TOOL_BTN2_Y);
