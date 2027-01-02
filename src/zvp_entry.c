@@ -3170,7 +3170,9 @@ static void runtime_on_animate_at(uint64_t now)
 #endif
 #if ZVP_FEAT_FILE_SHARE
     bool share_overlay_active = !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
-                                ((g_rt.input.playback_active && g_rt.share.pb_toast_until_ms != 0u) ||
+                                ((g_rt.input.playback_active &&
+                                  (g_rt.share.pb_toast_until_ms != 0u ||
+                                   g_rt.share.pb_batch_count > 0u)) ||
                                  (!g_rt.input.playback_active &&
                                   !(g_rt.badge_hide_mask & ZVP_BADGE_HIDE_SHARE) &&
                                   (g_rt.share.busy ||
@@ -4083,6 +4085,10 @@ static volatile bool     s_pb_send_down = false;
 static volatile bool     s_pb_send_long_fired = false;
 static volatile uint64_t s_pb_send_press_ms = 0u;
 static uint32_t          s_pb_send_keycode = 0u;
+static volatile bool     s_pb_sel_down = false;
+static volatile bool     s_pb_sel_long_fired = false;
+static volatile uint64_t s_pb_sel_press_ms = 0u;
+static uint32_t          s_pb_sel_keycode = 0u;
 #endif
 
 #define ZVP_SHOT_TRACK_MAX 32u
@@ -4627,6 +4633,16 @@ void zvp_mode_btn_tick(uint64_t now_ms)
             zvp_logf("[share] pb_send hotkey long-press -> alt_dest=%u", (unsigned)(alt_dest - 1u));
         }
     }
+    if (__atomic_load_n(&s_pb_sel_down, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&s_pb_sel_long_fired, __ATOMIC_ACQUIRE)) {
+        uint64_t t0 = s_pb_sel_press_ms;
+        if (now_ms >= t0 && (now_ms - t0) >= 600u) {
+            __atomic_store_n(&s_pb_sel_long_fired, true, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_rt.input.pb_batch_cmd, 2u, __ATOMIC_RELEASE);
+            __atomic_add_fetch(&g_rt.input.pb_batch_seq, 1u, __ATOMIC_RELEASE);
+            zvp_logf("[share] pb_sel hotkey long-press -> clear batch");
+        }
+    }
 #endif
 }
 
@@ -4669,6 +4685,41 @@ static int dispatch_key_entry_impl(const char *cb_tag, bool is_snd, void *fn_ptr
                     s_pb_send_press_ms = now;
                     __atomic_store_n(&s_pb_send_long_fired, false, __ATOMIC_RELEASE);
                     __atomic_store_n(&s_pb_send_down, true, __ATOMIC_RELEASE);
+                    mark_thread_suppress(tid, true, 0u);
+                    __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                    return 0;
+                }
+            }
+            uint32_t sel_kc = (g_rt.share.cfg.pb_send_key == 2u) ? ZVP_KEY_MOVIE : ZVP_KEY_FN;
+            bool is_sel_ev = (ev->w0 == sel_kc) ||
+                             (__atomic_load_n(&s_pb_sel_down, __ATOMIC_ACQUIRE) && ev->w0 == s_pb_sel_keycode);
+            if (is_sel_ev) {
+                bool is_press = (ev->w2 != 0u);
+                uint64_t now = zvp_monotonic_ms();
+                if (!is_press && __atomic_load_n(&s_pb_sel_down, __ATOMIC_ACQUIRE)) {
+                    bool was_long = __atomic_load_n(&s_pb_sel_long_fired, __ATOMIC_ACQUIRE);
+                    __atomic_store_n(&s_pb_sel_down, false, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_pb_sel_long_fired, false, __ATOMIC_RELEASE);
+                    if (!was_long) {
+                        __atomic_store_n(&g_rt.input.pb_batch_cmd, 1u, __ATOMIC_RELEASE);
+                        __atomic_add_fetch(&g_rt.input.pb_batch_seq, 1u, __ATOMIC_RELEASE);
+                        zvp_logf("[share] pb_sel hotkey short-press -> toggle item");
+                    }
+                    mark_thread_suppress(tid, true, 0u);
+                    __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                    return 0;
+                }
+                if (is_press && __atomic_load_n(&s_pb_sel_down, __ATOMIC_ACQUIRE)) {
+                    mark_thread_suppress(tid, true, 0u);
+                    __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
+                    return 0;
+                }
+                if (is_press && !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
+                    is_playback_open_fast() && !is_native_ui_open_fast()) {
+                    s_pb_sel_keycode = ev->w0;
+                    s_pb_sel_press_ms = now;
+                    __atomic_store_n(&s_pb_sel_long_fired, false, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_pb_sel_down, true, __ATOMIC_RELEASE);
                     mark_thread_suppress(tid, true, 0u);
                     __sync_bool_compare_and_swap(&s_key_dispatch_tid, tid, 0L);
                     return 0;

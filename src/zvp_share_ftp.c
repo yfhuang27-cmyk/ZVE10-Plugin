@@ -428,7 +428,7 @@ static void *ftp_pp_producer(void *arg)
                 if (act < 0 || act == (int)ws->wid || __atomic_load_n(&s_tx_active_eof, __ATOMIC_ACQUIRE)) {
                     break;
                 }
-                usleep(4000);
+                usleep(2000);
             }
             if (s_ftp_stop || ws->pp_job_stop || ws->pp_exit) {
                 pthread_mutex_lock(&ws->pp_lock);
@@ -1257,6 +1257,9 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     if (item->dest_override > 0u && item->dest_override <= (uint8_t)ZVP_FTP_DEST_COUNT) {
         cfg.ftp_dest = (uint8_t)(item->dest_override - 1u);
     }
+    if (item->live_override > 0u && item->live_override < (uint8_t)ZVP_FTP_LIVE_COUNT) {
+        cfg.ftp_live_video = item->live_override;
+    }
 
     char url[320];
     if (zvp_share_build_ftp_url(&cfg, item->name, url, sizeof(url)) != 0) {
@@ -1404,6 +1407,13 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
         if (dt == 0u) dt = 1u;
         uint32_t kbps = (uint32_t)((rs.sent_bytes * 1000u) / (dt * 1024u));
         __atomic_store_n(&ctx->ftp_last_kbps, kbps, __ATOMIC_RELAXED);
+        {
+            char okmsg[64];
+            uint32_t mb10 = (kbps * 10u) / 1024u;
+            snprintf(okmsg, sizeof(okmsg), "✓ %s (%u.%uMB/s)",
+                     item->name, (unsigned)(mb10 / 10u), (unsigned)(mb10 % 10u));
+            zvp_share_set_pb_toast(ctx, okmsg, 2u, zvp_monotonic_ms(), 3200u);
+        }
         zvp_logf("[share] ftp[w%u] uploaded %s (%lluB in %llums, %uKB/s) [read=%llums pp=%d wait=%llums stalls=%u ring=%ux%uKB snd=%d zc=%d ctrl=%llums send=%llums r226=%llums] -> %s",
                  (unsigned)ws->wid, item->name, (unsigned long long)rs.sent_bytes,
                  (unsigned long long)dt, (unsigned)kbps,
@@ -1416,6 +1426,13 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
     } else {
         /* 失败后清理持久句柄，避免脏控制连接影响下一次重试 */
         reset_curl_handle(ws);
+        if (crc == 7) {
+            zvp_share_set_pb_toast(ctx, "连接失败: 请开手机中继", 3u, zvp_monotonic_ms(), 3500u);
+        } else {
+            char emsg[64];
+            snprintf(emsg, sizeof(emsg), "发送失败 %s (%d)", item->name, crc);
+            zvp_share_set_pb_toast(ctx, emsg, 3u, zvp_monotonic_ms(), 3500u);
+        }
         zvp_logf("[share] ftp[w%u] upload fail %s rc=%d (%s) epsv=%d -> %s",
                  (unsigned)ws->wid, item->name, crc, cerr, use_epsv ? 1 : 0, url);
     }

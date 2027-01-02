@@ -183,6 +183,8 @@ bool zvp_pb_focus_is_active(void);
 
 /* 平台侧：当前回放单图文件路径（无有效预览时返回空串）。 */
 const char *zvp_pb_focus_current_path(void);
+/* 回放态最近打开的任意媒体路径（JPG/JPEG/ARW/MP4/HIF，不含缩略图；仅退出回放时清空）。 */
+const char *zvp_pb_focus_current_media_path(void);
 
 /* 平台侧：当前是否处于回放模式（同步自 WrapperSettingUtil::isPlaybackOpen）。 */
 bool zvp_pb_focus_is_playback_open(void);

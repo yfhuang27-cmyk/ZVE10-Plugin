@@ -570,7 +570,8 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 #if ZVP_FEAT_FILE_SHARE
     const zvp_share_ctx_t *sh = &rt->share;
     bool pb_toast_vis = in_pb && (sh->pb_toast_until_ms != 0u) && (sh->pb_toast_text[0] != '\0');
-    sh_vis = pb_toast_vis ||
+    bool pb_sel_vis   = in_pb && !pb_toast_vis && (sh->pb_batch_count > 0u);
+    sh_vis = pb_toast_vis || pb_sel_vis ||
              (!in_pb &&
               !(rt->badge_hide_mask & ZVP_BADGE_HIDE_SHARE) &&
               (sh->busy || (sh->desired_enabled && sh->state != ZVP_SHARE_OFF)));
@@ -582,6 +583,11 @@ void zvp_ui_overlay_lut_badge_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
                                                     : ZVP_COLOR_WHITE;
         ov_set_text(&s_ov.share_it, sh->pb_toast_text);
         ov_set_color(&s_ov.share_it, tcol);
+    } else if (pb_sel_vis) {
+        char bbuf[28];
+        snprintf(bbuf, sizeof(bbuf), "已选 %u 项", (unsigned)sh->pb_batch_count);
+        ov_set_text(&s_ov.share_it, bbuf);
+        ov_set_color(&s_ov.share_it, ZVP_COLOR_EDIT_GREEN);
     } else if (sh_vis) {
         char sbuf[16];
         lv_color_t scol = ZVP_COLOR_EDIT_GREEN;

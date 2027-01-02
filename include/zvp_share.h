@@ -103,6 +103,7 @@ typedef struct zvp_share_media_item {
     uint8_t  sec;
     uint8_t  kind;            /* zvp_share_media_kind_t */
     uint8_t  dest_override;   /* 0=follow cfg.ftp_dest, 1=netdisk, 2=phone, 3=both */
+    uint8_t  live_override;   /* 0=follow cfg.ftp_live_video, 1=live, 2=both, 3=raw */
 } zvp_share_media_item_t;
 
 typedef struct zvp_share_ap_item {
@@ -220,6 +221,7 @@ struct zvp_share_ctx {
     char              pb_toast_text[64];
     uint64_t          pb_toast_until_ms;
     uint8_t           pb_toast_tone; /* 0=white, 1=amber, 2=green, 3=red */
+    volatile uint32_t pb_batch_count;
 };
 
 void zvp_share_config_set_defaults(zvp_share_config_t *cfg);

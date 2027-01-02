@@ -506,6 +506,9 @@ typedef struct zvp_input_state {
     /* 回放相册快捷键一键发送当前照片（0=跟随当前目标, 1=网盘, 2=手机相册, 3=双存） */
     volatile uint32_t pb_send_seq;
     volatile uint8_t  pb_send_dest;
+    /* 回放相册批量勾选 / 清空（1=toggle当前项, 2=清空清单, 3=共享页触发批量推送） */
+    volatile uint32_t pb_batch_seq;
+    volatile uint8_t  pb_batch_cmd;
     volatile uint32_t false_color_toggle_seq; /* same scheme for False Color */
 
     /* 变焦拨杆手动对焦（纯插件电子对焦步进：W/T 可独立绑定向远/向近与步进档位） */

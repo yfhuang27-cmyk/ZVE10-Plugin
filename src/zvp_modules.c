@@ -838,15 +838,20 @@ extern void zvp_ui_open_share_page(zvp_ui_t *ui, zvp_runtime_t *rt);
 static bool     s_share_auto_start_done = false;
 static uint64_t s_share_init_ms = 0u;
 
-#define ZVP_PB_SEND_Q_CAP 16u
+#define ZVP_PB_SEND_Q_CAP 64u
+#define ZVP_PB_SEL_CAP    64u
 typedef struct {
     char    path[96];
     uint8_t dest_override; /* 0=follow cfg.ftp_dest, 1=netdisk, 2=phone, 3=both */
+    uint8_t live_override; /* 0=follow cfg.ftp_live_video, 1=live, 2=both, 3=raw */
 } pb_send_req_t;
 static pb_send_req_t s_pb_q[ZVP_PB_SEND_Q_CAP];
 static uint32_t      s_pb_q_head = 0u;
 static uint32_t      s_pb_q_tail = 0u;
 static uint32_t      s_pb_q_cnt  = 0u;
+
+static char          s_pb_sel[ZVP_PB_SEL_CAP][96];
+static uint32_t      s_pb_sel_cnt = 0u;
 
 static const char *pb_dest_short_label(uint8_t eff_dest)
 {
@@ -856,6 +861,7 @@ static const char *pb_dest_short_label(uint8_t eff_dest)
 }
 
 static bool pb_build_media_item(const char *raw_path, uint8_t dest_override,
+                                const zvp_share_config_t *cfg,
                                 zvp_share_media_item_t *out)
 {
     if (!raw_path || !raw_path[0] || !out) return false;
@@ -883,6 +889,17 @@ static bool pb_build_media_item(const char *raw_path, uint8_t dest_override,
         return false;
     }
     out->dest_override = dest_override;
+    if (out->kind == (uint8_t)ZVP_MEDIA_MP4 && cfg) {
+        uint8_t eff_dest = (dest_override > 0u && dest_override <= (uint8_t)ZVP_FTP_DEST_COUNT)
+                               ? (uint8_t)(dest_override - 1u)
+                               : cfg->ftp_dest;
+        if (eff_dest != ZVP_FTP_DEST_NETDISK) {
+            /* 发往手机相册/双存的 MP4：自动启用 4K 实况转换（若未配置则默认 live） */
+            out->live_override = (cfg->ftp_live_video != ZVP_FTP_LIVE_OFF)
+                                     ? cfg->ftp_live_video
+                                     : (uint8_t)ZVP_FTP_LIVE_ONLY;
+        }
+    }
     return true;
 }
 
@@ -893,6 +910,124 @@ static bool pb_ftp_is_running(void)
 #else
     return false;
 #endif
+}
+
+static int pb_sel_find(const char *norm_path)
+{
+    for (uint32_t i = 0u; i < s_pb_sel_cnt; ++i) {
+        if (strcmp(s_pb_sel[i], norm_path) == 0) return (int)i;
+    }
+    return -1;
+}
+
+static void pb_dispatch_one(zvp_runtime_t *rt, const zvp_share_media_item_t *it,
+                            uint8_t dest_ov, bool online, bool *out_need_wifi,
+                            uint32_t *io_sent, uint32_t *io_wait_wifi, uint32_t *io_oversize)
+{
+    uint8_t eff_dest = (dest_ov > 0u && dest_ov <= (uint8_t)ZVP_FTP_DEST_COUNT)
+                           ? (uint8_t)(dest_ov - 1u)
+                           : rt->share.cfg.ftp_dest;
+    if (it->kind == (uint8_t)ZVP_MEDIA_MP4 && eff_dest != ZVP_FTP_DEST_NETDISK &&
+        rt->share.ops.stat_path) {
+        uint64_t sz = 0u;
+        if (rt->share.ops.stat_path(it->path, &sz, NULL) == 0 &&
+            sz > (uint64_t)ZVP_FTP_LIVE_VIDEO_MAX_BYTES) {
+            if (io_oversize) (*io_oversize)++;
+            zvp_logf("[share] pb_send mp4 oversize %s (%lluB)", it->name, (unsigned long long)sz);
+            return;
+        }
+    }
+    if (online) {
+        if (zvp_share_ftp_enqueue(it) == 0) {
+            if (io_sent) (*io_sent)++;
+        }
+    } else {
+        if (s_pb_q_cnt < ZVP_PB_SEND_Q_CAP) {
+            snprintf(s_pb_q[s_pb_q_tail].path, sizeof(s_pb_q[s_pb_q_tail].path), "%s", it->path);
+            s_pb_q[s_pb_q_tail].dest_override = dest_ov;
+            s_pb_q[s_pb_q_tail].live_override = it->live_override;
+            s_pb_q_tail = (s_pb_q_tail + 1u) % ZVP_PB_SEND_Q_CAP;
+            s_pb_q_cnt++;
+            if (io_wait_wifi) (*io_wait_wifi)++;
+            if (out_need_wifi) *out_need_wifi = true;
+        }
+    }
+}
+
+static void pb_send_batch_or_current(zvp_runtime_t *rt, uint8_t dest_ov, uint64_t now_ms,
+                                     bool only_batch, bool *out_need_overlay_sync)
+{
+    uint8_t eff_dest = (dest_ov > 0u && dest_ov <= (uint8_t)ZVP_FTP_DEST_COUNT)
+                           ? (uint8_t)(dest_ov - 1u)
+                           : rt->share.cfg.ftp_dest;
+    if (!rt->share.cfg.ftp_url[0]) {
+        zvp_share_set_pb_toast(&rt->share, "未配置 FTP 地址", 3u, now_ms, 3000u);
+        if (out_need_overlay_sync) *out_need_overlay_sync = true;
+        return;
+    }
+    bool online = (rt->share.state == ZVP_SHARE_READY && pb_ftp_is_running());
+    uint32_t sent = 0u, wait_wifi = 0u, oversize = 0u;
+    bool need_wifi = false;
+    char last_name[36] = { 0 };
+    bool last_is_mp4 = false;
+
+    if (s_pb_sel_cnt > 0u) {
+        uint32_t total = s_pb_sel_cnt;
+        for (uint32_t i = 0u; i < total; ++i) {
+            zvp_share_media_item_t it;
+            if (!pb_build_media_item(s_pb_sel[i], dest_ov, &rt->share.cfg, &it)) continue;
+            snprintf(last_name, sizeof(last_name), "%s", it.name);
+            last_is_mp4 = (it.kind == (uint8_t)ZVP_MEDIA_MP4);
+            pb_dispatch_one(rt, &it, dest_ov, online, &need_wifi, &sent, &wait_wifi, &oversize);
+        }
+        s_pb_sel_cnt = 0u;
+        __atomic_store_n(&rt->share.pb_batch_count, 0u, __ATOMIC_RELEASE);
+        zvp_logf("[share] pb_send batch total=%u sent=%u wait=%u over=%u dest=%u",
+                 (unsigned)total, (unsigned)sent, (unsigned)wait_wifi, (unsigned)oversize, (unsigned)eff_dest);
+    } else if (!only_batch) {
+        const char *cur_pb = "";
+#if !defined(ZVP_HOST_TEST) && ZVP_FEAT_PB_FOCUS
+        cur_pb = zvp_pb_focus_current_media_path();
+#endif
+        zvp_share_media_item_t it;
+        if (!pb_build_media_item(cur_pb, dest_ov, &rt->share.cfg, &it)) {
+            zvp_share_set_pb_toast(&rt->share, "未检测到照片/视频", 3u, now_ms, 2600u);
+            zvp_logf("[share] pb_send skipped: invalid path '%s'", cur_pb ? cur_pb : "");
+            if (out_need_overlay_sync) *out_need_overlay_sync = true;
+            return;
+        }
+        snprintf(last_name, sizeof(last_name), "%s", it.name);
+        last_is_mp4 = (it.kind == (uint8_t)ZVP_MEDIA_MP4);
+        pb_dispatch_one(rt, &it, dest_ov, online, &need_wifi, &sent, &wait_wifi, &oversize);
+        zvp_logf("[share] pb_send single %s mp4=%d dest=%u live=%u online=%d",
+                 it.name, last_is_mp4 ? 1 : 0, (unsigned)eff_dest, (unsigned)it.live_override, online ? 1 : 0);
+    }
+
+    if (need_wifi && !rt->share.busy && !rt->share.desired_enabled && rt->share.state != ZVP_SHARE_READY) {
+        (void)zvp_share_set_enabled(&rt->share, true);
+    }
+    char tmsg[64];
+    const char *dlbl = (last_is_mp4 && eff_dest == ZVP_FTP_DEST_PHONE) ? "实况"
+                     : (last_is_mp4 && eff_dest == ZVP_FTP_DEST_BOTH)  ? "实况+网盘"
+                     : pb_dest_short_label(eff_dest);
+    if (oversize > 0u && sent == 0u && wait_wifi == 0u) {
+        zvp_share_set_pb_toast(&rt->share, "视频>200MB, 请长按发网盘", 3u, now_ms, 3800u);
+    } else if (wait_wifi > 0u) {
+        if (wait_wifi == 1u) {
+            snprintf(tmsg, sizeof(tmsg), "开Wi-Fi… %s→%s", last_name, dlbl);
+        } else {
+            snprintf(tmsg, sizeof(tmsg), "开Wi-Fi… 批量%u项→%s", (unsigned)wait_wifi, pb_dest_short_label(eff_dest));
+        }
+        zvp_share_set_pb_toast(&rt->share, tmsg, 1u, now_ms, 6000u);
+    } else if (sent > 0u) {
+        if (sent == 1u) {
+            snprintf(tmsg, sizeof(tmsg), "↑ %s → %s", last_name, dlbl);
+        } else {
+            snprintf(tmsg, sizeof(tmsg), "↑ 批量%u项 → %s", (unsigned)sent, pb_dest_short_label(eff_dest));
+        }
+        zvp_share_set_pb_toast(&rt->share, tmsg, 2u, now_ms, 3500u);
+    }
+    if (out_need_overlay_sync) *out_need_overlay_sync = true;
 }
 
 static void pb_flush_pending_q(zvp_runtime_t *rt, uint64_t now_ms, bool *out_need_overlay_sync)
@@ -908,13 +1043,15 @@ static void pb_flush_pending_q(zvp_runtime_t *rt, uint64_t now_ms, bool *out_nee
         s_pb_q_head = (s_pb_q_head + 1u) % ZVP_PB_SEND_Q_CAP;
         s_pb_q_cnt--;
         zvp_share_media_item_t it;
-        if (!pb_build_media_item(req.path, req.dest_override, &it)) continue;
+        if (!pb_build_media_item(req.path, req.dest_override, &rt->share.cfg, &it)) continue;
+        if (req.live_override > 0u) it.live_override = req.live_override;
         int rc = zvp_share_ftp_enqueue(&it);
         if (rc == 0) {
             sent++;
             snprintf(last_name, sizeof(last_name), "%s", it.name);
             last_dest = (req.dest_override > 0u) ? (uint8_t)(req.dest_override - 1u) : rt->share.cfg.ftp_dest;
-            zvp_logf("[share] pb_send queued %s -> dest=%u", it.name, (unsigned)last_dest);
+            zvp_logf("[share] pb_send queued %s -> dest=%u live=%u",
+                     it.name, (unsigned)last_dest, (unsigned)it.live_override);
         } else {
             zvp_logf("[share] pb_send enqueue fail %s rc=%d", it.name, rc);
         }
@@ -924,7 +1061,7 @@ static void pb_flush_pending_q(zvp_runtime_t *rt, uint64_t now_ms, bool *out_nee
         if (sent == 1u) {
             snprintf(tmsg, sizeof(tmsg), "↑ %s → %s", last_name, pb_dest_short_label(last_dest));
         } else {
-            snprintf(tmsg, sizeof(tmsg), "↑ 已入队 %u 张 → %s", (unsigned)sent, pb_dest_short_label(last_dest));
+            snprintf(tmsg, sizeof(tmsg), "↑ 批量%u项 → %s", (unsigned)sent, pb_dest_short_label(last_dest));
         }
         zvp_share_set_pb_toast(&rt->share, tmsg, 2u, now_ms, 3500u);
         if (out_need_overlay_sync) *out_need_overlay_sync = true;
@@ -937,6 +1074,7 @@ static int mod_share_init(zvp_runtime_t *rt, uint32_t c1_code)
     s_share_auto_start_done = false;
     s_share_init_ms = 0u;
     s_pb_q_head = s_pb_q_tail = s_pb_q_cnt = 0u;
+    s_pb_sel_cnt = 0u;
     zvp_share_platform_ops_t ops;
     memset(&ops, 0, sizeof(ops));
 #if !defined(ZVP_HOST_TEST)
@@ -946,6 +1084,7 @@ static int mod_share_init(zvp_runtime_t *rt, uint32_t c1_code)
     (void)zvp_share_load_config(&rt->share);
     rt->handled_share_toggle_seq = __atomic_load_n(&rt->input.share_toggle_seq, __ATOMIC_ACQUIRE);
     rt->handled_pb_send_seq = __atomic_load_n(&rt->input.pb_send_seq, __ATOMIC_ACQUIRE);
+    rt->handled_pb_batch_seq = __atomic_load_n(&rt->input.pb_batch_seq, __ATOMIC_ACQUIRE);
     return 0;
 }
 
@@ -1038,54 +1177,62 @@ static bool mod_share_tick(zvp_runtime_t *rt, uint64_t now_ms,
         zvp_share_set_pb_toast(&rt->share, NULL, 0u, now_ms, 0u);
         if (out_need_overlay_sync) *out_need_overlay_sync = true;
     }
+    uint32_t cur_batch_seq = __atomic_load_n(&rt->input.pb_batch_seq, __ATOMIC_ACQUIRE);
+    if (cur_batch_seq != rt->handled_pb_batch_seq) {
+        rt->handled_pb_batch_seq = cur_batch_seq;
+        uint8_t cmd = __atomic_load_n(&rt->input.pb_batch_cmd, __ATOMIC_ACQUIRE);
+        if (cmd == 2u) {
+            s_pb_sel_cnt = 0u;
+            __atomic_store_n(&rt->share.pb_batch_count, 0u, __ATOMIC_RELEASE);
+            zvp_share_set_pb_toast(&rt->share, "已清空批量清单", 1u, now_ms, 2200u);
+            zvp_logf("[share] pb_batch cleared");
+        } else if (cmd == 3u) {
+            if (s_pb_sel_cnt > 0u) {
+                pb_send_batch_or_current(rt, 0u, now_ms, true, out_need_overlay_sync);
+            } else if (rt->share.state == ZVP_SHARE_READY) {
+                (void)zvp_share_trigger_ftp_push(&rt->share);
+            } else {
+                (void)zvp_share_set_enabled(&rt->share, true);
+            }
+            if (out_need_ui_refresh) *out_need_ui_refresh = true;
+        } else {
+            const char *cur_pb = "";
+#if !defined(ZVP_HOST_TEST) && ZVP_FEAT_PB_FOCUS
+            cur_pb = zvp_pb_focus_current_media_path();
+#endif
+            zvp_share_media_item_t it;
+            if (!pb_build_media_item(cur_pb, 0u, &rt->share.cfg, &it)) {
+                zvp_share_set_pb_toast(&rt->share, "未检测到照片/视频", 3u, now_ms, 2200u);
+            } else {
+                int pos = pb_sel_find(it.path);
+                char tmsg[64];
+                if (pos >= 0) {
+                    for (uint32_t j = (uint32_t)pos; j + 1u < s_pb_sel_cnt; ++j) {
+                        memcpy(s_pb_sel[j], s_pb_sel[j + 1u], sizeof(s_pb_sel[j]));
+                    }
+                    s_pb_sel_cnt--;
+                    snprintf(tmsg, sizeof(tmsg), "- %s (已选%u)", it.name, (unsigned)s_pb_sel_cnt);
+                    zvp_share_set_pb_toast(&rt->share, tmsg, 1u, now_ms, 2200u);
+                } else if (s_pb_sel_cnt < ZVP_PB_SEL_CAP) {
+                    snprintf(s_pb_sel[s_pb_sel_cnt], sizeof(s_pb_sel[s_pb_sel_cnt]), "%s", it.path);
+                    s_pb_sel_cnt++;
+                    snprintf(tmsg, sizeof(tmsg), "+ %s (已选%u)", it.name, (unsigned)s_pb_sel_cnt);
+                    zvp_share_set_pb_toast(&rt->share, tmsg, 2u, now_ms, 2500u);
+                } else {
+                    zvp_share_set_pb_toast(&rt->share, "最多选择 64 项", 3u, now_ms, 2200u);
+                }
+                __atomic_store_n(&rt->share.pb_batch_count, s_pb_sel_cnt, __ATOMIC_RELEASE);
+                zvp_logf("[share] pb_batch toggle %s -> cnt=%u", it.name, (unsigned)s_pb_sel_cnt);
+            }
+        }
+        if (out_need_overlay_sync) *out_need_overlay_sync = true;
+    }
+
     uint32_t cur_pb_seq = __atomic_load_n(&rt->input.pb_send_seq, __ATOMIC_ACQUIRE);
     if (cur_pb_seq != rt->handled_pb_send_seq) {
         rt->handled_pb_send_seq = cur_pb_seq;
         uint8_t dest_ov = __atomic_load_n(&rt->input.pb_send_dest, __ATOMIC_ACQUIRE);
-        uint8_t eff_dest = (dest_ov > 0u && dest_ov <= (uint8_t)ZVP_FTP_DEST_COUNT)
-                               ? (uint8_t)(dest_ov - 1u)
-                               : rt->share.cfg.ftp_dest;
-        if (!rt->share.cfg.ftp_url[0]) {
-            zvp_share_set_pb_toast(&rt->share, "未配置 FTP 地址", 3u, now_ms, 3000u);
-        } else {
-            const char *cur_pb = "";
-#if !defined(ZVP_HOST_TEST) && ZVP_FEAT_PB_FOCUS
-            cur_pb = zvp_pb_focus_current_path();
-#endif
-            zvp_share_media_item_t it;
-            if (!pb_build_media_item(cur_pb, dest_ov, &it)) {
-                zvp_share_set_pb_toast(&rt->share, "未检测到照片", 3u, now_ms, 2500u);
-                zvp_logf("[share] pb_send skipped: invalid path '%s'", cur_pb ? cur_pb : "");
-            } else if (rt->share.state == ZVP_SHARE_READY && pb_ftp_is_running()) {
-                int rc = zvp_share_ftp_enqueue(&it);
-                char tmsg[64];
-                if (rc == 0) {
-                    snprintf(tmsg, sizeof(tmsg), "↑ %s → %s", it.name, pb_dest_short_label(eff_dest));
-                    zvp_share_set_pb_toast(&rt->share, tmsg, 2u, now_ms, 3500u);
-                    zvp_logf("[share] pb_send direct %s -> dest=%u", it.name, (unsigned)eff_dest);
-                } else {
-                    snprintf(tmsg, sizeof(tmsg), "入队失败 (%d)", rc);
-                    zvp_share_set_pb_toast(&rt->share, tmsg, 3u, now_ms, 3000u);
-                }
-            } else {
-                /* Wi-Fi 未开启或连接中：自动拉起共享并暂存队列，连上后自动秒推 */
-                if (s_pb_q_cnt < ZVP_PB_SEND_Q_CAP) {
-                    snprintf(s_pb_q[s_pb_q_tail].path, sizeof(s_pb_q[s_pb_q_tail].path), "%s", it.path);
-                    s_pb_q[s_pb_q_tail].dest_override = dest_ov;
-                    s_pb_q_tail = (s_pb_q_tail + 1u) % ZVP_PB_SEND_Q_CAP;
-                    s_pb_q_cnt++;
-                }
-                if (!rt->share.busy && !rt->share.desired_enabled && rt->share.state != ZVP_SHARE_READY) {
-                    (void)zvp_share_set_enabled(&rt->share, true);
-                }
-                char tmsg[64];
-                snprintf(tmsg, sizeof(tmsg), "开Wi-Fi… %s→%s", it.name, pb_dest_short_label(eff_dest));
-                zvp_share_set_pb_toast(&rt->share, tmsg, 1u, now_ms, 6000u);
-                zvp_logf("[share] pb_send queued pending Wi-Fi: %s -> dest=%u (q=%u)",
-                         it.name, (unsigned)eff_dest, (unsigned)s_pb_q_cnt);
-            }
-        }
-        if (out_need_overlay_sync) *out_need_overlay_sync = true;
+        pb_send_batch_or_current(rt, dest_ov, now_ms, false, out_need_overlay_sync);
     }
     pb_flush_pending_q(rt, now_ms, out_need_overlay_sync);
 
@@ -1095,7 +1242,8 @@ static bool mod_share_tick(zvp_runtime_t *rt, uint64_t now_ms,
 #endif
     bool sh_active = rt->share.busy || rt->share.state != ZVP_SHARE_OFF ||
                      rt->share.http_running || rt->share.ftp_uploading ||
-                     rt->share.pb_toast_until_ms != 0u || s_pb_q_cnt > 0u;
+                     rt->share.pb_toast_until_ms != 0u || s_pb_q_cnt > 0u ||
+                     s_pb_sel_cnt > 0u;
     if (!sh_active && !sub_open) {
         return false;
     }
@@ -1133,7 +1281,10 @@ static bool mod_share_needs_fast_tick(const zvp_runtime_t *rt, uint64_t now_ms)
     }
     uint32_t cur_seq = __atomic_load_n(&rt->input.share_toggle_seq, __ATOMIC_ACQUIRE);
     uint32_t cur_pb_seq = __atomic_load_n(&rt->input.pb_send_seq, __ATOMIC_ACQUIRE);
-    return (cur_seq != rt->handled_share_toggle_seq) || (cur_pb_seq != rt->handled_pb_send_seq);
+    uint32_t cur_bt_seq = __atomic_load_n(&rt->input.pb_batch_seq, __ATOMIC_ACQUIRE);
+    return (cur_seq != rt->handled_share_toggle_seq) ||
+           (cur_pb_seq != rt->handled_pb_send_seq) ||
+           (cur_bt_seq != rt->handled_pb_batch_seq);
 }
 
 static void mod_share_on_resume(zvp_runtime_t *rt, const char *reason)

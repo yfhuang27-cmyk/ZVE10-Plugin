@@ -602,7 +602,8 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #endif
 #if ZVP_FEAT_FILE_SHARE
     bool show_share_ov = (!show_menu && !show_drawer &&
-                          ((pb_open && rt->share.pb_toast_until_ms != 0u) ||
+                          ((pb_open && (rt->share.pb_toast_until_ms != 0u ||
+                                        rt->share.pb_batch_count > 0u)) ||
                            (!pb_open &&
                             !(rt->badge_hide_mask & ZVP_BADGE_HIDE_SHARE) &&
                             (rt->share.busy ||

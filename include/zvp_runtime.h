@@ -617,6 +617,7 @@ typedef struct zvp_runtime {
     zvp_share_ctx_t    share;
     uint32_t           handled_share_toggle_seq;
     uint32_t           handled_pb_send_seq;
+    uint32_t           handled_pb_batch_seq;
 #endif
 #if ZVP_FEAT_WIFI_SHELL
     zvp_wifi_shell_ctx_t wifi_shell;

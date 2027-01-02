@@ -1119,6 +1119,8 @@ static zvp_pbf_queue_t   s_queue = { .pending_mode = -1 };
 static volatile int      s_pb_open_atomic = 0;
 
 static char              s_cur_path[ZVP_PB_FOCUS_PATH_MAX];
+static char              s_pb_media_path[ZVP_PB_FOCUS_PATH_MAX];
+static volatile int      s_pb_media_lock = 0;
 static zvp_pb_focus_info_t s_cur_info;
 static bool              s_cur_valid = false;
 static bool              s_pb_open = false;
@@ -1210,10 +1212,39 @@ void zvp_pb_focus_set_enabled(bool enabled)
     }
 }
 
+static bool pbf_is_sendable_media_path(const char *path)
+{
+    if (!path || !path[0]) return false;
+    if (pbf_has_dir_segment(path, "THMBNL")) return false;
+    return pbf_ext_is(path, "jpg") || pbf_ext_is(path, "jpeg") ||
+           pbf_ext_is(path, "jpe") || pbf_ext_is(path, "arw") ||
+           pbf_ext_is(path, "mp4") || pbf_ext_is(path, "hif") ||
+           pbf_ext_is(path, "heif");
+}
+
+static void pbf_note_media_path(const char *path)
+{
+    if (!pbf_is_sendable_media_path(path)) return;
+    while (__sync_lock_test_and_set(&s_pb_media_lock, 1)) {}
+    snprintf(s_pb_media_path, sizeof(s_pb_media_path), "%s", path);
+    __sync_lock_release(&s_pb_media_lock);
+}
+
+static void pbf_clear_media_path(void)
+{
+    while (__sync_lock_test_and_set(&s_pb_media_lock, 1)) {}
+    s_pb_media_path[0] = '\0';
+    __sync_lock_release(&s_pb_media_lock);
+}
+
 void zvp_pb_focus_note_open_ex(const char *path, int mode)
 {
     /* 非回放态直接短路，避免拍照写卡、设置存盘等非回放 I/O 污染队列 */
-    if (!s_enabled || !__atomic_load_n(&s_pb_open_atomic, __ATOMIC_ACQUIRE)) {
+    if (!__atomic_load_n(&s_pb_open_atomic, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+    pbf_note_media_path(path);
+    if (!s_enabled) {
         return;
     }
     zvp_pbf_media_kind_t kind = zvp_pb_focus_classify_path(path);
@@ -1546,6 +1577,7 @@ bool zvp_pb_focus_tick(uint64_t now_ms)
      * 菜单 / 网格视图期间调用 zvp_hal_read_sd_head()。 */
     if (!pbf_playback_open()) {
         pbf_clear_state();
+        pbf_clear_media_path();
         pbf_clear_pending_and_locked_cur();
         s_pb_open = false;
         __atomic_store_n(&s_pb_open_atomic, 0, __ATOMIC_RELEASE);
@@ -1655,6 +1687,16 @@ const char *zvp_pb_focus_current_path(void)
     return s_preview_visible ? s_cur_path : "";
 }
 
+const char *zvp_pb_focus_current_media_path(void)
+{
+    static char s_out[ZVP_PB_FOCUS_PATH_MAX];
+    while (__sync_lock_test_and_set(&s_pb_media_lock, 1)) {}
+    snprintf(s_out, sizeof(s_out), "%s", s_pb_media_path);
+    __sync_lock_release(&s_pb_media_lock);
+    if (s_out[0]) return s_out;
+    return s_preview_visible ? s_cur_path : "";
+}
+
 bool zvp_pb_focus_is_playback_open(void)
 {
     return __atomic_load_n(&s_pb_open_atomic, __ATOMIC_ACQUIRE) != 0;
@@ -1663,6 +1705,7 @@ bool zvp_pb_focus_is_playback_open(void)
 void zvp_pb_focus_reset(void)
 {
     pbf_clear_state();
+    pbf_clear_media_path();
     s_pb_open = false;
     __atomic_store_n(&s_pb_open_atomic, 0, __ATOMIC_RELEASE);
     s_last_pb_check_ms = 0u;
