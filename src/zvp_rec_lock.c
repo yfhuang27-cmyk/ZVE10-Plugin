@@ -309,6 +309,7 @@ bool zvp_rec_lock_tick(zvp_rec_lock_ctx_t *ctx, uint64_t now_ms, bool guard_clea
     if (rec && !ctx->prev_recording) {
         ctx->prev_recording = true;
         ctx->rec_start_ms = now_ms;
+        ctx->last_apply_ms = now_ms;
         ctx->rec_verify_stage = 0u;
         ctx->settle_check_pending = false;
         ctx->settle_expect_ae_unlock = false;
@@ -362,31 +363,37 @@ bool zvp_rec_lock_tick(zvp_rec_lock_ctx_t *ctx, uint64_t now_ms, bool guard_clea
         return zvp_rec_lock_is_awb_locked(ctx) != prev_awb_vis;
     }
 
-    /* 1b. 录像中回读校验（+250ms / +700ms）：防止索尼编码器启动瞬态冲掉 AE/AWB 锁定 */
+    /* 1b. 录像中自适应回读核验：避开索尼编码器 0..450ms 盲区，每次补锁后至少隔 320ms 再验 */
     if (rec && ctx->rec_verify_stage != 0u && now_ms >= ctx->rec_start_ms) {
-        uint64_t need_ms = (ctx->rec_verify_stage == 1u)
-                               ? ZVP_RECLOCK_VERIFY1_MS
-                               : ZVP_RECLOCK_VERIFY2_MS;
-        if ((now_ms - ctx->rec_start_ms) >= need_ms) {
+        uint64_t dt_start = now_ms - ctx->rec_start_ms;
+        uint64_t dt_apply = (now_ms >= ctx->last_apply_ms) ? (now_ms - ctx->last_apply_ms) : 0u;
+        uint64_t need_gap = (ctx->rec_verify_stage == 1u)
+                                ? ZVP_RECLOCK_VERIFY_FIRST_MS
+                                : ZVP_RECLOCK_VERIFY_GAP_MS;
+        if (dt_start >= ZVP_RECLOCK_VERIFY_FIRST_MS && dt_apply >= need_gap) {
             uint8_t stage = ctx->rec_verify_stage;
             int ael_now = ctx->ops.get_ael ? ctx->ops.get_ael() : -1;
             int awbl_now = ctx->ops.get_awbl ? ctx->ops.get_awbl() : -1;
-            bool re_ae = false, re_awb = false;
-            if (ctx->rec_ae_locked && ctx->ops.set_ael && ael_now == ZVP_RECLOCK_AEL_UNLOCKED) {
-                (void)ctx->ops.set_ael(ZVP_RECLOCK_AEL_LOCKED_NORMAL);
-                re_ae = true;
-            }
-            if (ctx->rec_awb_locked && !ctx->manual_awb_locked && ctx->ops.set_awbl &&
-                awbl_now == ZVP_RECLOCK_AWBL_OFF) {
-                (void)ctx->ops.set_awbl(true);
-                re_awb = true;
-            }
-            rl_logf(ctx, "[reclock] REC_VERIFY s%u ael=%d awbl=%d reapply=(ae=%d awb=%d)",
-                    (unsigned)stage, ael_now, awbl_now, re_ae ? 1 : 0, re_awb ? 1 : 0);
-            if (stage == 1u && (re_ae || re_awb || ael_now != ZVP_RECLOCK_AEL_LOCKED_NORMAL ||
-                                (ctx->rec_awb_locked && awbl_now != ZVP_RECLOCK_AWBL_ON))) {
-                ctx->rec_verify_stage = 2u;
+            bool need_ae = ctx->rec_ae_locked && ctx->ops.set_ael &&
+                           (ael_now != ZVP_RECLOCK_AEL_LOCKED_NORMAL &&
+                            ael_now != ZVP_RECLOCK_AEL_LOCKED_SPOT);
+            bool need_awb = ctx->rec_awb_locked && !ctx->manual_awb_locked &&
+                            ctx->ops.set_awbl && (awbl_now != ZVP_RECLOCK_AWBL_ON);
+            if (!need_ae && !need_awb) {
+                rl_logf(ctx, "[reclock] REC_LOCK_OK s%u dt=%llums ael=%d awbl=%d",
+                        (unsigned)stage, (unsigned long long)dt_start, ael_now, awbl_now);
+                ctx->rec_verify_stage = 0u;
+            } else if (stage <= ZVP_RECLOCK_VERIFY_MAX_RETRY) {
+                if (need_ae) (void)ctx->ops.set_ael(ZVP_RECLOCK_AEL_LOCKED_NORMAL);
+                if (need_awb) (void)ctx->ops.set_awbl(true);
+                ctx->last_apply_ms = now_ms;
+                ctx->rec_verify_stage = (uint8_t)(stage + 1u);
+                rl_logf(ctx, "[reclock] REC_VERIFY s%u dt=%llums gap=%llums ael=%d awbl=%d reapply=(ae=%d awb=%d)",
+                        (unsigned)stage, (unsigned long long)dt_start, (unsigned long long)dt_apply,
+                        ael_now, awbl_now, need_ae ? 1 : 0, need_awb ? 1 : 0);
             } else {
+                rl_logf(ctx, "[reclock] REC_LOCK_TIMEOUT s%u dt=%llums ael=%d awbl=%d",
+                        (unsigned)stage, (unsigned long long)dt_start, ael_now, awbl_now);
                 ctx->rec_verify_stage = 0u;
             }
         }
