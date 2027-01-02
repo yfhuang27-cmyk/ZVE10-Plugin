@@ -69,6 +69,34 @@ typedef struct zvp_share_ui_ctx {
     lv_obj_t *qr_url;
     lv_obj_t *qr_close_btn;
 
+    /* 批量多选投送弹窗（按最新倒序分页，支持 JPG/ARW/MP4 混选直发） */
+    lv_obj_t *pick_modal;
+    lv_obj_t *pick_btn_back;
+    lv_obj_t *pick_btn_filter;
+    lv_obj_t *pick_lbl_filter;
+    lv_obj_t *pick_btn_prev;
+    lv_obj_t *pick_lbl_page;
+    lv_obj_t *pick_btn_next;
+    lv_obj_t *pick_btn_all;
+    lv_obj_t *pick_lbl_all;
+    lv_obj_t *pick_rows[7];
+    lv_obj_t *pick_row_chk[7];
+    lv_obj_t *pick_row_tag[7];
+    lv_obj_t *pick_row_name[7];
+    lv_obj_t *pick_row_meta[7];
+    lv_obj_t *pick_lbl_status;
+    lv_obj_t *pick_btn_phone;
+    lv_obj_t *pick_lbl_phone;
+    lv_obj_t *pick_btn_disk;
+    lv_obj_t *pick_lbl_disk;
+    zvp_share_media_vec_t pick_vec;
+    uint16_t  pick_filt_idx[ZVP_SHARE_MAX_MEDIA];
+    uint8_t   pick_sel[ZVP_SHARE_MAX_MEDIA];
+    uint32_t  pick_filt_cnt;
+    uint32_t  pick_page;
+    uint32_t  pick_sel_cnt;
+    uint8_t   pick_filter; /* 0=全部, 1=JPG, 2=MP4, 3=ARW */
+
     /* 插件内选路由器弹窗（扫描列表 + SD导入） */
     lv_obj_t *ap_modal;
     lv_obj_t *ap_list;
@@ -838,15 +866,340 @@ static void on_ftp_live_clicked(lv_event_t *e)
     (void)e;
     step_ftp_live(zvp_runtime_get(), 1);
 }
+#define ZVP_PICK_PAGE_SZ 7u
+#define ZVP_PICK_SEL_MAX 64u
+
+static void share_close_pick_modal(zvp_ui_t *ui)
+{
+    zvp_share_media_vec_free(&s_sh.pick_vec);
+    s_sh.pick_filt_cnt = 0u;
+    s_sh.pick_page = 0u;
+    s_sh.pick_sel_cnt = 0u;
+    if (s_sh.pick_modal) {
+        lv_obj_delete(s_sh.pick_modal);
+        s_sh.pick_modal = NULL;
+        s_sh.pick_btn_back = NULL;
+        s_sh.pick_btn_filter = NULL;
+        s_sh.pick_lbl_filter = NULL;
+        s_sh.pick_btn_prev = NULL;
+        s_sh.pick_lbl_page = NULL;
+        s_sh.pick_btn_next = NULL;
+        s_sh.pick_btn_all = NULL;
+        s_sh.pick_lbl_all = NULL;
+        s_sh.pick_lbl_status = NULL;
+        s_sh.pick_btn_phone = NULL;
+        s_sh.pick_lbl_phone = NULL;
+        s_sh.pick_btn_disk = NULL;
+        s_sh.pick_lbl_disk = NULL;
+        for (uint32_t i = 0u; i < ZVP_PICK_PAGE_SZ; ++i) {
+            s_sh.pick_rows[i] = NULL;
+            s_sh.pick_row_chk[i] = NULL;
+            s_sh.pick_row_tag[i] = NULL;
+            s_sh.pick_row_name[i] = NULL;
+            s_sh.pick_row_meta[i] = NULL;
+        }
+        if (ui && s_sh.btn_pb_batch) {
+            zvp_ui_set_focus_obj(ui, s_sh.btn_pb_batch);
+        }
+    }
+}
+
+static bool pick_kind_matches(uint8_t kind, uint8_t filter)
+{
+    if (filter == 1u) return (kind == (uint8_t)ZVP_MEDIA_JPG || kind == (uint8_t)ZVP_MEDIA_DOUBLE ||
+                              kind == (uint8_t)ZVP_MEDIA_LIVE || kind == (uint8_t)ZVP_MEDIA_BEAUTY);
+    if (filter == 2u) return (kind == (uint8_t)ZVP_MEDIA_MP4);
+    if (filter == 3u) return (kind == (uint8_t)ZVP_MEDIA_ARW);
+    return (kind != (uint8_t)ZVP_MEDIA_OTHER);
+}
+
+static void pick_rebuild_filter(void)
+{
+    s_sh.pick_filt_cnt = 0u;
+    for (uint32_t i = 0u; i < s_sh.pick_vec.count && i < ZVP_SHARE_MAX_MEDIA; ++i) {
+        if (pick_kind_matches(s_sh.pick_vec.items[i].kind, s_sh.pick_filter)) {
+            s_sh.pick_filt_idx[s_sh.pick_filt_cnt++] = (uint16_t)i;
+        }
+    }
+    uint32_t pages = (s_sh.pick_filt_cnt + ZVP_PICK_PAGE_SZ - 1u) / ZVP_PICK_PAGE_SZ;
+    if (pages == 0u) pages = 1u;
+    if (s_sh.pick_page >= pages) s_sh.pick_page = pages - 1u;
+}
+
+static void pick_refresh_ui(void)
+{
+    if (!s_sh.pick_modal) return;
+    static const char *k_flbl[4] = { "全部", "照片 JPG", "视频 MP4", "RAW ARW" };
+    if (s_sh.pick_lbl_filter) {
+        zvp_ui_set_label_if_changed(s_sh.pick_lbl_filter, k_flbl[s_sh.pick_filter & 3u]);
+    }
+    uint32_t pages = (s_sh.pick_filt_cnt + ZVP_PICK_PAGE_SZ - 1u) / ZVP_PICK_PAGE_SZ;
+    if (pages == 0u) pages = 1u;
+    char pbuf[40];
+    snprintf(pbuf, sizeof(pbuf), "%u/%u · 选%u",
+             (unsigned)(s_sh.pick_page + 1u), (unsigned)pages, (unsigned)s_sh.pick_sel_cnt);
+    if (s_sh.pick_lbl_page) zvp_ui_set_label_if_changed(s_sh.pick_lbl_page, pbuf);
+
+    if (s_sh.pick_lbl_all) {
+        zvp_ui_set_label_if_changed(s_sh.pick_lbl_all,
+                                    (s_sh.pick_sel_cnt > 0u) ? "清空已选" : "全选本页");
+    }
+    char bbuf[40];
+    snprintf(bbuf, sizeof(bbuf), "发手机/实况 (%u)", (unsigned)s_sh.pick_sel_cnt);
+    if (s_sh.pick_lbl_phone) zvp_ui_set_label_if_changed(s_sh.pick_lbl_phone, bbuf);
+    if (s_sh.pick_btn_phone) zvp_ui_set_m1_card_active(s_sh.pick_btn_phone, s_sh.pick_sel_cnt > 0u);
+    snprintf(bbuf, sizeof(bbuf), "发网盘 (%u)", (unsigned)s_sh.pick_sel_cnt);
+    if (s_sh.pick_lbl_disk) zvp_ui_set_label_if_changed(s_sh.pick_lbl_disk, bbuf);
+
+    uint32_t base = s_sh.pick_page * ZVP_PICK_PAGE_SZ;
+    for (uint32_t r = 0u; r < ZVP_PICK_PAGE_SZ; ++r) {
+        uint32_t fi = base + r;
+        lv_obj_t *row = s_sh.pick_rows[r];
+        if (!row) continue;
+        if (fi >= s_sh.pick_filt_cnt) {
+            lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_HIDDEN);
+        uint32_t idx = s_sh.pick_filt_idx[fi];
+        const zvp_share_media_item_t *it = &s_sh.pick_vec.items[idx];
+        bool sel = (s_sh.pick_sel[idx] != 0u);
+        zvp_ui_set_m1_card_active(row, sel);
+        zvp_ui_set_label_if_changed(s_sh.pick_row_chk[r], sel ? "✓" : "○");
+        lv_obj_set_style_text_color(s_sh.pick_row_chk[r],
+                                    sel ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_TEXT_SUB, 0);
+        const char *tag = (it->kind == (uint8_t)ZVP_MEDIA_MP4) ? "MP4"
+                        : (it->kind == (uint8_t)ZVP_MEDIA_ARW) ? "ARW"
+                                                               : "JPG";
+        lv_color_t tcol = (it->kind == (uint8_t)ZVP_MEDIA_MP4) ? lv_color_hex(0xF59E0B)
+                        : (it->kind == (uint8_t)ZVP_MEDIA_ARW) ? lv_color_hex(0xC084FC)
+                                                               : lv_color_hex(0x38BDF8);
+        zvp_ui_set_label_if_changed(s_sh.pick_row_tag[r], tag);
+        lv_obj_set_style_text_color(s_sh.pick_row_tag[r], tcol, 0);
+        zvp_ui_set_label_if_changed(s_sh.pick_row_name[r], it->name);
+
+        char mbuf[48];
+        uint32_t mb10 = (uint32_t)((it->size_bytes * 10u) / (1024u * 1024u));
+        if (it->month > 0u && it->day > 0u) {
+            snprintf(mbuf, sizeof(mbuf), "%02u-%02u %02u:%02u · %u.%uMB",
+                     (unsigned)it->month, (unsigned)it->day,
+                     (unsigned)it->hour, (unsigned)it->min,
+                     (unsigned)(mb10 / 10u), (unsigned)(mb10 % 10u));
+        } else {
+            snprintf(mbuf, sizeof(mbuf), "%u.%uMB", (unsigned)(mb10 / 10u), (unsigned)(mb10 % 10u));
+        }
+        zvp_ui_set_label_if_changed(s_sh.pick_row_meta[r], mbuf);
+    }
+}
+
+static void pick_toggle_row(uint32_t r)
+{
+    uint32_t fi = s_sh.pick_page * ZVP_PICK_PAGE_SZ + r;
+    if (fi >= s_sh.pick_filt_cnt) return;
+    uint32_t idx = s_sh.pick_filt_idx[fi];
+    if (s_sh.pick_sel[idx]) {
+        s_sh.pick_sel[idx] = 0u;
+        if (s_sh.pick_sel_cnt > 0u) s_sh.pick_sel_cnt--;
+    } else if (s_sh.pick_sel_cnt < ZVP_PICK_SEL_MAX) {
+        s_sh.pick_sel[idx] = 1u;
+        s_sh.pick_sel_cnt++;
+    } else if (s_sh.pick_lbl_status) {
+        zvp_ui_set_label_if_changed(s_sh.pick_lbl_status, "最多同时选 64 项");
+    }
+    pick_refresh_ui();
+}
+
+static void pick_send_selected(zvp_runtime_t *rt, uint8_t target_dest)
+{
+    if (!rt || !s_sh.pick_modal) return;
+    if (s_sh.pick_sel_cnt == 0u) {
+        if (s_sh.pick_lbl_status) zvp_ui_set_label_if_changed(s_sh.pick_lbl_status, "请先勾选照片或视频");
+        return;
+    }
+    if (!rt->share.cfg.ftp_url[0]) {
+        if (s_sh.pick_lbl_status) zvp_ui_set_label_if_changed(s_sh.pick_lbl_status, "请先配置 FTP 地址");
+        return;
+    }
+    if (rt->share.state != ZVP_SHARE_READY || !zvp_share_ftp_is_running()) {
+        if (!rt->share.busy && !rt->share.desired_enabled) {
+            (void)zvp_share_set_enabled(&rt->share, true);
+        }
+        if (s_sh.pick_lbl_status) zvp_ui_set_label_if_changed(s_sh.pick_lbl_status, "正在连Wi-Fi, 连上后再点");
+        return;
+    }
+    uint32_t queued = 0u, skipped = 0u;
+    for (uint32_t i = 0u; i < s_sh.pick_vec.count && i < ZVP_SHARE_MAX_MEDIA; ++i) {
+        if (!s_sh.pick_sel[i]) continue;
+        zvp_share_media_item_t it = s_sh.pick_vec.items[i];
+        it.dest_override = (uint8_t)(target_dest + 1u);
+        if (it.kind == (uint8_t)ZVP_MEDIA_MP4 && target_dest != ZVP_FTP_DEST_NETDISK) {
+            if (it.size_bytes > (uint64_t)ZVP_FTP_LIVE_VIDEO_MAX_BYTES) {
+                skipped++;
+                continue;
+            }
+            it.live_override = (rt->share.cfg.ftp_live_video != ZVP_FTP_LIVE_OFF)
+                                   ? rt->share.cfg.ftp_live_video
+                                   : (uint8_t)ZVP_FTP_LIVE_ONLY;
+        }
+        if (zvp_share_ftp_enqueue(&it) == 0) {
+            queued++;
+        }
+    }
+    if (queued > 0u) {
+        char msg[64];
+        if (skipped > 0u) {
+            snprintf(msg, sizeof(msg), "批量已入队 %u 项 (跳过超200MB: %u)", (unsigned)queued, (unsigned)skipped);
+        } else {
+            snprintf(msg, sizeof(msg), "批量已入队 %u 项 → %s",
+                     (unsigned)queued, (target_dest == ZVP_FTP_DEST_NETDISK) ? "网盘" : "手机/实况");
+        }
+        snprintf(rt->share.ftp_status_text, sizeof(rt->share.ftp_status_text), "%s", msg);
+        zvp_logf("[share] pick_modal queued=%u skipped=%u dest=%u",
+                 (unsigned)queued, (unsigned)skipped, (unsigned)target_dest);
+        share_close_pick_modal(&rt->ui);
+        if (s_sh.btn_ftp_push) zvp_ui_set_focus_obj(&rt->ui, s_sh.btn_ftp_push);
+        zvp_ui_refresh(&rt->ui);
+    } else if (skipped > 0u && s_sh.pick_lbl_status) {
+        zvp_ui_set_label_if_changed(s_sh.pick_lbl_status, "视频>200MB, 请点发网盘");
+    }
+}
+
+static void on_pick_back_clicked(lv_event_t *e) { (void)e; zvp_runtime_t *rt = zvp_runtime_get(); share_close_pick_modal(rt ? &rt->ui : NULL); }
+static void on_pick_filter_clicked(lv_event_t *e) { (void)e; s_sh.pick_filter = (uint8_t)((s_sh.pick_filter + 1u) & 3u); s_sh.pick_page = 0u; pick_rebuild_filter(); pick_refresh_ui(); }
+static void on_pick_prev_clicked(lv_event_t *e) { (void)e; if (s_sh.pick_page > 0u) { s_sh.pick_page--; pick_refresh_ui(); } }
+static void on_pick_next_clicked(lv_event_t *e) {
+    (void)e;
+    uint32_t pages = (s_sh.pick_filt_cnt + ZVP_PICK_PAGE_SZ - 1u) / ZVP_PICK_PAGE_SZ;
+    if (s_sh.pick_page + 1u < pages) { s_sh.pick_page++; pick_refresh_ui(); }
+}
+static void on_pick_all_clicked(lv_event_t *e) {
+    (void)e;
+    if (s_sh.pick_sel_cnt > 0u) {
+        memset(s_sh.pick_sel, 0, sizeof(s_sh.pick_sel));
+        s_sh.pick_sel_cnt = 0u;
+    } else {
+        uint32_t base = s_sh.pick_page * ZVP_PICK_PAGE_SZ;
+        for (uint32_t r = 0u; r < ZVP_PICK_PAGE_SZ; ++r) {
+            uint32_t fi = base + r;
+            if (fi >= s_sh.pick_filt_cnt) break;
+            uint32_t idx = s_sh.pick_filt_idx[fi];
+            if (!s_sh.pick_sel[idx] && s_sh.pick_sel_cnt < ZVP_PICK_SEL_MAX) {
+                s_sh.pick_sel[idx] = 1u;
+                s_sh.pick_sel_cnt++;
+            }
+        }
+    }
+    pick_refresh_ui();
+}
+static void on_pick_row_clicked(lv_event_t *e) { pick_toggle_row((uint32_t)(uintptr_t)lv_event_get_user_data(e)); }
+static void on_pick_phone_clicked(lv_event_t *e) { (void)e; pick_send_selected(zvp_runtime_get(), (uint8_t)ZVP_FTP_DEST_PHONE); }
+static void on_pick_disk_clicked(lv_event_t *e) { (void)e; pick_send_selected(zvp_runtime_get(), (uint8_t)ZVP_FTP_DEST_NETDISK); }
+
+static lv_obj_t *make_pick_btn(lv_obj_t *parent, int x, int y, int w, int h,
+                               const char *txt, lv_event_cb_t cb, lv_obj_t **out_lbl)
+{
+    lv_obj_t *b = lv_button_create(parent);
+    lv_obj_set_pos(b, x, y);
+    lv_obj_set_size(b, w, h);
+    zvp_ui_style_m1_card(b, false);
+    lv_obj_set_style_pad_all(b, 0, 0);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *l = zvp_ui_make_label(b, txt, &zvp_font_zh18, ZVP_COLOR_WHITE);
+    lv_obj_center(l);
+    if (out_lbl) *out_lbl = l;
+    return b;
+}
+
+static void share_open_pick_modal(zvp_ui_t *ui, zvp_runtime_t *rt)
+{
+    if (!ui || !rt || !s_sh.sub_win) return;
+    share_close_pick_modal(ui);
+    memset(s_sh.pick_sel, 0, sizeof(s_sh.pick_sel));
+    s_sh.pick_filter = 0u;
+    s_sh.pick_page = 0u;
+    s_sh.pick_sel_cnt = 0u;
+    if (rt->share.ops.scan_dcim) {
+        (void)rt->share.ops.scan_dcim(&s_sh.pick_vec, ZVP_SHARE_MAX_MEDIA);
+        if (s_sh.pick_vec.count > 1u) {
+            zvp_share_sort_media_desc(s_sh.pick_vec.items, s_sh.pick_vec.count);
+        }
+    }
+    pick_rebuild_filter();
+
+    lv_obj_t *m = lv_obj_create(s_sh.sub_win);
+    lv_obj_set_pos(m, 0, 0);
+    lv_obj_set_size(m, ZVP_SCREEN_WIDTH, 372);
+    lv_obj_set_style_bg_color(m, lv_color_hex(0x0B0F14), 0);
+    lv_obj_set_style_bg_opa(m, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(m, 0, 0);
+    lv_obj_set_style_radius(m, 0, 0);
+    lv_obj_set_style_pad_all(m, 0, 0);
+    lv_obj_clear_flag(m, LV_OBJ_FLAG_SCROLLABLE);
+    s_sh.pick_modal = m;
+
+    s_sh.pick_btn_back   = make_pick_btn(m, 14, 6, 72, 36, "‹ 返回", on_pick_back_clicked, NULL);
+    s_sh.pick_btn_filter = make_pick_btn(m, 94, 6, 118, 36, "全部", on_pick_filter_clicked, &s_sh.pick_lbl_filter);
+    s_sh.pick_btn_prev   = make_pick_btn(m, 220, 6, 72, 36, "‹ 上页", on_pick_prev_clicked, NULL);
+    s_sh.pick_lbl_page   = zvp_ui_make_label(m, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    lv_obj_set_pos(s_sh.pick_lbl_page, 296, 14);
+    lv_obj_set_width(s_sh.pick_lbl_page, 116);
+    lv_obj_set_style_text_align(s_sh.pick_lbl_page, LV_TEXT_ALIGN_CENTER, 0);
+    s_sh.pick_btn_next   = make_pick_btn(m, 416, 6, 72, 36, "下页 ›", on_pick_next_clicked, NULL);
+    s_sh.pick_btn_all    = make_pick_btn(m, 496, 6, 130, 36, "全选本页", on_pick_all_clicked, &s_sh.pick_lbl_all);
+
+    for (uint32_t r = 0u; r < ZVP_PICK_PAGE_SZ; ++r) {
+        lv_obj_t *row = lv_button_create(m);
+        lv_obj_set_pos(row, 14, 48 + (int)r * 38);
+        lv_obj_set_size(row, 612, 34);
+        zvp_ui_style_m1_card(row, false);
+        lv_obj_set_style_pad_all(row, 0, 0);
+        lv_obj_add_event_cb(row, on_pick_row_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)r);
+        lv_obj_t *chk = zvp_ui_make_label(row, "○", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+        lv_obj_set_pos(chk, 10, 6);
+        lv_obj_t *tag = zvp_ui_make_label(row, "JPG", &zvp_font_zh18, lv_color_hex(0x38BDF8));
+        lv_obj_set_pos(tag, 38, 6);
+        lv_obj_t *nm = zvp_ui_make_label(row, "", &zvp_font_zh18, ZVP_COLOR_WHITE);
+        lv_obj_set_pos(nm, 90, 6);
+        lv_obj_set_width(nm, 316);
+        lv_label_set_long_mode(nm, LV_LABEL_LONG_CLIP);
+        lv_obj_t *mt = zvp_ui_make_label(row, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+        lv_obj_set_pos(mt, 412, 6);
+        lv_obj_set_width(mt, 188);
+        lv_obj_set_style_text_align(mt, LV_TEXT_ALIGN_RIGHT, 0);
+        s_sh.pick_rows[r] = row;
+        s_sh.pick_row_chk[r] = chk;
+        s_sh.pick_row_tag[r] = tag;
+        s_sh.pick_row_name[r] = nm;
+        s_sh.pick_row_meta[r] = mt;
+    }
+
+    s_sh.pick_lbl_status = zvp_ui_make_label(
+        m, (s_sh.pick_filt_cnt == 0u) ? "未扫到 SD 媒体文件" : "点选/确认勾选 · 支持图+视频混选",
+        &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    lv_obj_set_pos(s_sh.pick_lbl_status, 14, 330);
+    lv_obj_set_width(s_sh.pick_lbl_status, 228);
+    lv_label_set_long_mode(s_sh.pick_lbl_status, LV_LABEL_LONG_CLIP);
+
+    s_sh.pick_btn_phone = make_pick_btn(m, 248, 320, 206, 42, "发手机/实况 (0)", on_pick_phone_clicked, &s_sh.pick_lbl_phone);
+    s_sh.pick_btn_disk  = make_pick_btn(m, 464, 320, 162, 42, "发网盘 (0)", on_pick_disk_clicked, &s_sh.pick_lbl_disk);
+
+    pick_refresh_ui();
+    zvp_ui_set_focus_obj(ui, (s_sh.pick_filt_cnt > 0u) ? s_sh.pick_rows[0] : s_sh.pick_btn_back);
+}
+
 static void on_pb_batch_clicked(lv_event_t *e)
 {
     (void)e;
     zvp_runtime_t *rt = zvp_runtime_get();
     if (!rt) return;
     zvp_ui_set_focus_obj(&rt->ui, s_sh.btn_pb_batch);
-    __atomic_store_n(&rt->input.pb_batch_cmd, 3u, __ATOMIC_RELEASE);
-    __atomic_add_fetch(&rt->input.pb_batch_seq, 1u, __ATOMIC_RELEASE);
-    zvp_ui_refresh(&rt->ui);
+    if (rt->share.pb_batch_count > 0u) {
+        __atomic_store_n(&rt->input.pb_batch_cmd, 3u, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&rt->input.pb_batch_seq, 1u, __ATOMIC_RELEASE);
+        zvp_ui_refresh(&rt->ui);
+    } else {
+        share_open_pick_modal(&rt->ui, rt);
+    }
 }
 
 static void on_pb_send_clicked(lv_event_t *e)
@@ -1270,7 +1623,7 @@ void zvp_ui_share_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         if (bc > 0u) {
             snprintf(btxt, sizeof(btxt), ZVP_TR("发已选 %u 项", "Send %u", "Gửi %u", "%u 枚送信", "ส่ง %u", "Kirim %u", "發已選 %u 項"), (unsigned)bc);
         } else {
-            snprintf(btxt, sizeof(btxt), "%s", ZVP_TR("推最近10项", "Push Last 10", "Đẩy 10 mới", "最新10件", "ส่ง 10 ล่าสุด", "10 Terbaru", "推最近10項"));
+            snprintf(btxt, sizeof(btxt), "%s", ZVP_TR("多选图/视频", "Pick Media", "Chọn tệp", "複数選択", "เลือกหลายไฟล์", "Pilih Batch", "多選圖/影片"));
         }
         zvp_ui_set_label_if_changed(s_sh.lbl_pb_batch_val, btxt);
     }
@@ -1352,6 +1705,79 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
             }
         }
         if (act_mask & ZVP_ACT_NAV_LEFT) share_close_ap_modal(ui);
+        return true;
+    }
+    if (s_sh.pick_modal) {
+        lv_obj_t *cur = ui->focused_obj;
+        if (cur == s_sh.pick_btn_back) {
+            if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.pick_btn_filter);
+            else if (act_mask & ZVP_ACT_NAV_DOWN && s_sh.pick_filt_cnt > 0u) zvp_ui_set_focus_obj(ui, s_sh.pick_rows[0]);
+            else if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_LEFT)) share_close_pick_modal(ui);
+            return true;
+        }
+        if (cur == s_sh.pick_btn_filter) {
+            if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.pick_btn_back);
+            else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.pick_btn_prev);
+            else if (act_mask & ZVP_ACT_NAV_DOWN && s_sh.pick_filt_cnt > 0u) zvp_ui_set_focus_obj(ui, s_sh.pick_rows[0]);
+            else if (act_mask & ZVP_ACT_NAV_ENTER) on_pick_filter_clicked(NULL);
+            return true;
+        }
+        if (cur == s_sh.pick_btn_prev) {
+            if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.pick_btn_filter);
+            else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.pick_btn_next);
+            else if (act_mask & ZVP_ACT_NAV_DOWN && s_sh.pick_filt_cnt > 0u) zvp_ui_set_focus_obj(ui, s_sh.pick_rows[0]);
+            else if (act_mask & ZVP_ACT_NAV_ENTER) on_pick_prev_clicked(NULL);
+            return true;
+        }
+        if (cur == s_sh.pick_btn_next) {
+            if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.pick_btn_prev);
+            else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.pick_btn_all);
+            else if (act_mask & ZVP_ACT_NAV_DOWN && s_sh.pick_filt_cnt > 0u) zvp_ui_set_focus_obj(ui, s_sh.pick_rows[0]);
+            else if (act_mask & ZVP_ACT_NAV_ENTER) on_pick_next_clicked(NULL);
+            return true;
+        }
+        if (cur == s_sh.pick_btn_all) {
+            if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.pick_btn_next);
+            else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT) && s_sh.pick_filt_cnt > 0u) zvp_ui_set_focus_obj(ui, s_sh.pick_rows[0]);
+            else if (act_mask & ZVP_ACT_NAV_ENTER) on_pick_all_clicked(NULL);
+            return true;
+        }
+        if (cur == s_sh.pick_btn_phone) {
+            if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.pick_btn_disk);
+            else if (act_mask & ZVP_ACT_NAV_UP && s_sh.pick_filt_cnt > 0u) zvp_ui_set_focus_obj(ui, s_sh.pick_rows[0]);
+            else if (act_mask & ZVP_ACT_NAV_LEFT) share_close_pick_modal(ui);
+            else if (act_mask & ZVP_ACT_NAV_ENTER) on_pick_phone_clicked(NULL);
+            return true;
+        }
+        if (cur == s_sh.pick_btn_disk) {
+            if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.pick_btn_phone);
+            else if (act_mask & ZVP_ACT_NAV_UP && s_sh.pick_filt_cnt > 0u) zvp_ui_set_focus_obj(ui, s_sh.pick_rows[0]);
+            else if (act_mask & ZVP_ACT_NAV_ENTER) on_pick_disk_clicked(NULL);
+            return true;
+        }
+        for (uint32_t r = 0u; r < ZVP_PICK_PAGE_SZ; ++r) {
+            if (cur == s_sh.pick_rows[r]) {
+                uint32_t base = s_sh.pick_page * ZVP_PICK_PAGE_SZ;
+                uint32_t vis_cnt = (s_sh.pick_filt_cnt > base) ? (s_sh.pick_filt_cnt - base) : 0u;
+                if (vis_cnt > ZVP_PICK_PAGE_SZ) vis_cnt = ZVP_PICK_PAGE_SZ;
+                if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) {
+                    zvp_ui_set_focus_obj(ui, (r > 0u) ? s_sh.pick_rows[r - 1u] : s_sh.pick_btn_filter);
+                } else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) {
+                    if (r + 1u < vis_cnt) zvp_ui_set_focus_obj(ui, s_sh.pick_rows[r + 1u]);
+                    else zvp_ui_set_focus_obj(ui, s_sh.pick_btn_phone);
+                } else if (act_mask & ZVP_ACT_NAV_LEFT) {
+                    if (s_sh.pick_page > 0u) { s_sh.pick_page--; pick_refresh_ui(); }
+                    else share_close_pick_modal(ui);
+                } else if (act_mask & ZVP_ACT_NAV_RIGHT) {
+                    uint32_t pages = (s_sh.pick_filt_cnt + ZVP_PICK_PAGE_SZ - 1u) / ZVP_PICK_PAGE_SZ;
+                    if (s_sh.pick_page + 1u < pages) { s_sh.pick_page++; pick_refresh_ui(); }
+                } else if (act_mask & ZVP_ACT_NAV_ENTER) {
+                    pick_toggle_row(r);
+                }
+                return true;
+            }
+        }
+        if (act_mask & ZVP_ACT_NAV_LEFT) share_close_pick_modal(ui);
         return true;
     }
     if (s_sh.qr_modal) {
@@ -1477,6 +1903,7 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
 
 void zvp_ui_share_reset_state(void)
 {
+    share_close_pick_modal(NULL);
     share_close_ap_modal(NULL);
     share_close_qr_modal(NULL);
     s_sh.sub_open = false;
