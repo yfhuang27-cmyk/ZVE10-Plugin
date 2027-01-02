@@ -991,6 +991,14 @@ static void pb_send_batch_or_current(zvp_runtime_t *rt, uint8_t dest_ov, uint64_
         zvp_logf("[share] pb_send batch total=%u sent=%u wait=%u over=%u dest=%u",
                  (unsigned)total, (unsigned)sent, (unsigned)wait_wifi, (unsigned)oversize, (unsigned)eff_dest);
     } else if (!only_batch) {
+#if !defined(ZVP_HOST_TEST) && ZVP_FEAT_PB_FOCUS
+        if (!zvp_pb_focus_is_single_preview()) {
+            zvp_share_set_pb_toast(&rt->share, "请点开单张后再选/发", 1u, now_ms, 2800u);
+            zvp_logf("[share] pb_send blocked in grid view (not single preview)");
+            if (out_need_overlay_sync) *out_need_overlay_sync = true;
+            return;
+        }
+#endif
         const char *cur_pb = "";
 #if !defined(ZVP_HOST_TEST) && ZVP_FEAT_PB_FOCUS
         cur_pb = zvp_pb_focus_current_media_path();
@@ -1202,6 +1210,14 @@ static bool mod_share_tick(zvp_runtime_t *rt, uint64_t now_ms,
             }
             if (out_need_ui_refresh) *out_need_ui_refresh = true;
         } else {
+#if !defined(ZVP_HOST_TEST) && ZVP_FEAT_PB_FOCUS
+            if (!zvp_pb_focus_is_single_preview()) {
+                zvp_share_set_pb_toast(&rt->share, "请点开单张后再选/发", 1u, now_ms, 2800u);
+                zvp_logf("[share] pb_batch toggle blocked in grid view");
+                if (out_need_overlay_sync) *out_need_overlay_sync = true;
+                return false;
+            }
+#endif
             const char *cur_pb = "";
 #if !defined(ZVP_HOST_TEST) && ZVP_FEAT_PB_FOCUS
             cur_pb = zvp_pb_focus_current_media_path();

@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <net/if.h>
 #include <pthread.h>
+#include "zvp_pb_focus.h"
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2358,7 +2359,13 @@ static int share_plat_open_ro(const char *path, int *out_fh)
     zvp_hal_fsys_io_lock();
     resolve_fsys();
     int fh = -1;
+#if ZVP_FEAT_PB_FOCUS
+    zvp_pb_focus_set_internal_open_tid((unsigned long)(uintptr_t)pthread_self());
+#endif
     int rc = s_fs_open ? s_fs_open(path, &fh, 0u) : -ENOSYS;
+#if ZVP_FEAT_PB_FOCUS
+    zvp_pb_focus_set_internal_open_tid(0u);
+#endif
     zvp_hal_fsys_io_unlock();
     if (rc != 0 || fh < 0) return rc ? rc : -ENOENT;
     *out_fh = fh;

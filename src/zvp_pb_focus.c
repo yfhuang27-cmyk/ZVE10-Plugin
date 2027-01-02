@@ -6,6 +6,7 @@
 #if !defined(ZVP_HOST_TEST)
 #include <dlfcn.h>
 #include <errno.h>
+#include <pthread.h>
 #include <stdlib.h>
 
 #include "zvp_core.h"
@@ -1121,6 +1122,7 @@ static volatile int      s_pb_open_atomic = 0;
 static char              s_cur_path[ZVP_PB_FOCUS_PATH_MAX];
 static char              s_pb_media_path[ZVP_PB_FOCUS_PATH_MAX];
 static volatile int      s_pb_media_lock = 0;
+static volatile unsigned long s_pb_internal_open_tid = 0u;
 static zvp_pb_focus_info_t s_cur_info;
 static bool              s_cur_valid = false;
 static bool              s_pb_open = false;
@@ -1258,6 +1260,11 @@ static void pbf_clear_media_path(void)
 
 void zvp_pb_focus_note_open_ex(const char *path, int mode)
 {
+    /* 忽略插件自身 FTP/后台读卡线程的 Fsys_Open，防止上传队列反向污染当前回放媒体路径 */
+    unsigned long itid = __atomic_load_n(&s_pb_internal_open_tid, __ATOMIC_ACQUIRE);
+    if (itid != 0u && itid == (unsigned long)(uintptr_t)pthread_self()) {
+        return;
+    }
     /* 非回放态直接短路，避免拍照写卡、设置存盘等非回放 I/O 污染队列 */
     if (!__atomic_load_n(&s_pb_open_atomic, __ATOMIC_ACQUIRE)) {
         return;
@@ -1716,6 +1723,16 @@ const char *zvp_pb_focus_current_media_path(void)
     return s_preview_visible ? s_cur_path : "";
 }
 
+bool zvp_pb_focus_is_single_preview(void)
+{
+    return s_preview_visible;
+}
+
+void zvp_pb_focus_set_internal_open_tid(unsigned long tid)
+{
+    __atomic_store_n(&s_pb_internal_open_tid, tid, __ATOMIC_RELEASE);
+}
+
 bool zvp_pb_focus_is_playback_open(void)
 {
     return __atomic_load_n(&s_pb_open_atomic, __ATOMIC_ACQUIRE) != 0;
@@ -1803,6 +1820,16 @@ bool zvp_pb_focus_is_active(void)
 const char *zvp_pb_focus_current_path(void)
 {
     return "";
+}
+
+bool zvp_pb_focus_is_single_preview(void)
+{
+    return false;
+}
+
+void zvp_pb_focus_set_internal_open_tid(unsigned long tid)
+{
+    (void)tid;
 }
 
 bool zvp_pb_focus_is_playback_open(void)

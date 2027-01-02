@@ -185,6 +185,10 @@ bool zvp_pb_focus_is_active(void);
 const char *zvp_pb_focus_current_path(void);
 /* 回放态最近打开的任意媒体路径（JPG/JPEG/ARW/MP4/HIF，不含缩略图；仅退出回放时清空）。 */
 const char *zvp_pb_focus_current_media_path(void);
+/* 当前是否处于单张照片/视频预览视图（false 表示缩略图网格/放大/菜单等，避免盲读网格背景缩略图）。 */
+bool zvp_pb_focus_is_single_preview(void);
+/* 标记当前正在执行插件内部只读 Fsys_Open 的线程（避免 FTP 上传读卡污染回放当前路径与对焦框）。 */
+void zvp_pb_focus_set_internal_open_tid(unsigned long tid);
 
 /* 平台侧：当前是否处于回放模式（同步自 WrapperSettingUtil::isPlaybackOpen）。 */
 bool zvp_pb_focus_is_playback_open(void);

@@ -1413,8 +1413,14 @@ static int perform_single_upload(ftp_worker_state_t *ws, zvp_share_ctx_t *ctx,
         {
             char okmsg[64];
             uint32_t mb10 = (kbps * 10u) / 1024u;
-            snprintf(okmsg, sizeof(okmsg), "✓ %s (%u.%uMB/s)",
-                     item->name, (unsigned)(mb10 / 10u), (unsigned)(mb10 % 10u));
+            uint32_t rem = __atomic_load_n(&s_q_count, __ATOMIC_RELAXED);
+            if (rem > 0u) {
+                snprintf(okmsg, sizeof(okmsg), "✓ %s (%u.%uMB/s 剩%u)",
+                         item->name, (unsigned)(mb10 / 10u), (unsigned)(mb10 % 10u), (unsigned)rem);
+            } else {
+                snprintf(okmsg, sizeof(okmsg), "✓ %s (%u.%uMB/s)",
+                         item->name, (unsigned)(mb10 / 10u), (unsigned)(mb10 % 10u));
+            }
             zvp_share_set_pb_toast(ctx, okmsg, 2u, zvp_monotonic_ms(), 3200u);
         }
         zvp_logf("[share] ftp[w%u] uploaded %s (%lluB in %llums, %uKB/s) [read=%llums pp=%d wait=%llums stalls=%u ring=%ux%uKB snd=%d zc=%d ctrl=%llums send=%llums r226=%llums] -> %s",
@@ -1875,6 +1881,11 @@ static void *ftp_worker_loop(void *arg)
 
             if (log_burst) {
                 uint32_t agg_kbps = (uint32_t)((b_bytes * 1000u) / (b_ms * 1024u));
+                uint32_t amb10 = (agg_kbps * 10u) / 1024u;
+                char bmsg[64];
+                snprintf(bmsg, sizeof(bmsg), "✓ 批量完成 %u项 (%u.%uMB/s)",
+                         (unsigned)b_files, (unsigned)(amb10 / 10u), (unsigned)(amb10 % 10u));
+                zvp_share_set_pb_toast(ctx, bmsg, 2u, zvp_monotonic_ms(), 3800u);
                 zvp_logf("[share] ftp burst done: %u files, %lluB in %llums (AGG %uKB/s, w=%u)",
                          (unsigned)b_files, (unsigned long long)b_bytes,
                          (unsigned long long)b_ms, (unsigned)agg_kbps,
