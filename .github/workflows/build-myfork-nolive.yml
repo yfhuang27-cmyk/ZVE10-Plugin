@@ -70,7 +70,7 @@ jobs:
             id) LANG_ARGS="-DZVP_LANG_EN=OFF -DZVP_LANG_VI=OFF -DZVP_LANG_JA=OFF -DZVP_LANG_TH=OFF -DZVP_LANG_ID=ON -DZVP_LANG_TW=OFF" ;;
             tw) LANG_ARGS="-DZVP_LANG_EN=OFF -DZVP_LANG_VI=OFF -DZVP_LANG_JA=OFF -DZVP_LANG_TH=OFF -DZVP_LANG_ID=OFF -DZVP_LANG_TW=ON" ;;
           esac
-          COMMON_ARGS="-DZVP_PROFILE=CUSTOM -DZVP_FEAT_LIVE_PHOTO=${LIVE_ONOFF} -DZVP_ENABLE_RAW14_PATCH=ON -DZVP_ENABLE_AWB_PATCH=ON"
+          COMMON_ARGS="-DZVP_PROFILE=CUSTOM -DZVP_FEAT_LIVE_PHOTO=${LIVE_ONOFF} -DZVP_FEAT_BEAUTY_PROBE=OFF -DZVP_ENABLE_RAW14_PATCH=ON -DZVP_ENABLE_AWB_PATCH=ON"
           ARM_ARGS="${COMMON_ARGS} ${LANG_ARGS}"
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
           echo "common_args=${COMMON_ARGS}" >> "$GITHUB_OUTPUT"
@@ -116,7 +116,7 @@ jobs:
           ==================================
           Commit:      $(git rev-parse HEAD)
           Build Time:  $(date -u '+%Y-%m-%d %H:%M:%S UTC')
-          Profile:     CUSTOM (all ON except LIVE_PHOTO=OFF)
+          Profile:     CUSTOM (all ON except LIVE_PHOTO=OFF, BEAUTY_PROBE=OFF)
           Language:    ${LANG_CODE}
           Output File: libzve10plugin.so
           File Size:   ${SO_BYTES} bytes
