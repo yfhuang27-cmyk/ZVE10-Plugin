@@ -631,12 +631,32 @@ void zvp_bridge_clear_canvas(zvp_native_bridge_t *br)
     }
 }
 
-static inline uint16_t argb8888_to_rgba4444(uint32_t px)
+/* Correlated 4x4 Bayer ordered dither to RGBA4444:
+ * - R, G, B share the exact same threshold t at (x, y), so neutral grays/whites
+ *   STRICTLY preserve qR == qG == qB (zero green/magenta banding!).
+ * - Exact 0x11 multiples (0x00, 0x11, ..., 0xFF) stay 100% solid with zero noise.
+ * - Alpha uses clean rounding so transparent masks never get dither pinholes. */
+static const uint8_t k_zvp_bayer4[4][4] = {
+    {  0u,  8u,  2u, 10u },
+    { 12u,  4u, 14u,  6u },
+    {  3u, 11u,  1u,  9u },
+    { 15u,  7u, 13u,  5u },
+};
+
+static inline uint16_t argb8888_to_rgba4444_dither(uint32_t px, uint32_t x, uint32_t y)
 {
-    return (uint16_t)(((px >> 8)  & 0xF000u) |
-                      ((px >> 4)  & 0x0F00u) |
-                      ( px        & 0x00F0u) |
-                      ((px >> 28) & 0x000Fu));
+    uint32_t a = (px >> 24) & 0xFFu;
+    if (a == 0u) return 0u;
+    uint32_t t = (uint32_t)k_zvp_bayer4[y & 3u][x & 3u] << 4;
+    uint32_t r = (((px >> 16) & 0xFFu) * 15u + t) / 255u;
+    uint32_t g = (((px >>  8) & 0xFFu) * 15u + t) / 255u;
+    uint32_t b = (( px        & 0xFFu) * 15u + t) / 255u;
+    uint32_t qa = (a + 8u) >> 4;
+    if (r > 15u) r = 15u;
+    if (g > 15u) g = 15u;
+    if (b > 15u) b = 15u;
+    if (qa > 15u) qa = 15u;
+    return (uint16_t)((r << 12) | (g << 8) | (b << 4) | qa);
 }
 
 static void write_rgba4444_span_fast(uint16_t *dst_ptr, const uint16_t *src_rgba, int32_t w)
@@ -732,15 +752,16 @@ void zvp_bridge_blit_argb8888(zvp_native_bridge_t *br,
             if (!rot180) {
                 for (int32_t col = 0; col < w; ++col) {
                     uint32_t px = src_row[col];
-                    uint16_t c = px ? argb8888_to_rgba4444(px) : 0u;
+                    uint16_t c = px ? argb8888_to_rgba4444_dither(px, (uint32_t)(dst_x + col), (uint32_t)dst_y) : 0u;
                     line_rgba[col] = c;
                     if (count_nz && c != 0u) non_zero++;
                 }
             } else {
                 for (int32_t col = 0; col < w; ++col) {
                     uint32_t px = src_row[col];
-                    uint16_t c = px ? argb8888_to_rgba4444(px) : 0u;
-                    line_rgba[w - 1 - col] = c;
+                    int32_t out_c = w - 1 - col;
+                    uint16_t c = px ? argb8888_to_rgba4444_dither(px, (uint32_t)(dst_x + out_c), (uint32_t)dst_y) : 0u;
+                    line_rgba[out_c] = c;
                     if (count_nz && c != 0u) non_zero++;
                 }
             }

@@ -35,13 +35,13 @@ static int s_vis_page_cnt = 0;
 
 #define ZVP_MENU_WP_PATH "/setting/zvp/wallpaper.bin"
 #define ZVP_MENU_WP_W    640u
-#define ZVP_MENU_WP_H    480u
-#define ZVP_MENU_WP_BYTES (ZVP_MENU_WP_W * ZVP_MENU_WP_H * 2u)
+#define ZVP_MENU_WP_H    428u
 
 static int s_wp_state = 0; /* 0=unloaded, 1=loaded, -1=absent/invalid */
 #if !defined(ZVP_HOST_TEST)
 static uint8_t *s_wp_buf = NULL;
 static lv_image_dsc_t s_wp_dsc;
+static uint32_t s_wp_h = ZVP_MENU_WP_H;
 #endif
 
 static bool load_menu_wallpaper(void)
@@ -59,8 +59,14 @@ static bool load_menu_wallpaper(void)
         return false;
     }
     uint8_t hdr[8];
-    if (fread(hdr, 1, sizeof(hdr), fp) != sizeof(hdr) ||
-        memcmp(hdr, "ZVPW", 4) != 0) {
+    if (fread(hdr, 1, sizeof(hdr), fp) != sizeof(hdr)) {
+        fclose(fp);
+        s_wp_state = -1;
+        return false;
+    }
+    bool is_xrgb = (memcmp(hdr, "ZVP2", 4) == 0);
+    bool is_565  = (memcmp(hdr, "ZVPW", 4) == 0);
+    if (!is_xrgb && !is_565) {
         fclose(fp);
         s_wp_state = -1;
         zvp_logf("[ui] wallpaper invalid header: %s", ZVP_MENU_WP_PATH);
@@ -68,38 +74,42 @@ static bool load_menu_wallpaper(void)
     }
     uint32_t w = (uint32_t)hdr[4] | ((uint32_t)hdr[5] << 8);
     uint32_t h = (uint32_t)hdr[6] | ((uint32_t)hdr[7] << 8);
-    if (w != ZVP_MENU_WP_W || h != ZVP_MENU_WP_H) {
+    if (w != ZVP_MENU_WP_W || (h != ZVP_MENU_WP_H && h != 480u)) {
         fclose(fp);
         s_wp_state = -1;
         zvp_logf("[ui] wallpaper bad size %ux%u", (unsigned)w, (unsigned)h);
         return false;
     }
-    uint8_t *buf = (uint8_t *)malloc(ZVP_MENU_WP_BYTES);
+    uint32_t bpp = is_xrgb ? 4u : 2u;
+    size_t bytes = (size_t)w * (size_t)h * (size_t)bpp;
+    uint8_t *buf = (uint8_t *)malloc(bytes);
     if (!buf) {
         fclose(fp);
         s_wp_state = -1;
-        zvp_logf("[ui] wallpaper malloc failed (%uB)", (unsigned)ZVP_MENU_WP_BYTES);
+        zvp_logf("[ui] wallpaper malloc failed (%uB)", (unsigned)bytes);
         return false;
     }
-    size_t got = fread(buf, 1, ZVP_MENU_WP_BYTES, fp);
+    size_t got = fread(buf, 1, bytes, fp);
     fclose(fp);
-    if (got != ZVP_MENU_WP_BYTES) {
+    if (got != bytes) {
         free(buf);
         s_wp_state = -1;
-        zvp_logf("[ui] wallpaper short read %u/%u", (unsigned)got, (unsigned)ZVP_MENU_WP_BYTES);
+        zvp_logf("[ui] wallpaper short read %u/%u", (unsigned)got, (unsigned)bytes);
         return false;
     }
     s_wp_buf = buf;
+    s_wp_h = h;
     memset(&s_wp_dsc, 0, sizeof(s_wp_dsc));
     s_wp_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-    s_wp_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+    s_wp_dsc.header.cf = is_xrgb ? LV_COLOR_FORMAT_XRGB8888 : LV_COLOR_FORMAT_RGB565;
     s_wp_dsc.header.w = w;
     s_wp_dsc.header.h = h;
-    s_wp_dsc.header.stride = w * 2u;
-    s_wp_dsc.data_size = ZVP_MENU_WP_BYTES;
+    s_wp_dsc.header.stride = w * bpp;
+    s_wp_dsc.data_size = (uint32_t)bytes;
     s_wp_dsc.data = s_wp_buf;
     s_wp_state = 1;
-    zvp_logf("[ui] wallpaper loaded %ux%u (%uB)", (unsigned)w, (unsigned)h, (unsigned)ZVP_MENU_WP_BYTES);
+    zvp_logf("[ui] wallpaper loaded %s %ux%u (%uB)",
+             is_xrgb ? "XRGB8888" : "RGB565", (unsigned)w, (unsigned)h, (unsigned)bytes);
     return true;
 #endif
 }
@@ -133,13 +143,13 @@ static void update_tab_visuals(zvp_ui_t *ui)
         bool act = ((int)ui->active_page == i);
         if (ui->tab_btns[i]) {
             zvp_ui_set_bg_color_if_changed(ui->tab_btns[i],
-                                           act ? ZVP_COLOR_M1_CARD : ZVP_COLOR_BG_BLACK);
+                                           act ? ZVP_COLOR_M1_CARD_ACT : ZVP_COLOR_BG_BLACK);
             zvp_ui_set_bg_opa_if_changed(ui->tab_btns[i],
-                                         act ? (zvp_ui_has_menu_wallpaper() ? 170u : LV_OPA_COVER) : LV_OPA_TRANSP);
+                                         act ? (zvp_ui_has_menu_wallpaper() ? 102u : LV_OPA_COVER) : LV_OPA_TRANSP);
         }
         if (ui->tab_lbls[i]) {
             zvp_ui_set_text_color_if_changed(ui->tab_lbls[i],
-                                             act ? ZVP_COLOR_WHITE : ZVP_COLOR_TEXT_SUB);
+                                             act ? ZVP_COLOR_FOCUS_AMBER : ZVP_COLOR_TEXT_SUB);
         }
         if (ui->tab_inds[i]) {
             zvp_ui_set_hidden_if_changed(ui->tab_inds[i], !act);
@@ -273,8 +283,8 @@ void zvp_ui_build(zvp_ui_t *ui)
     if (has_wp) {
         lv_obj_t *wp_img = lv_image_create(ui->m1_shell);
         lv_image_set_src(wp_img, &s_wp_dsc);
-        lv_obj_set_pos(wp_img, 0, -26);
-        lv_obj_set_size(wp_img, (int32_t)ZVP_MENU_WP_W, (int32_t)ZVP_MENU_WP_H);
+        lv_obj_set_pos(wp_img, 0, (s_wp_h > 428u) ? -((int32_t)(s_wp_h - 428u) / 2) : 0);
+        lv_obj_set_size(wp_img, (int32_t)ZVP_MENU_WP_W, (int32_t)s_wp_h);
         lv_obj_clear_flag(wp_img, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_move_background(wp_img);
     }
@@ -321,7 +331,7 @@ void zvp_ui_build(zvp_ui_t *ui)
         lv_obj_set_style_bg_color(tb, ZVP_COLOR_M1_BTN_BG, LV_STATE_PRESSED);
         lv_obj_set_style_bg_opa(tb, LV_OPA_COVER, LV_STATE_PRESSED);
         lv_obj_set_style_border_width(tb, 0, 0);
-        lv_obj_set_style_radius(tb, 4, 0);
+        lv_obj_set_style_radius(tb, 8, 0);
         lv_obj_set_style_pad_all(tb, 0, 0);
         lv_obj_set_style_shadow_width(tb, 0, 0);
         lv_obj_clear_flag(tb, LV_OBJ_FLAG_SCROLLABLE);
@@ -332,12 +342,12 @@ void zvp_ui_build(zvp_ui_t *ui)
         lv_obj_center(lbl);
 
         lv_obj_t *ind = lv_obj_create(tb);
-        lv_obj_set_pos(ind, 14, 45);
-        lv_obj_set_size(ind, tab_w - 28, 3);
+        lv_obj_set_pos(ind, 20, 44);
+        lv_obj_set_size(ind, tab_w - 40, 3);
         lv_obj_set_style_bg_color(ind, ZVP_COLOR_FOCUS_AMBER, 0);
         lv_obj_set_style_bg_opa(ind, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(ind, 0, 0);
-        lv_obj_set_style_radius(ind, 0, 0);
+        lv_obj_set_style_radius(ind, 2, 0);
         lv_obj_clear_flag(ind, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(ind, LV_OBJ_FLAG_HIDDEN);
 

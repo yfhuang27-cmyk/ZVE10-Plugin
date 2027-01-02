@@ -235,50 +235,51 @@ static void system_build(zvp_ui_t *ui, lv_obj_t *page)
 
     lv_obj_t *root = page;
 
-    /* 1. 上排左：屏幕翻转自适应（与 5GHz Wi-Fi 并排，无 Wi-Fi 模块时占满通栏） */
-    const int32_t flip_w = ZVP_FEAT_WIFI5G ? 299 : 608;
+    bool has_wp = zvp_ui_has_menu_wallpaper();
+    /* 1. 上排左：屏幕翻转自适应（与 5GHz Wi-Fi 并排，精简紧凑留白通透） */
+    const int32_t flip_w = ZVP_FEAT_WIFI5G ? 298 : 608;
     s_sys.card_flip = lv_button_create(root);
-    lv_obj_set_pos(s_sys.card_flip, 16, 8);
-    lv_obj_set_size(s_sys.card_flip, flip_w, 92);
+    lv_obj_set_pos(s_sys.card_flip, 16, 12);
+    lv_obj_set_size(s_sys.card_flip, flip_w, 84);
     zvp_ui_style_m1_card(s_sys.card_flip, false);
     lv_obj_add_event_cb(s_sys.card_flip, on_flip_clicked, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *lt_fl = zvp_ui_make_label(s_sys.card_flip,
-                                        ZVP_TR("屏幕翻转自适应", "Auto Flip 180°", "Tự xoay 180°", "180°反転自動追従", "กลับจอ 180° อัตโนมัติ", "Putar Layar 180°", "螢幕翻轉自適應"),
+                                        ZVP_TR("屏幕翻转", "Auto Flip", "Tự xoay", "180°反転", "กลับจอ", "Putar Layar", "螢幕翻轉"),
                                         &zvp_font_zh20, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lt_fl, 14, 10);
+    lv_obj_set_pos(lt_fl, 16, 14);
     s_sys.badge_flip = zvp_ui_make_m1_badge(s_sys.card_flip, &s_sys.lbl_flip_badge);
-    lv_obj_set_pos(s_sys.badge_flip, 14, 38);
+    lv_obj_align(s_sys.badge_flip, LV_ALIGN_TOP_RIGHT, -14, 14);
 
     s_sys.lbl_flip_desc = zvp_ui_make_label(s_sys.card_flip, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(s_sys.lbl_flip_desc, 14, 66);
-    lv_obj_set_width(s_sys.lbl_flip_desc, flip_w - 28);
+    lv_obj_set_pos(s_sys.lbl_flip_desc, 16, 48);
+    lv_obj_set_width(s_sys.lbl_flip_desc, flip_w - 32);
     lv_label_set_long_mode(s_sys.lbl_flip_desc, LV_LABEL_LONG_CLIP);
 
 #if ZVP_FEAT_WIFI5G
     /* 1.2 上排右：5GHz Wi-Fi (中国区) */
     s_sys.card_wifi = lv_button_create(root);
-    lv_obj_set_pos(s_sys.card_wifi, 325, 8);
-    lv_obj_set_size(s_sys.card_wifi, 299, 92);
+    lv_obj_set_pos(s_sys.card_wifi, 326, 12);
+    lv_obj_set_size(s_sys.card_wifi, 298, 84);
     zvp_ui_style_m1_card(s_sys.card_wifi, false);
     lv_obj_add_event_cb(s_sys.card_wifi, on_wifi_clicked, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *lt_wf = zvp_ui_make_label(s_sys.card_wifi,
-                                        ZVP_TR("5GHz Wi-Fi (中国区)", "5GHz Wi-Fi (CN)", "Wi-Fi 5GHz (CN)", "5GHz Wi-Fi (中国)", "5GHz Wi-Fi (จีน)", "5GHz Wi-Fi (CN)", "5GHz Wi-Fi (中國區)"),
+                                        ZVP_TR("5GHz Wi-Fi", "5GHz Wi-Fi", "Wi-Fi 5GHz", "5GHz Wi-Fi", "5GHz Wi-Fi", "5GHz Wi-Fi", "5GHz Wi-Fi"),
                                         &zvp_font_zh20, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lt_wf, 14, 10);
+    lv_obj_set_pos(lt_wf, 16, 14);
     s_sys.badge_wifi = zvp_ui_make_m1_badge(s_sys.card_wifi, &s_sys.lbl_wifi_badge);
-    lv_obj_set_pos(s_sys.badge_wifi, 14, 38);
+    lv_obj_align(s_sys.badge_wifi, LV_ALIGN_TOP_RIGHT, -14, 14);
 
     s_sys.lbl_wifi_desc = zvp_ui_make_label(s_sys.card_wifi, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(s_sys.lbl_wifi_desc, 14, 66);
-    lv_obj_set_width(s_sys.lbl_wifi_desc, 271);
+    lv_obj_set_pos(s_sys.lbl_wifi_desc, 16, 48);
+    lv_obj_set_width(s_sys.lbl_wifi_desc, 266);
     lv_label_set_long_mode(s_sys.lbl_wifi_desc, LV_LABEL_LONG_CLIP);
 #endif
     const int32_t temp_y = 108;
 
     /* 2. 角标与浮窗显示入口（点击进入 6 项独立开关子页） */
-    const int32_t temp_h = 46;
+    const int32_t temp_h = 50;
     s_sys.card_temp = lv_button_create(root);
     lv_obj_set_pos(s_sys.card_temp, 16, temp_y);
     lv_obj_set_size(s_sys.card_temp, 608, temp_h);
@@ -286,11 +287,11 @@ static void system_build(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_add_event_cb(s_sys.card_temp, on_temp_clicked, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *lt_tp = zvp_ui_make_label(s_sys.card_temp,
-                                        ZVP_TR("角标与浮窗显示 (温度/AWB-L/滤镜/WF/回放)", "Badges & Overlays (Temp/AWB/LUT/WF/PB)", "Biểu tượng & Lớp phủ", "表示バッジ設定 (温度/AWB/LUT/WF/再生)", "ตั้งค่าป้ายแสดงผล", "Lencana & Hamparan", "角標與浮窗顯示 (溫度/AWB-L/濾鏡/WF/回放)"),
-                                        &zvp_font_zh18, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lt_tp, 16, (temp_h - 20) / 2);
+                                        ZVP_TR("角标与浮窗显示", "Badges & Overlays", "Biểu tượng & Lớp phủ", "表示バッジ設定", "ตั้งค่าป้ายแสดงผล", "Lencana & Hamparan", "角標與浮窗顯示"),
+                                        &zvp_font_zh20, ZVP_COLOR_WHITE);
+    lv_obj_set_pos(lt_tp, 16, (temp_h - 22) / 2);
     s_sys.badge_temp = zvp_ui_make_m1_badge(s_sys.card_temp, &s_sys.lbl_temp_badge);
-    lv_obj_set_pos(s_sys.badge_temp, 512, (temp_h - 22) / 2);
+    lv_obj_align(s_sys.badge_temp, LV_ALIGN_RIGHT_MID, -14, 0);
 
 #if ZVP_FEAT_WIFI_SHELL
     /* 2.8 Wi-Fi Debug Shell 开关（紧凑通栏，不遮挡安全复位与底栏） */
@@ -313,8 +314,8 @@ static void system_build(zvp_ui_t *ui, lv_obj_t *page)
     const int32_t rec_y = temp_y + temp_h + 10;
 #endif
 
-    /* 3. 中排通栏：安全复位（两步确认） */
-    const int32_t rec_h = ZVP_FEAT_WIFI5G ? 76 : 96;
+    /* 3. 中排通栏：安全复位（紧凑克制，中部留白衬托壁纸） */
+    const int32_t rec_h = ZVP_FEAT_WIFI5G ? 68 : 80;
     s_sys.btn_recovery = lv_button_create(root);
     lv_obj_set_pos(s_sys.btn_recovery, 16, rec_y);
     lv_obj_set_size(s_sys.btn_recovery, 608, rec_h);
@@ -322,48 +323,51 @@ static void system_build(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_add_event_cb(s_sys.btn_recovery, on_recovery_clicked, LV_EVENT_CLICKED, NULL);
 
     s_sys.lbl_rec_title = zvp_ui_make_label(s_sys.btn_recovery,
-                                            ZVP_TR("安全复位 (恢复全部默认设置)", "Safe Reset (Restore All Defaults)", "Đặt lại mặc định", "安全リセット (全設定を初期化)", "รีเซ็ตปลอดภัย (คืนค่าเดิมทั้งหมด)", "Reset Aman (Pulihkan Bawaan)", "安全復位 (恢復全部預設設定)"),
-                                            &zvp_font_zh24, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(s_sys.lbl_rec_title, 18, 14);
+                                            ZVP_TR("安全复位", "Safe Reset", "Đặt lại", "安全リセット", "รีเซ็ตปลอดภัย", "Reset Aman", "安全復位"),
+                                            &zvp_font_zh20, ZVP_COLOR_WHITE);
+    lv_obj_set_pos(s_sys.lbl_rec_title, 16, 12);
 
     s_sys.lbl_rec_status = zvp_ui_make_label(s_sys.btn_recovery,
-                                             ZVP_TR("待命 (需连续确认两次以防误触)", "Ready (Tap twice to confirm)", "Chờ (Chạm 2 lần)", "待機中 (誤操作防止のため2回タップ)", "พร้อม (แตะ 2 ครั้งเพื่อยืนยัน)", "Siap (Ketuk 2x untuk konfirmasi)", "待命 (需連續確認兩次以防誤觸)"),
+                                             ZVP_TR("连续点击两次恢复默认设置", "Tap twice to restore defaults", "Chạm 2 lần", "2回タップで初期化", "แตะ 2 ครั้งเพื่อคืนค่าเดิม", "Ketuk 2x pulihkan bawaan", "連續點選兩次恢復預設"),
                                              &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(s_sys.lbl_rec_status, 18, 50);
-    lv_obj_set_width(s_sys.lbl_rec_status, 572);
+    lv_obj_set_pos(s_sys.lbl_rec_status, 16, 38);
+    lv_obj_set_width(s_sys.lbl_rec_status, 576);
     lv_label_set_long_mode(s_sys.lbl_rec_status, LV_LABEL_LONG_CLIP);
 
-    /* 4. 底部不可聚焦卡控与开源门禁信息卡 */
-    const int32_t info_y = rec_y + rec_h + 8;
-    const int32_t info_h = ZVP_FEAT_WIFI5G ? 66 : 88;
-    lv_obj_t *info_card = zvp_ui_make_panel(root, 16, info_y, 608, info_h, LV_OPA_COVER);
+    /* 4. 底部纤细半透明开源门禁底条（把中心留给壁纸视觉） */
+    const int32_t info_y = 320;
+    const int32_t info_h = 40;
+    lv_obj_t *info_card = zvp_ui_make_panel(root, 16, info_y, 608, info_h, has_wp ? 136u : LV_OPA_COVER);
     lv_obj_set_style_bg_color(info_card, ZVP_COLOR_M1_CARD, 0);
+    lv_obj_set_style_border_color(info_card, ZVP_COLOR_M1_BORDER, 0);
+    lv_obj_set_style_border_opa(info_card, has_wp ? 170u : LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(info_card, 10, 0);
     lv_obj_clear_flag(info_card, LV_OBJ_FLAG_CLICKABLE);
 
     s_sys.lbl_gate = zvp_ui_make_label(info_card,
-                                       ZVP_TR("卡控门禁: 已插卡激活 · 放置 B:/ZVP_OFF 可临时禁用插件",
-                                              "SD Gate: Active · Place B:/ZVP_OFF to disable plugin",
-                                              "Thẻ đang bật · Tạo B:/ZVP_OFF để tắt plugin",
-                                              "SDゲート: 有効 · B:/ZVP_OFF 配置で一時無効化",
-                                              "SD Gate: ทำงาน · วาง B:/ZVP_OFF เพื่อปิดชั่วคราว", "SD Gate: Aktif · Taruh B:/ZVP_OFF untuk matikan plugin", "卡控門禁: 已插卡啟用 · 放置 B:/ZVP_OFF 可臨時禁用外掛"),
+                                       ZVP_TR("SD 激活 · B:/ZVP_OFF 可停用",
+                                              "SD Active · B:/ZVP_OFF to disable",
+                                              "Thẻ bật · B:/ZVP_OFF để tắt",
+                                              "SD有効 · B:/ZVP_OFF で無効化",
+                                              "SD ทำงาน · B:/ZVP_OFF ปิด", "SD Aktif · B:/ZVP_OFF matikan", "SD 啟用 · B:/ZVP_OFF 可停用"),
                                        &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(s_sys.lbl_gate, 16, ZVP_FEAT_WIFI5G ? 10 : 16);
+    lv_obj_align(s_sys.lbl_gate, LV_ALIGN_LEFT_MID, 14, 0);
 
     lv_obj_t *lbl_oss = zvp_ui_make_label(info_card,
-                                          ZVP_TR("ZVE10-Plugin · 免费开源软件 · 严禁商业倒卖",
-                                                 "ZVE10-Plugin · Free & Open Source · Not for Resale",
-                                                 "ZVE10-Plugin · Mã nguồn mở miễn phí · Cấm bán lại",
-                                                 "ZVE10-Plugin · 無料OSS · 商用転売禁止",
-                                                 "ZVE10-Plugin · โอเพนซอร์สฟรี · ห้ามจำหน่ายต่อ", "ZVE10-Plugin · Sumber Terbuka Gratis · Dilarang Dijual", "ZVE10-Plugin · 免費開源軟體 · 嚴禁商業倒賣"),
-                                          &zvp_font_zh18, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lbl_oss, 16, ZVP_FEAT_WIFI5G ? 38 : 48);
+                                          ZVP_TR("ZVE10-Plugin · 免费开源",
+                                                 "ZVE10-Plugin · Open Source",
+                                                 "ZVE10-Plugin · Miễn phí",
+                                                 "ZVE10-Plugin · 無料OSS",
+                                                 "ZVE10-Plugin · ฟรี", "ZVE10-Plugin · Gratis", "ZVE10-Plugin · 免費開源"),
+                                          &zvp_font_zh18, ZVP_COLOR_FOCUS_AMBER);
+    lv_obj_align(lbl_oss, LV_ALIGN_RIGHT_MID, -14, 0);
 
     /* 5. 角标与浮窗独立开关子页（6 项全部适配 372px 视口无裁切） */
     s_sys.sub_badges = lv_obj_create(root);
     lv_obj_set_pos(s_sys.sub_badges, 0, 0);
     lv_obj_set_size(s_sys.sub_badges, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_color(s_sys.sub_badges, ZVP_COLOR_M1_CANVAS, 0);
-    lv_obj_set_style_bg_opa(s_sys.sub_badges, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(s_sys.sub_badges, has_wp ? 170u : LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_sys.sub_badges, 0, 0);
     lv_obj_set_style_radius(s_sys.sub_badges, 0, 0);
     lv_obj_set_style_pad_all(s_sys.sub_badges, 0, 0);

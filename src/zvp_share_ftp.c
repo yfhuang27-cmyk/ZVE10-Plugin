@@ -26,7 +26,7 @@ __asm__(".symver dlsym, dlsym@GLIBC_2.4");
 #define ZVP_FTP_RING_MAX     8u
 #define ZVP_FTP_RA_BUF_SZ    (512u * 1024u)
 #define ZVP_FTP_RA_BUF_FB_SZ (256u * 1024u)
-#define ZVP_FTP_SNDBUF_SZ    (1 * 1024 * 1024) /* Linux doubles -> 2MB actual: 20x Wi-Fi BDP without 4MB r226 tail-drain lag */
+#define ZVP_FTP_SNDBUF_SZ    (1536 * 1024) /* Linux doubles -> 3MB actual: higher 5GHz burst headroom without 4MB r226 lag */
 #define ZVP_FTP_UPLOAD_BUF   1048576L
 #define ZVP_FTP_STACK_SZ     (256u * 1024u)
 #define ZVP_FTP_PENDING_MAX  64u
@@ -860,6 +860,10 @@ static int zc_connect_ipv4(uint32_t ip_net, uint16_t port, int timeout_ms, bool 
              * TCP_NODELAY=1 (no TCP_CORK) avoids 200ms cork stalls on ring refills & flushes tail immediately! */
             (void)s_ftp_fn_sso(fd, IPPROTO_TCP, TCP_NODELAY, &yes, (socklen_t)sizeof(yes));
             (void)s_ftp_fn_sso(fd, IPPROTO_TCP, TCP_CORK, &no, (socklen_t)sizeof(no));
+            {
+                int tos = 0x08; /* IPTOS_THROUGHPUT */
+                (void)s_ftp_fn_sso(fd, IPPROTO_IP, IP_TOS, &tos, (socklen_t)sizeof(tos));
+            }
         } else {
             (void)s_ftp_fn_sso(fd, IPPROTO_TCP, TCP_NODELAY, &yes, (socklen_t)sizeof(yes));
             (void)s_ftp_fn_sso(fd, SOL_SOCKET, SO_KEEPALIVE, &yes, (socklen_t)sizeof(yes));
@@ -958,6 +962,12 @@ static int zc_read_reply(int fd, char *buf, size_t cap, int timeout_ms)
         }
         ssize_t n = recv(fd, buf + pos, cap - 1u - pos, 0);
         if (n <= 0) return -1;
+#ifdef TCP_QUICKACK
+        if (s_ftp_fn_sso) {
+            int qa = 1;
+            (void)s_ftp_fn_sso(fd, IPPROTO_TCP, TCP_QUICKACK, &qa, (socklen_t)sizeof(qa));
+        }
+#endif
         pos += (size_t)n;
         buf[pos] = '\0';
 

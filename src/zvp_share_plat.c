@@ -807,6 +807,8 @@ static void run_wl_post_sta_tune(void)
         "/bin/sh", "-c",
         "/usr/bin/wl -i wlan0 PM 0; /usr/bin/wl -i wlan0 pm2_sleep_ret 2000 2>/dev/null; "
         "/usr/bin/wl -i wlan0 mpc 0; /usr/bin/wl -i wlan0 roam_off 1; "
+        "/usr/bin/wl -i wlan0 wme_apsd 0 2>/dev/null; /usr/bin/wl -i wlan0 frameburst 1 2>/dev/null; "
+        "/usr/bin/wl -i wlan0 rtsthresh 2347 2>/dev/null; /usr/bin/wl -i wlan0 fragthresh 2346 2>/dev/null; "
         "/usr/bin/wl -i wlan0 sgi_tx 1 2>/dev/null; /usr/bin/wl -i wlan0 PM 0",
         NULL
     };

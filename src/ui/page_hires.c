@@ -1445,13 +1445,13 @@ static void imaging_build(zvp_ui_t *ui, lv_obj_t *page)
                                (ZVP_ENABLE_AWB_PATCH ? 1 : 0);
     const int32_t cols  = (main_total >= 5) ? 3 : ((main_total >= 2) ? 2 : (main_total > 0 ? 1 : (sw_total > 0 ? sw_total : 1)));
     const int32_t rows  = (main_total > 0) ? ((main_total + cols - 1) / cols) : 0;
-    const int32_t gap_x = 10;
-    const int32_t gap_y = (rows >= 2 || sw_total > 0) ? 10 : 12;
-    const int32_t sw_h  = (sw_total > 0) ? ((main_total > 0) ? 68 : 136) : 0;
-    const int32_t main_avail_h = 348 - (sw_total > 0 ? (sw_h + gap_y) : 0);
+    const int32_t gap_x = 12;
+    const int32_t gap_y = (rows >= 2 || sw_total > 0) ? 12 : 12;
+    const int32_t sw_h  = (sw_total > 0) ? ((main_total > 0) ? 66 : 136) : 0;
+    const int32_t main_avail_h = 342 - (sw_total > 0 ? (sw_h + gap_y) : 0);
     const int32_t card_w = (608 - (cols - 1) * gap_x) / cols;
     int32_t card_h = (rows > 0) ? ((main_avail_h - (rows - 1) * gap_y) / rows) : 136;
-    if (card_h > 168) card_h = 168;
+    if (card_h > 132) card_h = 132;
     const int32_t total_h = (rows > 0 ? (rows * card_h + (rows - 1) * gap_y) : 0) +
                             ((rows > 0 && sw_total > 0) ? gap_y : 0) + sw_h;
     const int32_t start_y = (372 - total_h) / 2;
@@ -1495,8 +1495,8 @@ static void imaging_build(zvp_ui_t *ui, lv_obj_t *page)
         lv_obj_t *lt_hr = zvp_ui_make_label(s_img.card_hires,
                                             compact
                                                 ? ZVP_TR("视频采样", "Sampling", "Lấy mẫu", "サンプリング", "แซมปลิง", "Sampling", "影片取樣")
-                                                : ZVP_TR("视频采样与码率增强", "Video Sampling & Bitrate", "Lấy mẫu video", "動画サンプリング・ビットレート", "แซมปลิงวิดีโอและบิตเรต", "Sampling Video & Bitrate", "影片取樣與位元速率增強"),
-                                            compact ? &zvp_font_zh20 : &zvp_font_zh24, ZVP_COLOR_WHITE);
+                                                : ZVP_TR("视频采样", "Video Sampling", "Lấy mẫu video", "動画サンプリング", "แซมปลิงวิดีโอ", "Sampling Video", "影片取樣"),
+                                            &zvp_font_zh20, ZVP_COLOR_WHITE);
         lv_obj_set_pos(lt_hr, pad_x, title_y);
         lv_obj_set_width(lt_hr, title_w);
         lv_label_set_long_mode(lt_hr, LV_LABEL_LONG_CLIP);
@@ -1518,12 +1518,7 @@ static void imaging_build(zvp_ui_t *ui, lv_obj_t *page)
         lv_label_set_long_mode(s_img.lbl_hires_desc, LV_LABEL_LONG_WRAP);
 
         lv_obj_t *hr_hint = zvp_ui_make_label(s_img.card_hires,
-                                              compact ? ZVP_TR("OK 配置 >", "OK: setup >", "OK >", "OK >", "OK >", "OK >", "OK 配置 >")
-                                                      : ZVP_TR("点击或按 OK 配置 4.9K 超采 / OpenGate / 码率 >",
-                                                               "Press OK to configure sampling & OpenGate >",
-                                                               "Nhấn OK để cấu hình lấy mẫu / OpenGate >",
-                                                               "OKで 4.9K超解像 / OpenGate / 帯域を設定 >",
-                                                               "กด OK เพื่อตั้งค่า 4.9K / OpenGate >", "Tekan OK untuk atur sampling & OpenGate >", "點選或按 OK 配置 4.9K 超採 / OpenGate / 位元速率 >"),
+                                              ZVP_TR("配置 >", "Setup >", "Cài đặt >", "設定 >", "ตั้งค่า >", "Atur >", "配置 >"),
                                               &zvp_font_zh18, ZVP_COLOR_TEXT_DIS);
         lv_obj_set_pos(hr_hint, pad_x, hint_y);
         s_img.grid_cards[s_img.grid_cnt++] = s_img.card_hires;
@@ -1587,8 +1582,8 @@ static void imaging_build(zvp_ui_t *ui, lv_obj_t *page)
         lv_obj_t *lt_saf = zvp_ui_make_label(s_img.card_safety,
                                              compact
                                                  ? ZVP_TR("安全快门", "Safety", "An toàn", "安全速度", "ชัตเตอร์", "Rana Aman", "安全快門")
-                                                 : ZVP_TR("自定义安全快门", "Safety Shutter", "Tốc độ an toàn", "安全シャッター速度", "ชัตเตอร์ปลอดภัย", "Rana Aman", "自訂安全快門"),
-                                             compact ? &zvp_font_zh20 : &zvp_font_zh24, ZVP_COLOR_WHITE);
+                                                 : ZVP_TR("安全快门", "Safety Shutter", "Tốc độ an toàn", "安全シャッター速度", "ชัตเตอร์ปลอดภัย", "Rana Aman", "安全快門"),
+                                             &zvp_font_zh20, ZVP_COLOR_WHITE);
         lv_obj_set_pos(lt_saf, pad_x, title_y);
         lv_obj_set_width(lt_saf, compact ? (card_w - 102) : 260);
         lv_label_set_long_mode(lt_saf, LV_LABEL_LONG_CLIP);

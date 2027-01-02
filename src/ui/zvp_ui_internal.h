@@ -31,33 +31,34 @@ extern const lv_font_t zvp_font_lut_top_icons;
 
 /* ============================================================================
  * B1 / M1 RGBA4444 安全色板 Token（全部分量严格 0x11 步进，零阴影）
+ * 冰蓝玫瑰 × 曜石毛玻璃主题（与 v39a_rose_iceblue 闪光灯皮肤统一视觉）
  * ========================================================================== */
 #define ZVP_COLOR_BG_BLACK        lv_color_hex(0x000000)
 #define ZVP_COLOR_WHITE           lv_color_hex(0xFFFFFF)
 #define ZVP_COLOR_TEXT_MAIN       lv_color_hex(0xFFFFFF)
-#define ZVP_COLOR_TEXT_SUB        lv_color_hex(0xBBBBBB)
-#define ZVP_COLOR_TEXT_SUB_B1     lv_color_hex(0xDDDDDD)
-#define ZVP_COLOR_TEXT_DIS        lv_color_hex(0x888888)
-#define ZVP_COLOR_FOCUS_AMBER     lv_color_hex(0xFFAA00)
-#define ZVP_COLOR_EDIT_GREEN      lv_color_hex(0x44DD88)
-#define ZVP_COLOR_DANGER_RED      lv_color_hex(0xFF5555)
+#define ZVP_COLOR_TEXT_SUB        lv_color_hex(0xBBCCDD)
+#define ZVP_COLOR_TEXT_SUB_B1     lv_color_hex(0xDDEEFF)
+#define ZVP_COLOR_TEXT_DIS        lv_color_hex(0x8899AA)
+#define ZVP_COLOR_FOCUS_AMBER     lv_color_hex(0x66CCFF)
+#define ZVP_COLOR_EDIT_GREEN      lv_color_hex(0x55EEBB)
+#define ZVP_COLOR_DANGER_RED      lv_color_hex(0xFF6677)
 
-#define ZVP_COLOR_M1_CANVAS       lv_color_hex(0x111111)
-#define ZVP_COLOR_M1_CARD         lv_color_hex(0x222222)
-#define ZVP_COLOR_M1_CARD_ACT     lv_color_hex(0x222211)
-#define ZVP_COLOR_M1_BORDER       lv_color_hex(0x444444)
-#define ZVP_COLOR_M1_DIVIDER      lv_color_hex(0x333333)
-#define ZVP_COLOR_M1_BTN_BG       lv_color_hex(0x333333)
-#define ZVP_COLOR_M1_BTN_BD       lv_color_hex(0x555555)
+#define ZVP_COLOR_M1_CANVAS       lv_color_hex(0x000000)
+#define ZVP_COLOR_M1_CARD         lv_color_hex(0x000000)
+#define ZVP_COLOR_M1_CARD_ACT     lv_color_hex(0x001122)
+#define ZVP_COLOR_M1_BORDER       lv_color_hex(0x334455)
+#define ZVP_COLOR_M1_DIVIDER      lv_color_hex(0x223344)
+#define ZVP_COLOR_M1_BTN_BG       lv_color_hex(0x112233)
+#define ZVP_COLOR_M1_BTN_BD       lv_color_hex(0x445566)
 
-#define ZVP_COLOR_TONE_AMBER_BG   lv_color_hex(0x443300)
-#define ZVP_COLOR_TONE_GREEN_BG   lv_color_hex(0x113322)
-#define ZVP_COLOR_TONE_RED_BG     lv_color_hex(0x441111)
+#define ZVP_COLOR_TONE_AMBER_BG   lv_color_hex(0x002233)
+#define ZVP_COLOR_TONE_GREEN_BG   lv_color_hex(0x002222)
+#define ZVP_COLOR_TONE_RED_BG     lv_color_hex(0x331111)
 
-#define ZVP_COLOR_PANEL_BG        lv_color_hex(0x111111)
-#define ZVP_COLOR_BTN_BG          lv_color_hex(0x222222)
-#define ZVP_COLOR_BTN_PRESS       lv_color_hex(0x333333)
-#define ZVP_COLOR_BORDER_SUBTLE   lv_color_hex(0x444444)
+#define ZVP_COLOR_PANEL_BG        lv_color_hex(0x000000)
+#define ZVP_COLOR_BTN_BG          lv_color_hex(0x112233)
+#define ZVP_COLOR_BTN_PRESS       lv_color_hex(0x223344)
+#define ZVP_COLOR_BORDER_SUBTLE   lv_color_hex(0x334455)
 #define ZVP_COLOR_FOCUS_BORDER    ZVP_COLOR_FOCUS_AMBER
 #define ZVP_COLOR_FOCUS_TEXT      ZVP_COLOR_WHITE
 
