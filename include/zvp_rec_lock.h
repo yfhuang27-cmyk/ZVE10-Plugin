@@ -22,10 +22,13 @@ extern "C" {
 
 #define ZVP_RECLOCK_POLL_MS            50u
 #define ZVP_RECLOCK_GRACE_MS           1200u
+#define ZVP_RECLOCK_VERIFY1_MS         250u
+#define ZVP_RECLOCK_VERIFY2_MS         700u
 #define ZVP_RECLOCK_SETTLE_CHECK_MS    1500u
 
 /* 原厂模型返回值约定 */
 #define ZVP_RECLOCK_WB_MODE_AUTO       1
+#define ZVP_RECLOCK_WB_MODE_UW_AUTO    11  /* 水下自动 / AWB 自动变体（实机日志 wb=(1,11)） */
 #define ZVP_RECLOCK_AEL_LOCKED_NORMAL  0
 #define ZVP_RECLOCK_AEL_UNLOCKED       1
 #define ZVP_RECLOCK_AEL_LOCKED_SPOT    2
@@ -66,8 +69,12 @@ typedef struct zvp_rec_lock_ctx {
     uint64_t last_poll_ms;
     uint64_t last_unlock_ms;
     uint64_t manual_awb_lock_ms;
+    uint64_t rec_start_ms;
     uint64_t stop_ms;
+    uint8_t  rec_verify_stage;   /* 0=完成, 1=待+250ms核验, 2=待+700ms核验 */
     bool     settle_check_pending;
+    bool     settle_expect_ae_unlock;
+    bool     settle_expect_awb_unlock;
 } zvp_rec_lock_ctx_t;
 
 int  zvp_rec_lock_init(zvp_rec_lock_ctx_t *ctx, const zvp_rec_lock_ops_t *ops);

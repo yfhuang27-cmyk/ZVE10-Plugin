@@ -2614,7 +2614,9 @@ static int rl_plat_set_ael(int val)
     if (!s_rl_syms.set_ael) {
         return -ENOSYS;
     }
-    return s_rl_syms.set_ael(val);
+    /* viewUnified2.so CmnViewModelWrpCameraAel::setAel 返回异步对象指针而非 0，归一化为 0 避免日志误读 */
+    (void)s_rl_syms.set_ael(val);
+    return 0;
 }
 
 static int rl_plat_get_awbl(void)

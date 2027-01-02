@@ -81,6 +81,11 @@ static void cfg_save(const zvp_rec_lock_ctx_t *ctx)
                                      &disk, sizeof(disk));
 }
 
+static bool is_auto_wb_mode(int mode)
+{
+    return mode == ZVP_RECLOCK_WB_MODE_AUTO || mode == ZVP_RECLOCK_WB_MODE_UW_AUTO;
+}
+
 static bool in_unlock_grace(const zvp_rec_lock_ctx_t *ctx, uint64_t now_ms)
 {
     return ctx->last_unlock_ms != 0u &&
@@ -99,6 +104,7 @@ static void release_rec_locks(zvp_rec_lock_ctx_t *ctx, uint64_t now_ms, const ch
             ael_rc = ctx->ops.set_ael(ZVP_RECLOCK_AEL_UNLOCKED);
         }
         ctx->rec_ae_locked = false;
+        ctx->settle_expect_ae_unlock = true;
         unlocked_any = true;
     }
     if (ctx->rec_awb_locked) {
@@ -106,10 +112,12 @@ static void release_rec_locks(zvp_rec_lock_ctx_t *ctx, uint64_t now_ms, const ch
             if (ctx->ops.set_awbl) {
                 awb_rc = ctx->ops.set_awbl(false);
             }
+            ctx->settle_expect_awb_unlock = true;
             unlocked_any = true;
         }
         ctx->rec_awb_locked = false;
     }
+    ctx->rec_verify_stage = 0u;
     if (unlocked_any) {
         ctx->last_unlock_ms = now_ms;
         rl_logf(ctx, "[reclock] release_rec(%s) ael_rc=%d awb_rc=%d manual_awb=%d",
@@ -255,7 +263,7 @@ int zvp_rec_lock_toggle_manual_awb(zvp_rec_lock_ctx_t *ctx, uint64_t now_ms)
 
     int wb_mode = 0;
     bool wb_ok = ctx->ops.read_wb_mode && ctx->ops.read_wb_mode(&wb_mode);
-    if (!wb_ok || wb_mode != ZVP_RECLOCK_WB_MODE_AUTO) {
+    if (!wb_ok || !is_auto_wb_mode(wb_mode)) {
         rl_logf(ctx, "[reclock] manual_awb skip (not AWB: ok=%d mode=%d)",
                 wb_ok ? 1 : 0, wb_mode);
         return -EINVAL;
@@ -300,7 +308,11 @@ bool zvp_rec_lock_tick(zvp_rec_lock_ctx_t *ctx, uint64_t now_ms, bool guard_clea
     /* 1. 上升沿：进入录像 */
     if (rec && !ctx->prev_recording) {
         ctx->prev_recording = true;
+        ctx->rec_start_ms = now_ms;
+        ctx->rec_verify_stage = 0u;
         ctx->settle_check_pending = false;
+        ctx->settle_expect_ae_unlock = false;
+        ctx->settle_expect_awb_unlock = false;
 
         bool grace = in_unlock_grace(ctx, now_ms);
         bool want_ae  = (ctx->mode == ZVP_REC_LOCK_AE  || ctx->mode == ZVP_REC_LOCK_BOTH);
@@ -323,7 +335,7 @@ bool zvp_rec_lock_tick(zvp_rec_lock_ctx_t *ctx, uint64_t now_ms, bool guard_clea
         }
 
         int awb_rc = -999;
-        if (want_awb && ctx->ops.set_awbl && wb_ok && wb_mode == ZVP_RECLOCK_WB_MODE_AUTO) {
+        if (want_awb && ctx->ops.set_awbl && wb_ok && is_auto_wb_mode(wb_mode)) {
             if (!ctx->manual_awb_locked) {
                 bool already_user_locked = !grace && (awbl_pre == ZVP_RECLOCK_AWBL_ON);
                 if (!already_user_locked) {
@@ -335,6 +347,10 @@ bool zvp_rec_lock_tick(zvp_rec_lock_ctx_t *ctx, uint64_t now_ms, bool guard_clea
             }
         }
 
+        if (ctx->rec_ae_locked || ctx->rec_awb_locked) {
+            ctx->rec_verify_stage = 1u;
+        }
+
         rl_logf(ctx, "[reclock] REC_START mode=%s grace=%d wb=(%d,%d) pre=(ael=%d awbl=%d) "
                      "act=(ae=%d/%d awb=%d/%d manual=%d)",
                 mode_tag(ctx->mode), grace ? 1 : 0,
@@ -344,6 +360,36 @@ bool zvp_rec_lock_tick(zvp_rec_lock_ctx_t *ctx, uint64_t now_ms, bool guard_clea
                 ctx->manual_awb_locked ? 1 : 0);
 
         return zvp_rec_lock_is_awb_locked(ctx) != prev_awb_vis;
+    }
+
+    /* 1b. 录像中回读校验（+250ms / +700ms）：防止索尼编码器启动瞬态冲掉 AE/AWB 锁定 */
+    if (rec && ctx->rec_verify_stage != 0u && now_ms >= ctx->rec_start_ms) {
+        uint64_t need_ms = (ctx->rec_verify_stage == 1u)
+                               ? ZVP_RECLOCK_VERIFY1_MS
+                               : ZVP_RECLOCK_VERIFY2_MS;
+        if ((now_ms - ctx->rec_start_ms) >= need_ms) {
+            uint8_t stage = ctx->rec_verify_stage;
+            int ael_now = ctx->ops.get_ael ? ctx->ops.get_ael() : -1;
+            int awbl_now = ctx->ops.get_awbl ? ctx->ops.get_awbl() : -1;
+            bool re_ae = false, re_awb = false;
+            if (ctx->rec_ae_locked && ctx->ops.set_ael && ael_now == ZVP_RECLOCK_AEL_UNLOCKED) {
+                (void)ctx->ops.set_ael(ZVP_RECLOCK_AEL_LOCKED_NORMAL);
+                re_ae = true;
+            }
+            if (ctx->rec_awb_locked && !ctx->manual_awb_locked && ctx->ops.set_awbl &&
+                awbl_now == ZVP_RECLOCK_AWBL_OFF) {
+                (void)ctx->ops.set_awbl(true);
+                re_awb = true;
+            }
+            rl_logf(ctx, "[reclock] REC_VERIFY s%u ael=%d awbl=%d reapply=(ae=%d awb=%d)",
+                    (unsigned)stage, ael_now, awbl_now, re_ae ? 1 : 0, re_awb ? 1 : 0);
+            if (stage == 1u && (re_ae || re_awb || ael_now != ZVP_RECLOCK_AEL_LOCKED_NORMAL ||
+                                (ctx->rec_awb_locked && awbl_now != ZVP_RECLOCK_AWBL_ON))) {
+                ctx->rec_verify_stage = 2u;
+            } else {
+                ctx->rec_verify_stage = 0u;
+            }
+        }
     }
 
     /* 2. 下降沿：停止录像 */
@@ -358,15 +404,28 @@ bool zvp_rec_lock_tick(zvp_rec_lock_ctx_t *ctx, uint64_t now_ms, bool guard_clea
         return zvp_rec_lock_is_awb_locked(ctx) != prev_awb_vis;
     }
 
-    /* 3. 停录 1.5s 后回读一次原厂模型确认归位（仅日志） */
+    /* 3. 停录 1.5s 后回读一次原厂模型确认归位（残留锁定则自动补解一次） */
     if (!rec && ctx->settle_check_pending &&
         now_ms >= ctx->stop_ms &&
         (now_ms - ctx->stop_ms) >= ZVP_RECLOCK_SETTLE_CHECK_MS) {
         ctx->settle_check_pending = false;
         int ael_now = ctx->ops.get_ael ? ctx->ops.get_ael() : -1;
         int awbl_now = ctx->ops.get_awbl ? ctx->ops.get_awbl() : -1;
-        rl_logf(ctx, "[reclock] REC_STOP_SETTLED ael=%d awbl=%d manual_awb=%d",
-                ael_now, awbl_now, ctx->manual_awb_locked ? 1 : 0);
+        bool fix_ae = false, fix_awb = false;
+        if (ctx->settle_expect_ae_unlock && ctx->ops.set_ael &&
+            ael_now == ZVP_RECLOCK_AEL_LOCKED_NORMAL) {
+            (void)ctx->ops.set_ael(ZVP_RECLOCK_AEL_UNLOCKED);
+            fix_ae = true;
+        }
+        if (ctx->settle_expect_awb_unlock && !ctx->manual_awb_locked &&
+            ctx->ops.set_awbl && awbl_now == ZVP_RECLOCK_AWBL_ON) {
+            (void)ctx->ops.set_awbl(false);
+            fix_awb = true;
+        }
+        ctx->settle_expect_ae_unlock = false;
+        ctx->settle_expect_awb_unlock = false;
+        rl_logf(ctx, "[reclock] REC_STOP_SETTLED ael=%d awbl=%d manual_awb=%d retry=(ae=%d awb=%d)",
+                ael_now, awbl_now, ctx->manual_awb_locked ? 1 : 0, fix_ae ? 1 : 0, fix_awb ? 1 : 0);
     }
 
     /* 4. 手动 AWB 锁自同步：若用户切出 AWB 模式或系统在 1.2s 宽限后自行解除，则同步熄灭 AWB-L 图标 */
@@ -375,7 +434,7 @@ bool zvp_rec_lock_tick(zvp_rec_lock_ctx_t *ctx, uint64_t now_ms, bool guard_clea
         (now_ms - ctx->manual_awb_lock_ms) >= ZVP_RECLOCK_GRACE_MS) {
         int wb_mode = 0;
         if (ctx->ops.read_wb_mode && ctx->ops.read_wb_mode(&wb_mode) &&
-            wb_mode != ZVP_RECLOCK_WB_MODE_AUTO) {
+            !is_auto_wb_mode(wb_mode)) {
             ctx->manual_awb_locked = false;
             rl_logf(ctx, "[reclock] manual_awb cleared (wb_mode=%d)", wb_mode);
         } else if (ctx->ops.get_awbl && ctx->ops.get_awbl() == ZVP_RECLOCK_AWBL_OFF) {
