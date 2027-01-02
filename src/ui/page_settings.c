@@ -337,10 +337,10 @@ static void system_build(zvp_ui_t *ui, lv_obj_t *page)
     /* 4. 底部纤细半透明开源门禁底条（把中心留给壁纸视觉） */
     const int32_t info_y = 320;
     const int32_t info_h = 40;
-    lv_obj_t *info_card = zvp_ui_make_panel(root, 16, info_y, 608, info_h, has_wp ? 51u : LV_OPA_COVER);
+    lv_obj_t *info_card = zvp_ui_make_panel(root, 16, info_y, 608, info_h, has_wp ? 17u : LV_OPA_COVER);
     lv_obj_set_style_bg_color(info_card, ZVP_COLOR_M1_CARD, 0);
     lv_obj_set_style_border_color(info_card, has_wp ? ZVP_COLOR_WHITE : ZVP_COLOR_M1_BORDER, 0);
-    lv_obj_set_style_border_opa(info_card, has_wp ? 51u : LV_OPA_COVER, 0);
+    lv_obj_set_style_border_opa(info_card, has_wp ? 34u : LV_OPA_COVER, 0);
     lv_obj_set_style_radius(info_card, 12, 0);
     lv_obj_clear_flag(info_card, LV_OBJ_FLAG_CLICKABLE);
 
@@ -367,7 +367,7 @@ static void system_build(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_pos(s_sys.sub_badges, 0, 0);
     lv_obj_set_size(s_sys.sub_badges, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_color(s_sys.sub_badges, ZVP_COLOR_M1_CANVAS, 0);
-    lv_obj_set_style_bg_opa(s_sys.sub_badges, has_wp ? 136u : LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(s_sys.sub_badges, has_wp ? 0u : LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_sys.sub_badges, 0, 0);
     lv_obj_set_style_radius(s_sys.sub_badges, 0, 0);
     lv_obj_set_style_pad_all(s_sys.sub_badges, 0, 0);

@@ -647,16 +647,20 @@ static inline uint16_t argb8888_to_rgba4444_dither(uint32_t px, uint32_t x, uint
 {
     uint32_t a = (px >> 24) & 0xFFu;
     if (a == 0u) return 0u;
-    uint32_t t = (uint32_t)k_zvp_bayer4[y & 3u][x & 3u] << 4;
-    uint32_t r = (((px >> 16) & 0xFFu) * 15u + t) / 255u;
-    uint32_t g = (((px >>  8) & 0xFFu) * 15u + t) / 255u;
-    uint32_t b = (( px        & 0xFFu) * 15u + t) / 255u;
+    /* Ultra-soft 0.32x correlated 4x4 Bayer dither (eliminates sandy grain while preventing banding):
+     * - R, G, B share the exact same threshold so neutral grays/whites strictly preserve qR == qG == qB.
+     * - Exact 0x11 multiples stay 100% solid with zero noise.
+     * - Alpha uses clean rounding so transparent masks never get dither pinholes. */
+    int32_t off = ((int32_t)k_zvp_bayer4[y & 3u][x & 3u] - 7) * 5 + 136;
+    int32_t r = ((int32_t)((px >> 16) & 0xFFu) * 16 + off) / 272;
+    int32_t g = ((int32_t)((px >>  8) & 0xFFu) * 16 + off) / 272;
+    int32_t b = ((int32_t)( px        & 0xFFu) * 16 + off) / 272;
     uint32_t qa = (a + 8u) >> 4;
-    if (r > 15u) r = 15u;
-    if (g > 15u) g = 15u;
-    if (b > 15u) b = 15u;
+    if (r < 0) r = 0; else if (r > 15) r = 15;
+    if (g < 0) g = 0; else if (g > 15) g = 15;
+    if (b < 0) b = 0; else if (b > 15) b = 15;
     if (qa > 15u) qa = 15u;
-    return (uint16_t)((r << 12) | (g << 8) | (b << 4) | qa);
+    return (uint16_t)(((uint32_t)r << 12) | ((uint32_t)g << 8) | ((uint32_t)b << 4) | qa);
 }
 
 static void write_rgba4444_span_fast(uint16_t *dst_ptr, const uint16_t *src_rgba, int32_t w)

@@ -146,7 +146,7 @@ static void update_tab_visuals(zvp_ui_t *ui)
             zvp_ui_set_bg_color_if_changed(ui->tab_btns[i],
                                            act ? ZVP_COLOR_M1_CARD_ACT : ZVP_COLOR_BG_BLACK);
             zvp_ui_set_bg_opa_if_changed(ui->tab_btns[i],
-                                         has_wp ? (act ? 85u : 51u) : (act ? LV_OPA_COVER : LV_OPA_TRANSP));
+                                         has_wp ? (act ? 51u : 0u) : (act ? LV_OPA_COVER : LV_OPA_TRANSP));
             zvp_ui_set_border_color_if_changed(ui->tab_btns[i],
                                                act ? ZVP_COLOR_FOCUS_AMBER : ZVP_COLOR_WHITE);
             lv_obj_set_style_border_width(ui->tab_btns[i], (has_wp && act) ? 1 : 0, 0);

@@ -26,7 +26,7 @@ __asm__(".symver dlsym, dlsym@GLIBC_2.4");
 #define ZVP_FTP_RING_MAX     8u
 #define ZVP_FTP_RA_BUF_SZ    (512u * 1024u)
 #define ZVP_FTP_RA_BUF_FB_SZ (256u * 1024u)
-#define ZVP_FTP_SNDBUF_SZ    (1536 * 1024) /* Linux doubles -> 3MB actual: higher 5GHz burst headroom without 4MB r226 lag */
+#define ZVP_FTP_SNDBUF_SZ    (768 * 1024) /* Linux doubles -> 1.5MB actual: 15x Wi-Fi BDP, prevents 800ms+ r226 tail-drain lag */
 #define ZVP_FTP_UPLOAD_BUF   1048576L
 #define ZVP_FTP_STACK_SZ     (256u * 1024u)
 #define ZVP_FTP_PENDING_MAX  64u
@@ -1715,7 +1715,7 @@ static void *ftp_scan_loop(void *arg)
                 uint64_t quiet_ms = (last_hook_ms > 0u && now_chk >= last_hook_ms)
                                         ? (now_chk - last_hook_ms) : 9999u;
                 bool burst_active = (last_hook_ms > pend[i].first_ms + 80u) || (orig_cnt > 1u);
-                if (burst_active && quiet_ms < 220u && age_ms < 2500u) {
+                if (burst_active && quiet_ms < 650u && age_ms < 2500u) {
                     pend[i].deferred = true;
                     if (write_idx != i) pend[write_idx] = pend[i];
                     write_idx++;

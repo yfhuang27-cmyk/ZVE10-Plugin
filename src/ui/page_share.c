@@ -242,7 +242,7 @@ static void share_open_kb_modal(zvp_ui_t *ui, const zvp_runtime_t *rt, const cha
     lv_obj_set_pos(m, 0, 0);
     lv_obj_set_size(m, ZVP_SCREEN_WIDTH, 372);
     lv_obj_set_style_bg_color(m, ZVP_COLOR_M1_CANVAS, 0);
-    lv_obj_set_style_bg_opa(m, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(m, zvp_ui_has_menu_wallpaper() ? 153u : LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(m, 0, 0);
     lv_obj_set_style_radius(m, 0, 0);
     lv_obj_set_style_pad_all(m, 0, 0);
@@ -272,7 +272,7 @@ static void share_open_kb_modal(zvp_ui_t *ui, const zvp_runtime_t *rt, const cha
     lv_obj_set_size(bm, 620, 274);
     lv_buttonmatrix_set_map(bm, (const char **)k_kb_lower);
     lv_obj_set_style_bg_color(bm, ZVP_COLOR_M1_CANVAS, 0);
-    lv_obj_set_style_bg_opa(bm, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(bm, zvp_ui_has_menu_wallpaper() ? 102u : LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(bm, 0, 0);
     lv_obj_set_style_pad_all(bm, 3, 0);
     lv_obj_set_style_pad_gap(bm, 4, 0);
@@ -518,7 +518,7 @@ static void share_open_ap_modal(zvp_ui_t *ui, zvp_runtime_t *rt)
     lv_obj_set_pos(m, 0, 0);
     lv_obj_set_size(m, ZVP_SCREEN_WIDTH, 372);
     lv_obj_set_style_bg_color(m, ZVP_COLOR_M1_CANVAS, 0);
-    lv_obj_set_style_bg_opa(m, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(m, zvp_ui_has_menu_wallpaper() ? 153u : LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(m, 0, 0);
     lv_obj_set_style_radius(m, 0, 0);
     lv_obj_set_style_pad_all(m, 0, 0);
@@ -913,7 +913,7 @@ void zvp_ui_share_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
     lv_obj_set_pos(win, 0, 0);
     lv_obj_set_size(win, ZVP_SCREEN_WIDTH, 372);
     lv_obj_set_style_bg_color(win, ZVP_COLOR_M1_CANVAS, 0);
-    lv_obj_set_style_bg_opa(win, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(win, zvp_ui_has_menu_wallpaper() ? 0u : LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(win, 0, 0);
     lv_obj_set_style_radius(win, 0, 0);
     lv_obj_set_style_pad_all(win, 0, 0);
@@ -1024,7 +1024,7 @@ void zvp_ui_share_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
     lv_label_set_long_mode(s_sh.lbl_ftp_push_val, LV_LABEL_LONG_CLIP);
 
     s_sh.btn_pb_batch = make_tile(win, 320, 309, 146, 56,
-                                  ZVP_TR("批量投送", "Batch Send", "Gửi hàng loạt", "一括送信", "ส่งเป็นชุด", "Kirim Batch", "批次投送"),
+                                  ZVP_TR("连选推送", "Batch Send", "Gửi hàng loạt", "一括送信", "ส่งเป็นชุด", "Kirim Batch", "連選推送"),
                                   on_pb_batch_clicked, &s_sh.lbl_pb_batch_val);
 
     s_sh.btn_pb_send = make_tile(win, 476, 309, 148, 56,
@@ -1136,7 +1136,7 @@ void zvp_ui_share_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 
     char chb[32];
     if (sh->cfg.ap_channel == 149u) {
-        snprintf(chb, sizeof(chb), "Ch.149 ★ 5G");
+        snprintf(chb, sizeof(chb), "Ch.149 5G");
     } else if (sh->cfg.ap_channel == 36u) {
         snprintf(chb, sizeof(chb), "Ch.36 5G");
     } else {
@@ -1248,20 +1248,20 @@ void zvp_ui_share_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         bool offline = (!sh->busy && sh->state != ZVP_SHARE_READY);
         zvp_ui_set_label_if_changed(
             s_sh.lbl_ftp_push_title,
-            offline ? ZVP_TR("开启 Wi-Fi 并推送待传照片到 FTP",
-                             "Start Wi-Fi & Push Pending Photos to FTP",
-                             "Bật Wi-Fi & Đẩy ảnh chờ lên FTP",
-                             "Wi-Fi開始して未送信写真をFTPへ送信",
-                             "เปิด Wi-Fi และส่งภาพไป FTP",
-                             "Nyalakan Wi-Fi & Kirim Foto ke FTP",
-                             "開啟 Wi-Fi 並推送待傳照片到 FTP")
-                    : ZVP_TR("立即推送待传照片到 FTP 服务器",
-                             "Push Pending Photos to FTP Now",
-                             "Đẩy ngay ảnh chờ lên FTP",
-                             "未送信写真を今すぐFTPへ送信",
-                             "ส่งภาพที่รออยู่ไป FTP ทันที",
-                             "Kirim Foto Tertunda ke FTP",
-                             "立即推送待傳照片到 FTP 伺服器"));
+            offline ? ZVP_TR("开启并推送到 FTP",
+                             "Start & Push to FTP",
+                             "Bật Wi-Fi & Đẩy FTP",
+                             "Wi-Fi開始してFTP送信",
+                             "เปิดและส่งไป FTP",
+                             "Nyalakan & Kirim FTP",
+                             "開啟並推送到 FTP")
+                    : ZVP_TR("立即推送到 FTP",
+                             "Push to FTP Now",
+                             "Đẩy ngay lên FTP",
+                             "今すぐFTPへ送信",
+                             "ส่งไป FTP ทันที",
+                             "Kirim ke FTP",
+                             "立即推送到 FTP"));
     }
     if (s_sh.btn_pb_batch && s_sh.lbl_pb_batch_val) {
         uint32_t bc = sh->pb_batch_count;

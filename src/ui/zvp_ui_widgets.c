@@ -55,10 +55,10 @@ void zvp_ui_style_mono_panel(lv_obj_t *obj, lv_opa_t bg_opa)
     bool has_wp = zvp_ui_has_menu_wallpaper();
     bool crystal = (has_wp && bg_opa == LV_OPA_COVER);
     lv_obj_set_style_bg_color(obj, ZVP_COLOR_M1_CANVAS, 0);
-    lv_obj_set_style_bg_opa(obj, crystal ? 51u : bg_opa, 0);
+    lv_obj_set_style_bg_opa(obj, crystal ? 17u : bg_opa, 0);
     lv_obj_set_style_border_width(obj, 1, 0);
     lv_obj_set_style_border_color(obj, crystal ? ZVP_COLOR_WHITE : ZVP_COLOR_M1_BORDER, 0);
-    lv_obj_set_style_border_opa(obj, crystal ? 51u : LV_OPA_COVER, 0);
+    lv_obj_set_style_border_opa(obj, crystal ? 34u : LV_OPA_COVER, 0);
     lv_obj_set_style_radius(obj, crystal ? 12 : 6, 0);
     lv_obj_set_style_pad_all(obj, 0, 0);
     lv_obj_set_style_shadow_width(obj, 0, 0);
@@ -69,12 +69,12 @@ void zvp_ui_style_m1_card(lv_obj_t *card, bool active)
 {
     bool has_wp = zvp_ui_has_menu_wallpaper();
     lv_obj_set_style_bg_color(card, active ? ZVP_COLOR_M1_CARD_ACT : ZVP_COLOR_M1_CARD, 0);
-    lv_obj_set_style_bg_opa(card, has_wp ? (active ? 85u : 51u) : LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(card, has_wp ? (active ? 51u : 17u) : LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(card, ZVP_COLOR_M1_BTN_BG, LV_STATE_PRESSED);
-    lv_obj_set_style_bg_opa(card, has_wp ? 119u : LV_OPA_COVER, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(card, has_wp ? 85u : LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_set_style_border_width(card, 1, 0);
     lv_obj_set_style_border_color(card, active ? ZVP_COLOR_FOCUS_AMBER : (has_wp ? ZVP_COLOR_WHITE : ZVP_COLOR_M1_BORDER), 0);
-    lv_obj_set_style_border_opa(card, has_wp ? (active ? 221u : 51u) : LV_OPA_COVER, 0);
+    lv_obj_set_style_border_opa(card, has_wp ? (active ? 221u : 34u) : LV_OPA_COVER, 0);
     lv_obj_set_style_radius(card, 12, 0);
     lv_obj_set_style_pad_all(card, 0, 0);
     lv_obj_set_style_shadow_width(card, 0, 0);
@@ -90,8 +90,8 @@ void zvp_ui_set_m1_card_active(lv_obj_t *card, bool active)
     bool has_wp = zvp_ui_has_menu_wallpaper();
     zvp_ui_set_bg_color_if_changed(card, active ? ZVP_COLOR_M1_CARD_ACT : ZVP_COLOR_M1_CARD);
     if (has_wp) {
-        zvp_ui_set_bg_opa_if_changed(card, active ? 85u : 51u);
-        lv_obj_set_style_border_opa(card, active ? 221u : 51u, 0);
+        zvp_ui_set_bg_opa_if_changed(card, active ? 51u : 17u);
+        lv_obj_set_style_border_opa(card, active ? 221u : 34u, 0);
     }
     zvp_ui_set_border_color_if_changed(card, active ? ZVP_COLOR_FOCUS_AMBER : (has_wp ? ZVP_COLOR_WHITE : ZVP_COLOR_M1_BORDER));
 }
@@ -100,12 +100,12 @@ void zvp_ui_style_m1_row(lv_obj_t *row)
 {
     bool has_wp = zvp_ui_has_menu_wallpaper();
     lv_obj_set_style_bg_color(row, ZVP_COLOR_M1_CARD, 0);
-    lv_obj_set_style_bg_opa(row, has_wp ? 51u : LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(row, has_wp ? 17u : LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(row, ZVP_COLOR_M1_BTN_BG, LV_STATE_PRESSED);
-    lv_obj_set_style_bg_opa(row, has_wp ? 119u : LV_OPA_COVER, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(row, has_wp ? 85u : LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_set_style_border_width(row, 1, 0);
     lv_obj_set_style_border_color(row, has_wp ? ZVP_COLOR_WHITE : ZVP_COLOR_M1_BORDER, 0);
-    lv_obj_set_style_border_opa(row, has_wp ? 51u : LV_OPA_COVER, 0);
+    lv_obj_set_style_border_opa(row, has_wp ? 34u : LV_OPA_COVER, 0);
     lv_obj_set_style_radius(row, 12, 0);
     lv_obj_set_style_pad_all(row, 0, 0);
     lv_obj_set_style_shadow_width(row, 0, 0);
@@ -158,7 +158,7 @@ void zvp_ui_style_m1_mini_btn(lv_obj_t *btn, zvp_ui_tone_t tone)
     resolve_tone_colors(tone, &bg, &bd, &fg);
     (void)fg;
     lv_obj_set_style_bg_color(btn, bg, 0);
-    lv_obj_set_style_bg_opa(btn, has_wp ? 136u : LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(btn, has_wp ? 85u : LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(btn, ZVP_COLOR_M1_BORDER, LV_STATE_PRESSED);
     lv_obj_set_style_border_width(btn, 1, 0);
     lv_obj_set_style_border_color(btn, bd, 0);

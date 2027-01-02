@@ -688,7 +688,7 @@ void zvp_ui_pose_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
     lv_obj_set_pos(s_pose.sub_win, 0, 0);
     lv_obj_set_size(s_pose.sub_win, ZVP_SCREEN_WIDTH, 372);
     lv_obj_set_style_bg_color(s_pose.sub_win, ZVP_COLOR_M1_CANVAS, 0);
-    lv_obj_set_style_bg_opa(s_pose.sub_win, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(s_pose.sub_win, zvp_ui_has_menu_wallpaper() ? 0u : LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_pose.sub_win, 0, 0);
     lv_obj_set_style_radius(s_pose.sub_win, 0, 0);
     lv_obj_set_style_pad_all(s_pose.sub_win, 0, 0);
